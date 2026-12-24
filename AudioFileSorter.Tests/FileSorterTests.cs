@@ -339,7 +339,7 @@ public class FileSorterTests
     [Fact]
     public async Task A_re_release_with_a_new_title_replaces_the_one_copy_and_counts_as_updated()
     {
-        // As the README's "Keeping books up to date" says: the copy on record moves, is renamed, then replaced.
+        // As the guide "How it works" says: the copy on record moves, is renamed, then replaced.
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("a-book.m4b", "first-edition");
         await Sort(workspace, TempWorkspace.Book(title: "The Martian", asin: "B004"));
