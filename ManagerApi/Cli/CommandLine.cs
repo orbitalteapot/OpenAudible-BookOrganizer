@@ -23,7 +23,7 @@ public static class CommandLine
         }
         catch (CliUsageException ex)
         {
-            return Refuse(ex, Console.Error);
+            return Refuse(ex, new CarefreeWriter(Console.Error));
         }
 
         // Windows would otherwise use the code page of decades ago, and print "?" for half the world's titles.

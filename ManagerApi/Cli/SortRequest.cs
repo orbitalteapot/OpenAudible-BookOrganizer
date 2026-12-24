@@ -96,7 +96,7 @@ internal sealed record SortRequest(string CsvPath, string SourcePath, string Des
         });
 
         GivenPath Given(SortPathField field, CliOption option, string? fromEnvironment, string? fromSettings) =>
-            args.Value(option) is { } value ? new GivenPath(field, option, Path.GetFullPath(value), PathOrigin.Option)
+            args.FullPath(option) is { } value ? new GivenPath(field, option, value, PathOrigin.Option)
             : fromEnvironment is not null ? new GivenPath(field, option, Path.GetFullPath(fromEnvironment), PathOrigin.Environment)
             : fromSettings is not null ? new GivenPath(field, option, Path.GetFullPath(fromSettings), PathOrigin.SavedSettings)
             : new GivenPath(field, option, null, PathOrigin.Nowhere);
@@ -129,14 +129,19 @@ internal sealed record SortRequest(string CsvPath, string SourcePath, string Des
     /// <summary>The settings file to read, or null when there is none.</summary>
     private static string? SettingsPath(CliArguments args, ServerConfig config)
     {
-        if (args.Value(CliCommands.SettingsOfSort) is not { } folder)
+        if (args.FullPath(CliCommands.SettingsOfSort) is not { } folder)
         {
             return config.SettingsPath;
         }
 
         // Asked for by name, so not passed over when it is not there, which is most likely a typing mistake.
-        var path = Path.Combine(Path.GetFullPath(folder), ServeCommand.SettingsFileName);
-        return File.Exists(path) ? path : throw Unusable($"There are no saved settings in {Path.GetFullPath(folder)} (no {ServeCommand.SettingsFileName}).");
+        var path = Path.Combine(folder, ServeCommand.SettingsFileName);
+        return File.Exists(path) ? path : throw Unusable(!SortPathValidator.IsClosed(path)
+            ? $"There are no saved settings in {folder} (no {ServeCommand.SettingsFileName})."
+            : $"You have no permission to open the saved settings in {folder}." +
+              (OperatingSystem.IsLinux() && config.Edition != AppEdition.Docker
+                  ? " If they are those of the Linux package's service, start the command with \"sudo -u book-organizer\"."
+                  : ""));
     }
 
     /// <summary>What is wrong with a path, and where it came from, which is where it has to be put right.</summary>

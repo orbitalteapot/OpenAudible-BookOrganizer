@@ -107,6 +107,30 @@ public sealed class SortCommandTests : IDisposable
         Assert.False(Directory.Exists(_workspace.Destination));
     }
 
+    /// <summary>A new library is no help there, and a sort that finds none of the books because of it has not worked.</summary>
+    [Theory]
+    [InlineData("source")]
+    [InlineData("destination")]
+    public async Task A_folder_the_user_may_not_open_is_said_to_be_that(string which)
+    {
+        await Sort([.. Paths, "--new-library"]);
+        using var closed = TempWorkspace.TryClose(Path.Combine(_workspace.Root, which));
+        if (closed is null)
+        {
+            return;
+        }
+
+        foreach (var run in new[] { await Sort([.. Paths, "--quiet"]), await Preview([.. Paths, "--quiet"]) })
+        {
+            Assert.Equal(ExitCodes.UnusablePath, run.ExitCode);
+            Assert.Equal(
+                $"book-organizer: The organizer has no permission to open the {which} folder: {Path.Combine(_workspace.Root, which)}.",
+                run.Error.TrimEnd());
+        }
+
+        Assert.Contains("\"errorCode\":\"notReadable\"", (await Sort([.. Paths, "--json"])).Out);
+    }
+
     // ── Where the settings come from ─────────────────────────────────────────────
 
     [Fact]
@@ -188,6 +212,56 @@ public sealed class SortCommandTests : IDisposable
         Assert.Equal(ExitCodes.UnusablePath, (await Sort([.. Paths, "--new-library", "--data", folder])).ExitCode);
         Assert.Equal(ExitCodes.Done, (await Sort([.. Paths, "--new-library"], ("OABO_SETTINGS_PATH", Path.Combine(folder, "settings.json")))).ExitCode);
         Assert.False(Directory.Exists(folder));
+    }
+
+    /// <summary>The real program, as a cron job or a service starts it. A wrong command is not a sort that failed.</summary>
+    [Theory]
+    [InlineData("sort", "--csv=~/books.csv")]
+    [InlineData("sort", "--data=~/settings")]
+    [InlineData("preview", "--csv=~/books.csv", "--json")]
+    [InlineData("serve", "--data=~/settings")]
+    public async Task Without_a_home_folder_a_tilde_is_a_wrong_command(string command, params string[] options)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var program = Process.Start(new ProcessStartInfo("dotnet", [typeof(CommandLine).Assembly.Location, command, .. options])
+        {
+            Environment = { ["HOME"] = Path.Combine(_workspace.Root, "nobody") },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        })!;
+        var output = program.StandardOutput.ReadToEndAsync();
+        var error = await program.StandardError.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await program.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(ExitCodes.WrongUsage, program.ExitCode);
+        Assert.Empty(await output);
+        Assert.Contains("there is no home folder for \"~\" to stand for", error);
+        Assert.Contains($"See \"book-organizer help {command}\".", error);
+    }
+
+    /// <summary>The settings of the Linux package's service are its own, and somebody forgets the "sudo -u".</summary>
+    [Fact]
+    public async Task Settings_the_user_may_not_open_are_not_called_missing()
+    {
+        var folder = Path.GetDirectoryName(SaveSettings())!;
+        using var closed = TempWorkspace.TryClose(folder);
+        if (closed is null)
+        {
+            return;
+        }
+
+        var named = await Sort([.. Paths, "--new-library", "--data", folder]);
+        var fromEnvironment = await Sort([.. Paths, "--new-library"], ("OABO_SETTINGS_PATH", Path.Combine(folder, "settings.json")));
+
+        Assert.Equal((ExitCodes.UnusablePath, ExitCodes.UnusablePath), (named.ExitCode, fromEnvironment.ExitCode));
+        Assert.Contains($"You have no permission to open the saved settings in {folder}.", named.Error);
+        Assert.Equal(OperatingSystem.IsLinux(), named.Error.Contains("sudo -u book-organizer"));
+        Assert.Contains("could not be read, so nothing was done", fromEnvironment.Error);
+        Assert.Empty(_workspace.DestinationFiles());
     }
 
     [Fact]
@@ -325,6 +399,36 @@ public sealed class SortCommandTests : IDisposable
 
         Assert.Equal(ExitCodes.Canceled, sort.ExitCode);
         Assert.Empty(_workspace.DestinationFiles());
+    }
+
+    /// <summary>The real program again, with its log on a full disk or no output at all. What it did is what its exit code tells.</summary>
+    [Theory]
+    [InlineData("sort", ">/dev/full 2>&1", ExitCodes.Done)]
+    [InlineData("sort --json", ">&-", ExitCodes.Done)]
+    [InlineData("sort", ">&- 2>&-", ExitCodes.Done)]
+    [InlineData("sort --csv nope", "2>&-", ExitCodes.UnusablePath)]
+    [InlineData("sort --foo", "2>/dev/full", ExitCodes.WrongUsage)]
+    [InlineData("serve --foo", "2>/dev/full", ExitCodes.WrongUsage)]
+    [InlineData("version", ">/dev/full", ExitCodes.Done)]
+    [InlineData("help", ">&-", ExitCodes.Done)]
+    public async Task Output_that_cannot_be_written_changes_nothing(string command, string redirection, int expected)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        string[] options = command.Contains("--csv") ? Paths[2..] : command.StartsWith("sort") ? [.. Paths, "--new-library"] : [];
+        using var program = Process.Start(new ProcessStartInfo(
+            "sh", ["-c", $"exec dotnet \"$0\" {command} \"$@\" {redirection}", typeof(CommandLine).Assembly.Location, .. options])
+        {
+            // Warned about before anything is sorted.
+            Environment = { ["COPY_COVERS"] = "maybe" }
+        })!;
+        await program.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(expected, program.ExitCode);
+        Assert.Equal(command.StartsWith("sort") && expected == ExitCodes.Done ? [Sorted] : [], _workspace.DestinationFiles());
     }
 
     // ── preview ──────────────────────────────────────────────────────────────────

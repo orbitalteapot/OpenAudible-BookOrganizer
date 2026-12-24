@@ -145,6 +145,34 @@ public class LibraryWatchTests
         Assert.Null(library.Due);
     }
 
+    /// <summary>A sort would find none of the books, and count the new one as seen to.</summary>
+    [Fact]
+    public async Task A_new_book_waits_while_the_source_may_not_be_opened()
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        library.AddBook("Dune", "dune");
+        await library.Look();
+        Assert.NotNull(library.Due);
+
+        using (var closed = TempWorkspace.TryClose(library.Workspace.Source))
+        {
+            if (closed is null)
+            {
+                return;
+            }
+
+            await library.Look(minutes: 5);
+            Assert.Equal(WatchState.Unavailable, library.Status.State);
+            Assert.StartsWith("The organizer has no permission to open the source folder", library.Status.Message);
+            Assert.Null(library.Due);
+        }
+
+        await library.Look();
+        Assert.Equal(WatchState.Settling, library.Status.State);
+        Assert.NotNull(library.Due);
+    }
+
     [Fact]
     public async Task Choosing_another_source_starts_nothing()
     {

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using ManagerApi.Endpoints;
@@ -17,7 +18,17 @@ internal static class HealthCommand
             ? Uri.TryCreate(given, UriKind.Absolute, out var url) && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps)
                 ? url.GetLeftPart(UriPartial.Path).TrimEnd('/')
                 : throw new CliUsageException($"--url cannot be \"{given}\". Use an address like {ServerConfig.DefaultBindUrl}.", args.Command)
-            : LocalAddress(config.BindUrl);
+            : null;
+        if (server is null)
+        {
+            // The server does not start with such an address, and there is nothing to ask at it.
+            if (BookOrganizerServer.AddressProblem(config.BindUrl) is { } reason)
+            {
+                return NotRunning(config.BindUrl, reason);
+            }
+
+            server = LocalAddress(config.BindUrl);
+        }
 
         string problem;
         try
@@ -44,8 +55,13 @@ internal static class HealthCommand
             problem = $"no answer within {Timeout.TotalSeconds} seconds";
         }
 
-        console.Error.WriteLine($"The Book Organizer is not running at {server}: {CliConsole.Clean(problem)}");
-        return ExitCodes.Failed;
+        return NotRunning(server, problem);
+
+        int NotRunning(string address, string why)
+        {
+            console.Error.WriteLine($"The Book Organizer is not running at {CliConsole.Clean(address)}: {CliConsole.Clean(why)}");
+            return ExitCodes.Failed;
+        }
     }
 
     /// <summary>Where a server that listens on <paramref name="bindUrl"/> can be reached from this computer.</summary>
@@ -56,13 +72,15 @@ internal static class HealthCommand
             return ServerConfig.DefaultBindUrl;
         }
 
-        var host = address.Host switch
+        if (!IPAddress.TryParse(address.Host is "*" or "+" ? "0.0.0.0" : address.Host, out var ip))
         {
-            // Every address of the computer; its own is one of them.
-            "0.0.0.0" or "*" or "+" => "127.0.0.1",
-            "[::]" => "[::1]",
-            var name => name
-        };
-        return $"{address.Scheme}://{host}:{address.Port}";
+            return $"{address.Scheme}://{address.Host}:{address.Port}";
+        }
+
+        // Every address of the computer; its own is one of them.
+        ip = ip.Equals(IPAddress.Any) ? IPAddress.Loopback : ip.Equals(IPAddress.IPv6Any) ? IPAddress.IPv6Loopback : ip;
+
+        // Puts the brackets around an IPv6 address, which the web server does without and a request does not.
+        return $"{address.Scheme}://{new IPEndPoint(ip, address.Port)}";
     }
 }

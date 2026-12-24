@@ -173,7 +173,7 @@ public sealed class RunHistory
     private IReadOnlyList<HistoryRun> Load(out RunningSort? cutOff)
     {
         cutOff = null;
-        if (_path is null || !File.Exists(_path))
+        if (_path is null || (!File.Exists(_path) && !SortPathValidator.IsClosed(_path)))
         {
             return [];
         }

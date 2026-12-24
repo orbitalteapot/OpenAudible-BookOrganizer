@@ -1,5 +1,6 @@
 using System.Net;
 using AudioFileSorter.Model;
+using ManagerApi;
 using ManagerApi.Cli;
 using ManagerApi.Services;
 using Microsoft.AspNetCore.Builder;
@@ -68,6 +69,40 @@ public class CommandLineTests
         Assert.Equal(message, Assert.Throws<CliUsageException>(() => Parse(line)).Message);
     }
 
+    [Fact]
+    public void An_option_nobody_knows_is_refused_by_every_command()
+    {
+        foreach (var command in CliCommands.All.Where(command => command != CliCommands.HelpCommand))
+        {
+            Assert.Equal("There is no option --frobnicate.", Refusal("--frobnicate"));
+            Assert.Equal("There is no option -x.", Refusal("-x"));
+            Assert.Equal("There is no option --hepl. Did you mean --help?", Refusal("--hepl"));
+
+            string Refusal(string option) => Assert.Throws<CliUsageException>(() => Parse($"{command.Name} {option}")).Message;
+        }
+    }
+
+    /// <summary>The shell puts the home folder in "--data ~/books", but not in "--data=~/books".</summary>
+    [Fact]
+    public void The_home_folder_can_be_written_as_a_tilde()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        Assert.Equal(Path.Combine(home, "library"), Given("~/library"));
+        Assert.Equal(Path.GetFullPath(home), Given("~"));
+        Assert.Equal(Path.GetFullPath("./~/library"), Given("./~/library"));
+        Assert.Equal(Path.GetFullPath("~ann/library"), Given("~ann/library"));
+        Assert.Equal(Path.GetFullPath("library~"), Given("library~"));
+
+        Assert.Equal(Path.Combine(home, "data", "settings.json"), Serve("--data=~/data").SettingsPath);
+        var config = Serve("--csv=~/books.csv --source=~/books --destination=~/library");
+        Assert.Equal(
+            (Path.Combine(home, "books.csv"), Path.Combine(home, "books"), Path.Combine(home, "library")),
+            (config.CsvPath, config.SourcePath, config.DestinationPath));
+
+        static string? Given(string path) => Parse($"sort --destination={path}").FullPath(CliCommands.Destination);
+    }
+
     /// <summary>A script's variable that is not set arrives as nothing at all, which must not fall back to some other folder.</summary>
     [Fact]
     public void An_empty_path_is_refused()
@@ -125,6 +160,7 @@ public class CommandLineTests
     [InlineData("--port 8080", "http://+:80;http://[::]:80", "http://+:8080")]
     [InlineData("--host 127.0.0.1", "http://0.0.0.0:9000", "http://127.0.0.1:9000")]
     [InlineData("--port 8080", "nonsense", "http://127.0.0.1:8080")]
+    [InlineData("--host 0.0.0.0", "http://127.0.0.1:9000a", "http://0.0.0.0:5123")]
     public void The_address_of_the_server_can_be_given_in_part(string options, string? urls, string expected)
     {
         Assert.Equal(expected, Serve(options, ("ASPNETCORE_URLS", urls)).BindUrl);
@@ -182,6 +218,66 @@ public class CommandLineTests
         Assert.Equal(ExitCodes.Failed, CommandLine.Run(["serve", "--port", $"{port}"], Variables()));
     }
 
+    [Theory]
+    [InlineData("http://127.0.0.1:99999", "The port in \"http://127.0.0.1:99999\" has to be a number from 1 to 65535.")]
+    [InlineData("http://127.0.0.1:99999999999", "The port in \"http://127.0.0.1:99999999999\" has to be a number from 1 to 65535.")]
+    [InlineData("http://127.0.0.1:5123a", "The port in \"http://127.0.0.1:5123a\" has to be a number from 1 to 65535.")]
+    [InlineData("http://[::1]:5123a", "The port in \"http://[::1]:5123a\" has to be a number from 1 to 65535.")]
+    [InlineData("http://127.0.0.1:0;http://127.0.0.1:-1", "The port in \"http://127.0.0.1:-1\" has to be a number from 1 to 65535.")]
+    [InlineData("http://0.0.0.0:5123/books", "\"http://0.0.0.0:5123/books\" has to end after the port, without \"/books\".")]
+    [InlineData("ftp://127.0.0.1:5123", "\"ftp://127.0.0.1:5123\" has to start with http://.")]
+    [InlineData("5123", "\"5123\" is not an address. Use one like http://127.0.0.1:5123.")]
+    public async Task An_address_the_web_server_cannot_use_ends_the_server_with_the_reason(string urls, string reason)
+    {
+        Assert.Equal(reason, BookOrganizerServer.AddressProblem(urls));
+        Assert.Equal(ExitCodes.Failed, CommandLine.Run(["serve"], Variables(("ASPNETCORE_URLS", urls))));
+
+        var (exitCode, output, error) = await Run("health", ("ASPNETCORE_URLS", urls));
+        Assert.Equal(ExitCodes.Failed, exitCode);
+        Assert.Empty(output);
+        Assert.Equal($"The Book Organizer is not running at {urls}: {reason}", error.TrimEnd());
+    }
+
+    /// <summary>The web server takes it for a name, and would open the page to the whole network.</summary>
+    [Theory]
+    [InlineData("http://300.1.1.1:5123")]
+    [InlineData("http://127.0.0.l:5123")]
+    [InlineData("http://127.0.0.1.:5123")]
+    [InlineData("http://127.0.0.1 :5123")]
+    [InlineData("http://[::1:5123")]
+    [InlineData("http://[127.0.0.1]:5123")]
+    [InlineData("http://::1")]
+    public void A_mistyped_ip_address_is_not_taken_for_a_name(string url)
+    {
+        Assert.Equal($"\"{url}\" is not an address. Use one like http://127.0.0.1:5123.", BookOrganizerServer.AddressProblem(url));
+    }
+
+    /// <summary>Only the web server itself finds out about this one.</summary>
+    [Fact]
+    public void An_address_that_leaves_no_way_to_listen_is_a_plain_failure_too()
+    {
+        Assert.Equal(ExitCodes.Failed, CommandLine.Run(["serve"], Variables(("ASPNETCORE_URLS", "http://localhost:0"))));
+    }
+
+    [Theory]
+    [InlineData("http://0.0.0.0:5123")]
+    [InlineData("http://+:80;http://[::]:80/")]
+    [InlineData("HTTPS://*:443")]
+    [InlineData("http://127.0.0.1:0")]
+    [InlineData("http://unix:/run/books.sock")]
+    [InlineData("http://pipe:/books")]
+    [InlineData("http://::1:5123")]
+    [InlineData("http://[fe80::1%1]:5123")]
+    [InlineData("http://localhost")]
+    [InlineData("http://nas:5123")]
+    [InlineData("http://book_server-2:5123")]
+    [InlineData("http://3dprinter.local:5123")]
+    [InlineData("http://bücher.example:5123")]
+    public void Any_other_address_is_left_to_the_web_server(string urls)
+    {
+        Assert.Null(BookOrganizerServer.AddressProblem(urls));
+    }
+
     // ── health ───────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -189,6 +285,8 @@ public class CommandLineTests
     [InlineData("http://+:80", "http://127.0.0.1:80")]
     [InlineData("http://*:8080/;http://localhost:1", "http://127.0.0.1:8080")]
     [InlineData("http://[::]:5123", "http://[::1]:5123")]
+    [InlineData("http://::1:5123", "http://[::1]:5123")]
+    [InlineData("http://nas:5123", "http://nas:5123")]
     [InlineData("http://192.168.1.5:5123", "http://192.168.1.5:5123")]
     [InlineData("nonsense", "http://127.0.0.1:5123")]
     public void The_server_is_looked_for_where_it_listens(string bindUrl, string expected)
@@ -325,10 +423,14 @@ public class CommandLineTests
     }
 
     /// <summary>The disk with the log is full, or the terminal was closed.</summary>
-    [Fact]
-    public void Progress_that_cannot_be_written_stops_nothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Progress_that_cannot_be_written_stops_nothing(bool isClosed)
     {
-        var progress = new ProgressDisplay(new BrokenWriter(), redraws: false, listsChanges: true, () => 80, TimeProvider.System);
+        // What .NET makes of an output that was closed from the start.
+        var problem = isClosed ? new UnauthorizedAccessException() : (Exception)new IOException("No space left on device");
+        var progress = new ProgressDisplay(new BrokenWriter(problem), redraws: false, listsChanges: true, () => 80, TimeProvider.System);
 
         progress.Prepare("Reading");
         progress.Report(Progress(1, SortCounts.Empty with { New = 1 }, "Title"));
@@ -337,9 +439,9 @@ public class CommandLineTests
 
     private static SortProgressInfo Progress(int current, SortCounts counts, string title) => new(2, current, title, counts, [], [], 0);
 
-    private sealed class BrokenWriter : StringWriter
+    private sealed class BrokenWriter(Exception problem) : StringWriter
     {
-        public override void WriteLine(string? value) => throw new IOException("No space left on device");
+        public override void WriteLine(string? value) => throw problem;
     }
 
     private static CliArguments Parse(string line) => CliArguments.Parse(Split(line));

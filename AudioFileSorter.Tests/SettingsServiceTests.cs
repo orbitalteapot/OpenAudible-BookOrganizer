@@ -709,6 +709,42 @@ public class SettingsServiceTests
     }
 
     [Fact]
+    public void In_docker_a_folder_that_is_closed_is_a_matter_of_which_user_it_runs_as()
+    {
+        var config = ServerConfig.FromEnvironment(Env(("SOURCE_PATH", "/source"), ("OABO_EDITION", "docker")));
+
+        var problem = config.Explain(new SortPathProblem(
+            SortPathField.Source, SortPathProblemCode.NotReadable, "The organizer has no permission to open the source folder: /source"));
+
+        Assert.Equal(
+            "The organizer has no permission to open the source folder: /source. " +
+            "Set PUID and PGID to a user and group who may open it on the host.", problem.Message);
+        Assert.Equal(SortPathProblemCode.NotReadable, problem.Code);
+    }
+
+    /// <summary>The defaults would quietly stand in for settings that are there, another folder layout included.</summary>
+    [Fact]
+    public void Settings_in_a_folder_that_is_closed_are_not_taken_for_none()
+    {
+        using var workspace = new TempWorkspace();
+        var folder = Directory.CreateDirectory(Path.Combine(workspace.Root, "settings")).FullName;
+        var path = Path.Combine(folder, "settings.json");
+        File.WriteAllText(path, """{"settings":{"folderLayout":"authorTitle"}}""");
+        using (var closed = TempWorkspace.TryClose(folder))
+        {
+            if (closed is null)
+            {
+                return;
+            }
+
+            using var backend = new TestBackend(new ServerConfig { SettingsPath = path });
+            Assert.Contains(SettingsResponse.From(backend.Settings).ServerWarnings, warning => warning.Contains("could not be read"));
+        }
+
+        Assert.Equal([path], Directory.GetFiles(folder));
+    }
+
+    [Fact]
     public void A_store_that_only_reads_leaves_the_file_alone_whatever_is_in_it()
     {
         using var workspace = new TempWorkspace();

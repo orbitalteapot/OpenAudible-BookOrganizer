@@ -11,6 +11,7 @@ import AppNotices from './components/AppNotices';
 import ErrorBoundary from './components/ErrorBoundary';
 import ProgressCard from './components/sort/ProgressCard';
 import { Banner, EmptyState } from './components/ui/Surface';
+import { canSeeSource } from './paths';
 import {
   isRunning,
   useBackendStopped,
@@ -94,8 +95,8 @@ export default function App() {
   const { inSource } = useBookFiles({
     books: library.books,
     coverToken: library.coverToken,
-    // Nothing to ask while the folder is not there: every book would count as not downloaded.
-    sourcePath: settings?.pathStatus?.source === 'notFound' ? null : settings?.sourcePath,
+    // Nothing to ask while the folder can't be seen: every book would count as not downloaded.
+    sourcePath: canSeeSource(settings) ? settings?.sourcePath : null,
     runFinishedUtc,
   });
   // Here rather than on the Sort page, so looking something up in the Library meanwhile does not lose it.

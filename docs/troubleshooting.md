@@ -75,7 +75,7 @@ drive or share is not connected, and an empty folder is in its place. Look in th
 - If you emptied the folder, or deleted that file, press **Start sorting** and choose **Sort into it anyway**.
 
 **"The destination folder cannot be the source folder or a folder inside it."** Choose a folder outside the one
-OpenAudible uses.
+OpenAudible uses. This also counts when a link leads there.
 
 **"Cannot write to the destination folder".** The organizer may not write there.
 
@@ -84,8 +84,8 @@ OpenAudible uses.
 - In Docker, `PUID` and `PGID` have to be a user who may write there. See the [Docker guide](docker.md).
 - On a Mac, open **System Settings > Privacy & Security > Files and Folders**, and allow it.
 
-**A folder is there, but the organizer does not see it.** The same accounts apply to reading. On the server's page, the
-folders are those of the computer the organizer runs on. In a container, they are the paths inside the container, such as
+**"The organizer has no permission to open …", or it does not see a folder that is there.** The same accounts apply to
+reading. On the server's page, the folders are those of the computer the organizer runs on. In a container, they are the paths inside the container, such as
 `/source`. A Windows service does not know drive letters of network drives: write `\\server\share\folder`.
 
 **The Sort page shows the folders but will not let you change them.** They are set outside the page, with `CSV_PATH`,
@@ -168,7 +168,8 @@ takes. The desktop app does not read them at all.
 has to be a folder on your computer.
 
 **"The saved settings could not be read, so the app started with the default settings."** The file was damaged. It is kept
-beside the new one, under the name in the message, so you can look up your choices in it.
+beside the new one, under the name in the message, so you can look up your choices in it. If the message says that the app
+will not save over the file, the organizer may not open it: give its account access, then restart it.
 
 **You updated the container and nothing changed.** `docker compose restart` does not fetch a new version. Run
 `docker compose pull && docker compose up -d`. If you wrote an exact version in the compose file, change it there.

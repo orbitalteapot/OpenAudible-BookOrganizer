@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef } from 'react';
 import { BookOpen, FileUp, RefreshCw } from 'lucide-react';
 import { useFocusFallback } from '../../hooks';
-import { canChoosePaths, CSV_FIELD, describePath, RUN_ACTIVE_PATH_REASON } from '../../paths';
+import { canChoosePaths, canSeeSource, CSV_FIELD, describePath, RUN_ACTIVE_PATH_REASON } from '../../paths';
 import Button from '../ui/Button';
 import Disclosure from '../ui/Disclosure';
 import PageHeader from '../ui/PageHeader';
@@ -201,9 +201,12 @@ function LibraryPage({
       </div>
 
       {error && <Banner tone="critical">{error}</Banner>}
-      {settings.pathStatus?.source === 'notFound' && (
+      {!canSeeSource(settings) && (
         <Banner tone="caution" actions={<Button onClick={() => onNavigate('sort')}>Go to Sort</Button>}>
-          The source folder was not found, so the app can&apos;t tell which books are downloaded.
+          {settings.pathStatus.source === 'notReadable'
+            ? 'The organizer has no permission to open the source folder'
+            : 'The source folder was not found'}
+          , so the app can&apos;t tell which books are downloaded.
         </Banner>
       )}
       <ImportNotice skippedRows={library.skippedRows} warnings={library.warnings} />

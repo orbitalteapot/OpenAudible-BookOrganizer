@@ -75,8 +75,8 @@ closed to other users:
 book-organizer <command> [options]
 ```
 
-Write an option as `--source Books` or `--source=Books`. Put quotes around a path with spaces. Without a command, it does
-the same as `serve`.
+Write an option as `--source Books` or `--source=Books`. Put quotes around a path with spaces. A `~` at the start
+of a path is your home folder. Without a command, it does the same as `serve`.
 
 ### sort
 
@@ -172,7 +172,7 @@ What was saved on the web page counts only when the command knows where it is: f
 | 0 | Done. A book that is not in the source folder is no failure. | All |
 | 1 | It failed. For `sort` and `preview`, also when only some of the books did. | All |
 | 2 | The command is wrong, such as an unknown option. | All |
-| 3 | A file or folder cannot be used: it is missing, or the drive is not connected. | `sort`, `preview` |
+| 3 | A file or folder cannot be used: it is missing, the drive is not connected, or you have no permission to open it. | `sort`, `preview` |
 | 4 | Another sort is running for this destination. | `sort` |
 | 10 | There is a newer version. | `update` |
 | 75 | Another copy is using the same settings. | `serve` |

@@ -93,6 +93,7 @@ describe('ScheduleCard', () => {
   it.each([
     ['is named but not made yet', { pathStatus: { csv: 'ok', source: 'ok', destination: 'notFound' } }, true],
     ['is there after all', {}, false],
+    ['may not be opened', { pathStatus: { csv: 'ok', source: 'ok', destination: 'notReadable' } }, false],
     [
       'is set by the server',
       { pathStatus: { csv: 'ok', source: 'ok', destination: 'notFound' }, locks: { paths: true, schedule: false } },

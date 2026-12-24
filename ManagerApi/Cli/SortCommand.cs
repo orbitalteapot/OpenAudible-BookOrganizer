@@ -77,7 +77,7 @@ internal sealed class SortCommand(CliArguments args, Func<string, string?> read,
             report = report with { Run = report.Run.Canceled(null, UtcNow()) };
             exitCode = ExitCodes.Canceled;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not CliUsageException)
         {
             (var failure, exitCode) = ex switch
             {

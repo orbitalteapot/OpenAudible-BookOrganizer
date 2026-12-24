@@ -18,6 +18,12 @@ public enum SortPathProblemCode
     NotFound,
 
     /// <summary>
+    /// The user this program runs as may not open the file or folder, or one it is in. Kept apart from the codes
+    /// for a path that is not there: looking for a drive or making a new folder is no help.
+    /// </summary>
+    NotReadable,
+
+    /// <summary>
     /// The destination folder does not exist. Kept apart from <see cref="NotFound"/> because the
     /// answer is different: a person can choose to create it, an unattended run never does.
     /// </summary>

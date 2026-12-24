@@ -83,6 +83,7 @@ A request that is refused gets an error status and says why:
 | `csvNotFound` | The export is not there. |
 | `csvInvalid` | The file is not an OpenAudible export, or cannot be read. |
 | `notFound` | The source folder, or the folder to list, is not there. |
+| `notReadable` | The organizer has no permission to open the export, the source or the destination. |
 | `destinationMissing` | The destination folder is not there. |
 | `destinationUnmounted` | The destination has lost the file earlier sorts left in it. The drive may not be connected. |
 | `destinationInsideSource` | The destination is the source folder, or inside it. |
@@ -190,7 +191,7 @@ curl http://127.0.0.1:5123/api/settings
 | `booksAtOnce` | How many books `normal` copies at once. It cannot be changed here. |
 | `schedule.mode` | `off`, `changes`, `interval`, `daily` or `weekly` |
 | `locks` | `true` for what the server's environment sets, which cannot be changed here |
-| `pathStatus` | `ok`, `notSet`, `notFound`, or `unmounted` for a destination that has lost the file earlier sorts left in it |
+| `pathStatus` | `ok`, `notSet`, `notFound`, `notReadable` when the organizer has no permission to open it, or `unmounted` for a destination that has lost the file earlier sorts left in it |
 | `pathMessages` | What is wrong with a path that the server's environment sets |
 | `serverWarnings` | Environment variables that were ignored, and why |
 | `keepRunningInBackground`, `openAtLogin` | Only the desktop app uses these. |

@@ -67,6 +67,33 @@ public sealed class TempWorkspace : IDisposable
         return WriteCsv(Enumerable.Range(0, count).Select(i => $"Book {i},Author,book-{i}").ToArray());
     }
 
+    /// <summary>
+    /// Takes every permission off <paramref name="folder"/> until the result is disposed. Null where that keeps
+    /// nobody out: root goes in all the same, and Windows has no Unix modes to set.
+    /// </summary>
+    public static IDisposable? TryClose(string folder)
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+        {
+            return null;
+        }
+
+        var closed = new ClosedFolder(folder, File.GetUnixFileMode(folder));
+        File.SetUnixFileMode(folder, UnixFileMode.None);
+        return closed;
+    }
+
+    private sealed class ClosedFolder(string folder, UnixFileMode mode) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(folder, mode);
+            }
+        }
+    }
+
     public string WriteDestinationFile(string relativePath, string content)
     {
         var path = Path.Combine(Destination, relativePath);

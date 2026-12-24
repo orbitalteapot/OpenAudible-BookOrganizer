@@ -23,7 +23,7 @@ internal sealed record CliConsole(TextWriter Out, TextWriter Error)
     public static CliConsole ForThisProcess(Func<string, string?> read)
     {
         var canRedraw = read("TERM") != "dumb";
-        return new CliConsole(Console.Out, Console.Error)
+        return new CliConsole(new CarefreeWriter(Console.Out), new CarefreeWriter(Console.Error))
         {
             OutIsTerminal = canRedraw && !Console.IsOutputRedirected,
             ErrorIsTerminal = canRedraw && !Console.IsErrorRedirected,
@@ -79,7 +79,7 @@ internal sealed record CliConsole(TextWriter Out, TextWriter Error)
             write();
             return true;
         }
-        catch (IOException)
+        catch (Exception ex) when (CarefreeWriter.IsLost(ex))
         {
             return false;
         }
@@ -96,6 +96,30 @@ internal sealed record CliConsole(TextWriter Out, TextWriter Error)
             return DefaultWidth;
         }
     }
+}
+
+/// <summary>
+/// Writes to <paramref name="writer"/> as long as that takes it, and drops the rest: what a command did, and the
+/// exit code that tells, do not depend on whether anyone could read about it.
+/// </summary>
+internal sealed class CarefreeWriter(TextWriter writer) : TextWriter
+{
+    public override Encoding Encoding => writer.Encoding;
+
+    /// <summary>Whether it was the output that failed: a full disk, a closed terminal or pipe, or an output closed from the start.</summary>
+    public static bool IsLost(Exception ex) => ex is IOException or UnauthorizedAccessException;
+
+    public override void Write(char value) => Try(() => writer.Write(value));
+
+    public override void Write(string? value) => Try(() => writer.Write(value));
+
+    public override void WriteLine() => Try(writer.WriteLine);
+
+    public override void WriteLine(string? value) => Try(() => writer.WriteLine(value));
+
+    public override void Flush() => Try(writer.Flush);
+
+    private static void Try(Action write) => CliConsole.Try(write);
 }
 
 /// <summary>Passes on what the shared services warn about, without the category and stack trace a server's log has.</summary>

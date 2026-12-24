@@ -62,7 +62,7 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
     {
         var defaults = new AppSettings();
         var empty = new SavedState(defaults, new ScheduleState());
-        if (_path is null || !File.Exists(_path))
+        if (_path is null || (!File.Exists(_path) && !SortPathValidator.IsClosed(_path)))
         {
             return empty;
         }

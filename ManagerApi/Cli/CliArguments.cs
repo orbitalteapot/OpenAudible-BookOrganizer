@@ -24,6 +24,30 @@ internal sealed class CliArguments
 
     public string? Value(CliOption option) => _values.GetValueOrDefault(option.Name);
 
+    /// <summary>
+    /// The full path of the file or folder given for <paramref name="option"/>, or null when it was not given.
+    /// A "~" at its start is the home folder, as in the shell, which leaves the one in "--data=~/books" alone:
+    /// taken for a name, it would make a folder that is really called that. "./~" still means one.
+    /// </summary>
+    /// <exception cref="CliUsageException">It starts in the home folder, and there is none.</exception>
+    public string? FullPath(CliOption option)
+    {
+        if (Value(option) is not { } path)
+        {
+            return null;
+        }
+
+        if (path[0] != '~' || (path.Length > 1 && path[1] != Path.DirectorySeparatorChar && path[1] != Path.AltDirectorySeparatorChar))
+        {
+            return Path.GetFullPath(path);
+        }
+
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return home.Length > 0
+            ? Path.GetFullPath(home + path[1..])
+            : throw Wrong($"{option.Name} cannot be \"{path}\": there is no home folder for \"~\" to stand for. Give the whole path.");
+    }
+
     /// <summary>Whether a switch was given, or null when neither it nor its negation was.</summary>
     public bool? Switch(CliOption option) => Value(option) is { } name ? name != option.Negation : null;
 
@@ -150,7 +174,7 @@ internal sealed class CliArguments
         var elsewhere = CliCommands.All.Where(command => command.Options.Any(option => option.Names.Contains(name))).ToList();
         throw Wrong(elsewhere.Count > 0
             ? $"\"{Command.Name}\" has no option {name}. It belongs to {string.Join(" and ", elsewhere.Select(command => $"\"{command.Name}\""))}."
-            : $"There is no option {name}.{DidYouMean(name, Command.Options.SelectMany(option => option.Names))}");
+            : $"There is no option {name}.{DidYouMean(name, Command.Options.SelectMany(option => option.Names).Append(CliCommands.Help.Name))}");
     }
 
     private static CliCommand FindCommand(string name)

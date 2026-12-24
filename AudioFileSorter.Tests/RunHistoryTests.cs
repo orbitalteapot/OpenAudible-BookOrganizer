@@ -30,6 +30,33 @@ public class RunHistoryTests
         Assert.Empty(new RunHistory(config, NullLogger<RunHistory>.Instance).Runs);
     }
 
+    /// <summary>The first sort after the folder opens again would otherwise save its own run over all of them.</summary>
+    [Fact]
+    public void Runs_in_a_folder_that_is_closed_are_not_taken_for_none()
+    {
+        using var workspace = new TempWorkspace();
+        var folder = Path.Combine(workspace.Root, "settings");
+        var config = new ServerConfig { SettingsPath = Path.Combine(folder, "settings.json") };
+        new RunHistory(config, NullLogger<RunHistory>.Instance).Add(Finished(RunTrigger.Manual, minute: 1));
+        var saved = File.ReadAllText(config.HistoryPath!);
+
+        RunHistory history;
+        using (var closed = TempWorkspace.TryClose(folder))
+        {
+            if (closed is null)
+            {
+                return;
+            }
+
+            history = new RunHistory(config, NullLogger<RunHistory>.Instance);
+        }
+
+        history.Add(Finished(RunTrigger.Manual, minute: 2));
+
+        Assert.Equal(saved, File.ReadAllText(config.HistoryPath!));
+        Assert.Equal([config.HistoryPath!], Directory.GetFiles(folder));
+    }
+
     [Fact]
     public async Task A_sort_cut_off_by_a_crash_is_in_the_history_after_the_restart()
     {

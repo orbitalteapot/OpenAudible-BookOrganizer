@@ -68,6 +68,11 @@ export function describePath({ field, status, kind, variable }, settings, error,
         tone: 'critical',
         text: settings.pathMessages?.[status] ?? `${kind === 'file' ? 'File' : 'Folder'} not found`,
       };
+    case 'notReadable':
+      return {
+        tone: 'critical',
+        text: settings.pathMessages?.[status] ?? `The organizer has no permission to open this ${kind}`,
+      };
     case 'notWritable':
       return { tone: 'critical', text: "Can't write to this folder" };
     case 'unmounted':
@@ -80,6 +85,11 @@ export function describePath({ field, status, kind, variable }, settings, error,
   }
 }
 
+/** Whether the backend can look for books in the source folder. While it cannot, none is known to be missing. */
+export function canSeeSource(settings) {
+  return !['notFound', 'notReadable'].includes(settings?.pathStatus?.source);
+}
+
 /**
  * Whether paths can be chosen on the page: with the system's own pickers in the desktop app, and through
  * the server's folders in a browser when the server allows it. Never when the server sets them.
@@ -88,14 +98,14 @@ export function canChoosePaths(settings, isElectron) {
   return !settings?.locks?.paths && Boolean(isElectron || settings?.canBrowse);
 }
 
-/** Error codes that say a path is not there, which the backend finding it later answers. */
-const NOT_THERE_CODES = new Set(['notSet', 'notFound', 'destinationMissing', 'csvNotFound']);
+/** Error codes that say a path is not there or closed to the organizer, which the backend finding it later answers. */
+const NOT_THERE_CODES = new Set(['notSet', 'notFound', 'notReadable', 'destinationMissing', 'csvNotFound']);
 
 /**
  * Whether an error about a path (`{ field, code }`, as the backend sent it) is moot because the
  * backend now finds that path: a drive was plugged in, a volume mounted. The one rule for every
  * path error, however it came about (a refused save, a refused start). Only errors that said the path
- * was not there: "can't write" or "inside the source" are not answered by the folder being found.
+ * could not be seen: "can't write" or "inside the source" are not answered by the folder being found.
  */
 export function isFoundAgain({ field, code }, pathStatus) {
   const path = PATH_FIELDS.find((candidate) => candidate.field === field);

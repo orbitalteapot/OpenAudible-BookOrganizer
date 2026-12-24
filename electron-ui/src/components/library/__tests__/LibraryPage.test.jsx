@@ -65,17 +65,20 @@ describe('Library page', () => {
     );
   });
 
-  it('says that the source folder is gone, rather than that no book is downloaded', async () => {
-    const pathStatus = { csv: 'ok', source: 'notFound', destination: 'ok' };
-    // What the organizer finds in a folder that is not there.
+  it.each([
+    ['gone', 'notFound', 'The source folder was not found'],
+    ['closed to the organizer', 'notReadable', 'The organizer has no permission to open the source folder'],
+  ])('says that the source folder is %s, rather than that no book is downloaded', async (_, source, problem) => {
+    const pathStatus = { csv: 'ok', source, destination: 'ok' };
+    // What the organizer finds in a folder it cannot see.
     await openLibrary({ settings: settingsResponse({ pathStatus }), files: { inSource: [false, false, false], count: 3 } });
 
-    const notice = screen.getByText("The source folder was not found, so the app can't tell which books are downloaded.");
+    const notice = screen.getByText(`${problem}, so the app can't tell which books are downloaded.`);
     expect(shown().some((name) => name.includes('not downloaded'))).toBe(false);
     expect(screen.queryByRole('group', { name: 'Downloaded' })).toBeNull();
     expect(getBookFiles).not.toHaveBeenCalled();
 
-    // The drive is plugged in again, and the window looked at.
+    // It has been put right, and the window looked at.
     vi.mocked(getBookFiles).mockResolvedValue(FILES);
     vi.mocked(getSettings).mockResolvedValue(settingsResponse());
     fireEvent.focus(window);

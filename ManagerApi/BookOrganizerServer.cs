@@ -1,13 +1,15 @@
+using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using ManagerApi.Endpoints;
 using ManagerApi.Services;
 
 namespace ManagerApi;
 
 /// <summary>The web server: the API, the web page when it is there, and automatic sorting.</summary>
-public static class BookOrganizerServer
+public static partial class BookOrganizerServer
 {
     /// <summary>Runs until it is told to stop.</summary>
     /// <param name="args">Passed to the host, for its own settings.</param>
@@ -47,6 +49,11 @@ public static class BookOrganizerServer
             return SettingsFileLock.InUseExitCode;
         }
 
+        if (AddressProblem(config.BindUrl) is { } problem)
+        {
+            return CannotListen(problem);
+        }
+
         UseGuards(app, config);
         UseWebPage(app);
         app.MapApi();
@@ -61,13 +68,88 @@ public static class BookOrganizerServer
         {
             // Most often a port another program has. Left to itself this ends in a crash dump, with the
             // one line that matters somewhere in it.
-            app.Logger.LogCritical("Could not listen on {BindUrl}: {Reason}", config.BindUrl, ex.Message);
-            return 1;
+            return CannotListen(ex.Message);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("No server certificate was specified"))
+        {
+            return CannotListen("There is no certificate for https. Use http://, and a reverse proxy in front of it for https.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            // With where it came from: this may be a fault in one of the services that start here as well.
+            return CannotListen(ex.Message, ex);
         }
 
         app.WaitForShutdown();
         return 0;
+
+        int CannotListen(string reason, Exception? cause = null)
+        {
+            app.Logger.LogCritical(cause, "Could not listen on {BindUrl}: {Reason}", config.BindUrl, reason);
+            return 1;
+        }
     }
+
+    /// <summary>What is wrong with the addresses to listen on, or null. The web server's own words for it are for programmers.</summary>
+    internal static string? AddressProblem(string bindUrl)
+    {
+        foreach (var url in bindUrl.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            BindingAddress address;
+            try
+            {
+                address = BindingAddress.Parse(url);
+            }
+            catch (FormatException)
+            {
+                return NoAddress(url);
+            }
+
+            var isHttp = string.Equals(address.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(address.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+            if (!isHttp)
+            {
+                return $"\"{url}\" has to start with http://.";
+            }
+
+            if (address.PathBase.Length > 0)
+            {
+                return $"\"{url}\" has to end after the port, without \"{address.PathBase}\".";
+            }
+
+            // 0 takes any port that is free.
+            if (address.Port is < 0 or > 65535 || HasPortInHost(address))
+            {
+                return $"The port in \"{url}\" has to be a number from 1 to 65535.";
+            }
+
+            if (!address.IsUnixPipe && !address.IsNamedPipe && !IsHost(address.Host))
+            {
+                return NoAddress(url);
+            }
+        }
+
+        return null;
+
+        static string NoAddress(string url) => $"\"{url}\" is not an address. Use one like {ServerConfig.DefaultBindUrl}.";
+    }
+
+    /// <summary>A port that is no number, or far too large a one, is taken for a part of the host, and 80 for the port.</summary>
+    internal static bool HasPortInHost(BindingAddress address) =>
+        !address.IsUnixPipe && !address.IsNamedPipe && !IsHost(address.Host) &&
+        address.Host.LastIndexOf(':') is > 0 and var colon && IsHost(address.Host[..colon]);
+
+    /// <summary>
+    /// Whether this is an address or a name. The web server listens on every address there is for whatever it does
+    /// not know, so a mistyped 127.0.0.1 would open the page to the whole network.
+    /// </summary>
+    private static bool IsHost(string host) =>
+        host is "*" or "+" || IPAddress.TryParse(host, out _) ||
+        (Uri.CheckHostName(host) == UriHostNameType.Dns && !MistypedIpAddress().IsMatch(host));
+
+    /// <summary>Three numbers and something else, or anything that ends in a number, which no name does.</summary>
+    [GeneratedRegex(@"^([0-9]+\.){3}[^.]*$|(^|\.)[0-9]+\.?$")]
+    private static partial Regex MistypedIpAddress();
 
     private static void AddServices(IServiceCollection services, ServerConfig serverConfig)
     {

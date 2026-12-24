@@ -4,10 +4,10 @@ using AudioFileSorter.Model;
 namespace ManagerApi.Services;
 
 /// <summary>
-/// Whether each path can be seen right now: "ok", "notSet" or "notFound", or "unmounted" for a
-/// destination that no longer holds the marker earlier sorts left in it. Only looks, never writes,
-/// so a page can ask as often as it likes; whether the destination can be written is found out when
-/// a sort starts or automatic sorting is turned on.
+/// Whether each path can be seen right now: "ok", "notSet", "notFound" or "notReadable" (no
+/// permission to open it), or "unmounted" for a destination that no longer holds the marker earlier
+/// sorts left in it. Only looks, never writes, so a page can ask as often as it likes; whether the
+/// destination can be written is found out when a sort starts or automatic sorting is turned on.
 /// </summary>
 public sealed record PathStatus(string Csv, string Source, string Destination)
 {
@@ -35,6 +35,7 @@ public sealed record PathStatus(string Csv, string Source, string Destination)
     {
         null => "ok",
         SortPathProblemCode.NotSet => "notSet",
+        SortPathProblemCode.NotReadable => "notReadable",
         SortPathProblemCode.DestinationUnmounted => "unmounted",
         _ => "notFound"
     };

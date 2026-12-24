@@ -262,6 +262,26 @@ describe('SortPage', () => {
     expect(updateSettings).toHaveBeenCalledTimes(1);
   });
 
+  it('offers no new folder in place of one it has no permission to open, and drops that once it has', async () => {
+    const closed = { pathStatus: { csv: 'ok', source: 'ok', destination: 'notReadable' } };
+    await openSortPage({ settings: settingsResponse(closed) });
+    const destination = screen.getByLabelText('Destination folder');
+    expect(statusLine(destination).textContent).toBe('The organizer has no permission to open this folder');
+
+    const message = 'The organizer has no permission to open the destination folder: /books/library';
+    vi.mocked(startSort).mockRejectedValueOnce(
+      new ApiError(message, { status: 400, code: 'notReadable', field: 'destinationPath' })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Start sorting' }));
+    await waitFor(() => expect(statusLine(destination).textContent).toBe(message));
+    expect(screen.queryByRole('button', { name: 'Create folder and sort' })).toBeNull();
+
+    vi.mocked(getSettings).mockResolvedValue(settingsResponse());
+    fireEvent.focus(window);
+    await waitFor(() => expect(statusLine(destination).textContent).toBe('Found'));
+    expect(screen.queryByText(/Couldn't start the sort/)).toBeNull();
+  });
+
   it('drops a refused start once the folder it was about turns up', async () => {
     const unplugged = settingsResponse({ pathStatus: { csv: 'ok', source: 'notFound', destination: 'ok' } });
     await openSortPage({ settings: unplugged });

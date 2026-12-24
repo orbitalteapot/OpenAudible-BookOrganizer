@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using AudioFileSorter;
 using AudioFileSorter.Model;
 
 namespace ManagerApi.Services;
@@ -165,6 +166,8 @@ public sealed record ServerConfig
                 MissingMount("source", SourcePath!, variable),
             (SortPathProblemCode.NotFound or SortPathProblemCode.DestinationMissing, SortPathField.Destination) =>
                 MissingFolder("destination", DestinationPath!, variable),
+            (SortPathProblemCode.NotReadable, _) =>
+                $"{problem.Message}. Set PUID and PGID to a user and group who may open it on the host.",
             _ => problem.Message
         };
 
@@ -479,9 +482,9 @@ public sealed record ServerConfig
             logger.LogInformation("Answers only to IP addresses and these names: {Names}", string.Join(", ", AllowedHosts.Prepend("localhost")));
         }
 
-        LogPath(logger, SettingFor(SortPathField.Csv), CsvPath, File.Exists);
-        LogPath(logger, SettingFor(SortPathField.Source), SourcePath, Directory.Exists);
-        LogPath(logger, SettingFor(SortPathField.Destination), DestinationPath, Directory.Exists);
+        LogPath(logger, SettingFor(SortPathField.Csv), CsvPath, SortPathValidator.ValidateCsv);
+        LogPath(logger, SettingFor(SortPathField.Source), SourcePath, SortPathValidator.ValidateSource);
+        LogPath(logger, SettingFor(SortPathField.Destination), DestinationPath, path => SortPathValidator.InspectDestination(null, path));
         logger.LogInformation(
             "Defaults until chosen on the page: folder layout {Layout}, update check {ComparisonMode}, covers {Covers}, details files {Details}",
             SortOptions.ToWireValue(DefaultFolderLayout), SortOptions.ToWireValue(DefaultComparisonMode),
@@ -505,7 +508,7 @@ public sealed record ServerConfig
         }
     }
 
-    private static void LogPath(ILogger logger, string variable, string? path, Func<string, bool> exists)
+    private static void LogPath(ILogger logger, string variable, string? path, Func<string, SortPathProblem?> check)
     {
         if (path is null)
         {
@@ -513,6 +516,12 @@ public sealed record ServerConfig
             return;
         }
 
-        logger.LogInformation("{Variable}: {Path} ({State})", variable, path, exists(path) ? "found" : "missing");
+        var state = check(path)?.Code switch
+        {
+            null => "found",
+            SortPathProblemCode.NotReadable => "no permission to open it",
+            _ => "missing"
+        };
+        logger.LogInformation("{Variable}: {Path} ({State})", variable, path, state);
     }
 }

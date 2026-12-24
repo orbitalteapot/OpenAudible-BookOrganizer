@@ -419,6 +419,38 @@ public class SortScheduleTests
         Assert.Null(scheduler.GetStatus().BlockedReason);
     }
 
+    /// <summary>With every book "not found", it would count as done until the next one, and nobody would hear of it.</summary>
+    [Fact]
+    public async Task An_automatic_run_that_may_not_open_the_source_has_failed_and_is_tried_again()
+    {
+        using var workspace = new TempWorkspace();
+        var time = new FakeTimeProvider(Now);
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(3), 1440, time: time);
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, Now.AddDays(-1)));
+        using var closed = TempWorkspace.TryClose(workspace.Source);
+        if (closed is null)
+        {
+            return;
+        }
+
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastAttemptUtc == Now, "the regular run");
+        await scheduler.StopAsync(CancellationToken.None);
+
+        var status = scheduler.GetStatus();
+        Assert.Equal("notReadable", status.LastRun!.ErrorCode);
+        Assert.True(status.Retrying);
+        Assert.Contains("Set PUID and PGID", status.BlockedReason);
+        Assert.Equal("notReadable", Assert.Single(backend.History.Runs).ErrorCode);
+        Assert.True(WebhookNotifier.Wants(WebhookTrigger.Problems, RunStatus.Rejected(
+            RunTrigger.Scheduled, SortPathValidator.ValidateSource(workspace.Source)!, Now)));
+
+        var response = SettingsResponse.From(backend.Settings);
+        Assert.Equal(new PathStatus("ok", "notReadable", "ok"), response.PathStatus);
+        Assert.Contains("Set PUID and PGID", response.PathMessages.Source);
+    }
+
     [Fact]
     public async Task An_automatic_run_sorts_into_a_destination_chosen_since_the_last_one_was_marked()
     {

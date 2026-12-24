@@ -15,9 +15,9 @@ internal static class ServeCommand
     /// <exception cref="CliUsageException">An option has a value that cannot be used.</exception>
     public static ServerConfig Configure(CliArguments args, ServerConfig config)
     {
-        if (args.Value(CliCommands.DataOfServer) is { } folder)
+        if (args.FullPath(CliCommands.DataOfServer) is { } folder)
         {
-            config = config with { SettingsPath = Path.Combine(Path.GetFullPath(folder), SettingsFileName) };
+            config = config with { SettingsPath = Path.Combine(folder, SettingsFileName) };
         }
 
         return Listen(args, Paths(args, config));
@@ -39,9 +39,9 @@ internal static class ServeCommand
 
         config = config with
         {
-            CsvPath = PathOf(CliCommands.Csv) ?? config.CsvPath,
-            SourcePath = PathOf(CliCommands.Source) ?? config.SourcePath,
-            DestinationPath = PathOf(CliCommands.Destination) ?? config.DestinationPath,
+            CsvPath = args.FullPath(CliCommands.Csv) ?? config.CsvPath,
+            SourcePath = args.FullPath(CliCommands.Source) ?? config.SourcePath,
+            DestinationPath = args.FullPath(CliCommands.Destination) ?? config.DestinationPath,
             PathOptions = given
         };
 
@@ -50,8 +50,6 @@ internal static class ServeCommand
             ? config
             : throw new CliUsageException(
                 "Give --csv, --source and --destination together, or none of them to choose the folders on the web page.", args.Command);
-
-        string? PathOf(CliOption option) => args.Value(option) is { } value ? Path.GetFullPath(value) : null;
     }
 
     /// <summary>The address to listen on, where an option only replaces its own half of the one in ASPNETCORE_URLS.</summary>
@@ -97,9 +95,10 @@ internal static class ServeCommand
     {
         try
         {
-            return bindUrl.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            var first = bindUrl.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(BindingAddress.Parse)
                 .FirstOrDefault();
+            return first is null || BookOrganizerServer.HasPortInHost(first) ? null : first;
         }
         catch (FormatException)
         {
