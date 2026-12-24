@@ -80,7 +80,7 @@ export default function Welcome({ titleRef, canChoose, onChoose, chooseProps, ru
 
         <ol className={`mt-6 w-full divide-y divide-line ${PANEL}`}>
           <Step number={1} title="Export your book list from OpenAudible">
-            In OpenAudible, use <span className="font-medium text-fg">File &gt; Export</span> and save the list as a CSV or
+            In OpenAudible, use <span className="font-medium text-fg">File &gt; Export Book List</span> and save the list as a CSV or
             JSON file.
           </Step>
           <Step number={2} title="Open the export here">

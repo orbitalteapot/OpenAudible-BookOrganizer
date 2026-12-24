@@ -12,7 +12,7 @@ export const PATH_FIELDS = [
     label: 'OpenAudible export',
     noun: 'library export',
     kind: 'file',
-    description: 'Made in OpenAudible with File > Export.',
+    description: 'Made in OpenAudible with File > Export Book List.',
   },
   {
     field: 'sourcePath',

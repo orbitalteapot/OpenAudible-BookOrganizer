@@ -33,8 +33,8 @@ By default only this computer can. Set an address and a password (the user name 
 command prompt opened as administrator:
 
     reg add HKLM\SYSTEM\CurrentControlSet\Services\BookOrganizer /v Environment /t REG_MULTI_SZ /d "ASPNETCORE_URLS=http://0.0.0.0:5123\0OABO_PASSWORD=choose-a-long-one"
-    sc stop BookOrganizer
-    sc start BookOrganizer
+    net stop BookOrganizer
+    net start BookOrganizer
 
 and allow TCP port 5123 in Windows Firewall. Other people with an account on this computer can read
 a password set this way, so do not use one you use elsewhere.

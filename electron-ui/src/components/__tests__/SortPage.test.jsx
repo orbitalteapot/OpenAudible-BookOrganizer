@@ -135,7 +135,7 @@ describe('SortPage', () => {
   it('says what each folder is for, and that the source is only read', async () => {
     await openSortPage();
 
-    expect(screen.getByText('Made in OpenAudible with File > Export.')).toBeTruthy();
+    expect(screen.getByText('Made in OpenAudible with File > Export Book List.')).toBeTruthy();
     expect(screen.getByText(/Files here are only read, never changed\./)).toBeTruthy();
     expect(screen.getByText(/The source folder is never changed\./)).toBeTruthy();
   });
