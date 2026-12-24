@@ -191,7 +191,7 @@ curl http://127.0.0.1:5123/api/settings
 | `booksAtOnce` | How many books `normal` copies at once. It cannot be changed here. |
 | `schedule.mode` | `off`, `changes`, `interval`, `daily` or `weekly` |
 | `locks` | `true` for what the server's environment sets, which cannot be changed here |
-| `pathStatus` | `ok`, `notSet`, `notFound`, `notReadable` when the organizer has no permission to open it, or `unmounted` for a destination that has lost the file earlier sorts left in it |
+| `pathStatus` | `ok`, `notSet`, `notFound`, `notReadable` when the organizer has no permission to open it, `empty` for a source folder that holds nothing, or `unmounted` for a destination that has lost the file earlier sorts left in it |
 | `pathMessages` | What is wrong with a path that the server's environment sets |
 | `serverWarnings` | Environment variables that were ignored, and why |
 | `keepRunningInBackground`, `openAtLogin` | Only the desktop app uses these. |

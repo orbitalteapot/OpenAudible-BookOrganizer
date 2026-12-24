@@ -1272,13 +1272,18 @@ public class SortScheduleTests
     /// <summary>
     /// Moves the fake clock a minute at a time until <paramref name="condition"/> holds. Stepping
     /// rather than jumping keeps the test independent of whether the scheduler had started its
-    /// next wait before the clock moved.
+    /// next wait before the clock moved. The clock then stands still for up to ten seconds, so that
+    /// a sort on a busy machine does not seem to have started, or to have taken, minutes longer.
     /// </summary>
     private static async Task AdvanceUntil(FakeTimeProvider time, Func<bool> condition, string what)
     {
         for (var step = 0; step < 10 && !condition(); step++)
         {
-            await AdvanceAndSettle(time, TimeSpan.FromMinutes(1));
+            time.Advance(TimeSpan.FromMinutes(1));
+            for (var look = 0; look < 1000 && !condition(); look++)
+            {
+                await Task.Delay(10);
+            }
         }
 
         await TestBackend.WaitUntil(condition, what);

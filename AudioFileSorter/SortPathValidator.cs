@@ -58,6 +58,22 @@ public static class SortPathValidator
     }
 
     /// <summary>
+    /// Whether <paramref name="folder"/> is there and holds nothing at all, as the place of a drive or share does
+    /// while it is not mounted. Not a reason to refuse it: it may be new.
+    /// </summary>
+    public static bool IsEmptyFolder(string? folder)
+    {
+        try
+        {
+            return Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any();
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Whether this user is kept from finding out what is at <paramref name="path"/>. File.Exists and
     /// Directory.Exists answer false for that too, as if nothing were there.
     /// </summary>

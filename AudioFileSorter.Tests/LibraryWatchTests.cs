@@ -959,6 +959,7 @@ public class LibraryWatchTests
         library.AddBook("Late", "late");
 
         await TestBackend.WaitUntil(() => !library.Backend.Sort.IsSorting, "the sort to end");
+        Assert.Empty(library.Backend.History.Runs[0].Problems);
         await AdvanceUntil(library.Time, () => library.Backend.History.Runs.Count == 2, "the late book");
         await scheduler.StopAsync(CancellationToken.None);
         Assert.Contains(library.Workspace.DestinationFiles(), file => file.EndsWith("Late.m4b"));

@@ -72,6 +72,7 @@ describe('Library page', () => {
   it.each([
     ['gone', 'notFound', 'The source folder was not found'],
     ['closed to the organizer', 'notReadable', 'The organizer has no permission to open the source folder'],
+    ['empty, as the place of a drive that is not mounted', 'empty', 'The source folder is empty'],
   ])('says that the source folder is %s, rather than that no book is downloaded', async (_, source, problem) => {
     const pathStatus = { csv: 'ok', source, destination: 'ok' };
     // What the organizer finds in a folder it cannot see.

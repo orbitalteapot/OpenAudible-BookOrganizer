@@ -31,6 +31,7 @@ public class ApiEndpointTests
             DestinationPath = Path.Combine(workspace.Destination, "Audiobooks"),
             MountPointOf = folder => folder == workspace.Destination ? workspace.Destination : null
         };
+        workspace.WriteSourceFile("the-hobbit.m4b");
         await using var app = new ApiFactory(config);
         using var client = app.CreateClient();
 
@@ -724,8 +725,10 @@ public class ApiEndpointTests
         await ExpectStatus(await client.GetAsync("/api/books/files?v=old"), HttpStatusCode.NotFound);
     }
 
-    [Fact]
-    public async Task Covers_are_found_once_the_source_folder_is_connected()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Covers_are_found_once_the_source_folder_is_connected(bool emptyStandIn)
     {
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("the-hobbit.jpg", "picture");
@@ -737,10 +740,27 @@ public class ApiEndpointTests
 
         var away = workspace.Source + "-away";
         Directory.Move(workspace.Source, away);
+        if (emptyStandIn)
+        {
+            // What a drive that is not mounted leaves in its place on Linux.
+            Directory.CreateDirectory(workspace.Source);
+        }
+
         await ExpectStatus(await client.GetAsync(address), HttpStatusCode.NotFound);
 
+        Assert.Equal(emptyStandIn ? "empty" : "notFound", await SourceStatus());
+
+        if (emptyStandIn)
+        {
+            Directory.Delete(workspace.Source);
+        }
+
         Directory.Move(away, workspace.Source);
+        Assert.Equal("ok", await SourceStatus());
         Assert.Equal("picture", await client.GetStringAsync(address));
+
+        async Task<string?> SourceStatus() =>
+            (await ExpectStatus(await client.GetAsync("/api/settings"), HttpStatusCode.OK)).GetProperty("pathStatus").GetProperty("source").GetString();
     }
 
     [Fact]

@@ -12,6 +12,13 @@ import { summarizeLibrary } from './summary';
 import useChooseExport from './useChooseExport';
 import Welcome from './Welcome';
 
+/** Why it is not known which books are downloaded, by what the backend says of the source folder. */
+const SOURCE_PROBLEMS = {
+  notFound: 'The source folder was not found',
+  notReadable: 'The organizer has no permission to open the source folder',
+  empty: 'The source folder is empty',
+};
+
 /** Rows the export had that could not be read, with the reasons, folded away until asked for. */
 function ImportNotice({ skippedRows, warnings }) {
   if (skippedRows === 0 && warnings.length === 0) return null;
@@ -204,9 +211,7 @@ function LibraryPage({
       {error && <Banner tone="critical">{error}</Banner>}
       {!canSeeSource(settings) && (
         <Banner tone="caution" actions={<Button onClick={() => onNavigate('sort')}>Go to Sort</Button>}>
-          {settings.pathStatus.source === 'notReadable'
-            ? 'The organizer has no permission to open the source folder'
-            : 'The source folder was not found'}
+          {SOURCE_PROBLEMS[settings.pathStatus.source]}
           , so the app can&apos;t tell which books are downloaded.
         </Banner>
       )}

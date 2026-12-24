@@ -62,6 +62,8 @@ export function describePath({ field, status, kind, variable }, settings, error,
   switch (settings?.pathStatus?.[status]) {
     case 'ok':
       return { tone: 'positive', text: 'Found' };
+    case 'empty':
+      return { tone: 'caution', text: 'This folder is empty. Is the drive connected?' };
     case 'notFound':
       if (mayBeNew) return { tone: 'caution', text: NOT_THERE_YET };
       return {
@@ -85,9 +87,12 @@ export function describePath({ field, status, kind, variable }, settings, error,
   }
 }
 
-/** Whether the backend can look for books in the source folder. While it cannot, none is known to be missing. */
+/**
+ * Whether the backend can look for books in the source folder. While it cannot, none is known to be missing.
+ * An empty folder is what a drive that is not mounted leaves in its place, so that counts as not seeing it.
+ */
 export function canSeeSource(settings) {
-  return !['notFound', 'notReadable'].includes(settings?.pathStatus?.source);
+  return !['notFound', 'notReadable', 'empty'].includes(settings?.pathStatus?.source);
 }
 
 /**
@@ -109,7 +114,7 @@ const NOT_THERE_CODES = new Set(['notSet', 'notFound', 'notReadable', 'destinati
  */
 export function isFoundAgain({ field, code }, pathStatus) {
   const path = PATH_FIELDS.find((candidate) => candidate.field === field);
-  return Boolean(path) && NOT_THERE_CODES.has(code) && pathStatus?.[path.status] === 'ok';
+  return Boolean(path) && NOT_THERE_CODES.has(code) && ['ok', 'empty'].includes(pathStatus?.[path.status]);
 }
 
 /** "a", "a and b", "a, b and c". */

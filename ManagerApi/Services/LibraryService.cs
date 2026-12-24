@@ -283,7 +283,8 @@ public sealed class LibraryService(SettingsService settings)
 
     /// <summary>
     /// One locator for a whole library, as it lists each folder only once. One made while the source folder
-    /// cannot be seen is not kept, or a drive connected later would have no covers until the export is read again.
+    /// cannot be seen, or is an empty one in place of a drive, is not kept: a drive connected later would
+    /// have no covers until the export is read again.
     /// </summary>
     private CoverLocator CoversOf(LoadedLibrary library, string? source)
     {
@@ -297,7 +298,7 @@ public sealed class LibraryService(SettingsService settings)
 
         // Not under the lock: a network share that is gone can take long to say so.
         var locator = new CoverLocator(source);
-        if (SortPathValidator.ValidateSource(source) is not null)
+        if (SortPathValidator.ValidateSource(source) is not null || SortPathValidator.IsEmptyFolder(source))
         {
             return locator;
         }

@@ -73,6 +73,7 @@ public class LibraryServiceTests
     public async Task Each_reading_lists_the_cover_folders_once_and_reload_sees_covers_added_since()
     {
         using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"));
         var first = await Read(backend);
         Assert.Null(await backend.Library.FindCoverAsync(0, first));
