@@ -6,6 +6,7 @@ namespace ManagerApi.Services;
 public sealed record SettingsLocks(bool Paths, bool Schedule, bool CheckForUpdates);
 
 /// <summary>What GET and PUT /api/settings return: the settings in force, and what the page needs to explain them.</summary>
+/// <param name="BooksAtOnce">How many books the normal copy speed copies at once on this computer.</param>
 /// <param name="CanBrowse">Whether the page may look through the server's folders to choose the paths (see <see cref="FolderBrowser"/>).</param>
 /// <param name="Version">This program's version (see <see cref="AppInfo.Version"/>).</param>
 public sealed record SettingsResponse(
@@ -15,6 +16,7 @@ public sealed record SettingsResponse(
     string FolderLayout,
     string ComparisonMode,
     string CopySpeed,
+    int BooksAtOnce,
     bool CopyCovers,
     bool WriteDetails,
     ScheduleSettings Schedule,
@@ -41,6 +43,7 @@ public sealed record SettingsResponse(
             SortOptions.ToWireValue(settings.FolderLayout!.Value),
             SortOptions.ToWireValue(settings.ComparisonMode!.Value),
             SortOptions.ToWireValue(settings.CopySpeed),
+            config.NormalParallelism,
             settings.CopyCovers!.Value,
             settings.WriteDetails!.Value,
             ScheduleSettings.From(settings.Schedule),

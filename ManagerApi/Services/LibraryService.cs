@@ -14,6 +14,12 @@ public sealed record LoadedLibrary(
     (DateTime LastWriteUtc, long Length)? ExportStamp)
 {
     public static readonly LoadedLibrary None = new([], "", "", null);
+
+    /// <summary>
+    /// The covers in the source folder they were last looked for in. Kept with the reading, as they are
+    /// listed only once: Reload is how someone sees the covers added since.
+    /// </summary>
+    internal (string? Source, CoverLocator Locator)? Covers { get; set; }
 }
 
 /// <summary>A cover to send: where it is, and what kind of image it says it is.</summary>
@@ -25,7 +31,16 @@ public sealed class LibraryService(SettingsService settings)
     /// <summary>Books looked for in the source folder at once: on a network share nearly all of the time is waiting for answers.</summary>
     private const int LookupParallelism = 8;
 
+    /// <summary>How many of the pages that are open can still ask for their covers.</summary>
+    internal const int KeptReadings = 8;
+
     private readonly object _lock = new();
+
+    /// <summary>
+    /// What was read for a page, the last used first. Each device that opens the page has the export read
+    /// again, and those that had it open go on asking for the covers of the reading they were given.
+    /// </summary>
+    private readonly List<LoadedLibrary> _readings = [];
 
     /// <summary>
     /// What the page last read. A sort reads the export again when it has changed, and keeps that to
@@ -35,9 +50,6 @@ public sealed class LibraryService(SettingsService settings)
 
     /// <summary>What was read last, by the page or by a sort.</summary>
     private LoadedLibrary _latest = LoadedLibrary.None;
-
-    /// <summary>The covers of the library with this token, in this source folder.</summary>
-    private (string Token, string? Source, CoverLocator Covers)? _covers;
 
     /// <summary>The library the page is showing, or the one a sort read when no page has asked for any yet.</summary>
     public LoadedLibrary Shown
@@ -69,9 +81,52 @@ public sealed class LibraryService(SettingsService settings)
         lock (_lock)
         {
             _shown = library;
+            UseFirst(library);
+            ShareBooksOf(library);
         }
 
         return (library, result);
+    }
+
+    /// <summary>Puts <paramref name="library"/> first among the readings kept for the pages that are open.</summary>
+    private void UseFirst(LoadedLibrary library)
+    {
+        _readings.RemoveAll(reading => reading.Token == library.Token);
+        _readings.Insert(0, library);
+        if (_readings.Count > KeptReadings)
+        {
+            _readings.RemoveAt(KeptReadings);
+        }
+    }
+
+    /// <summary>
+    /// Has the other readings of the same, unchanged export use the list of <paramref name="library"/>, or each
+    /// time the page is opened would keep another copy of all the books. The newest list rather than the first,
+    /// so that Reload always shows what is in the file.
+    /// </summary>
+    private void ShareBooksOf(LoadedLibrary library)
+    {
+        for (var i = 0; i < _readings.Count; i++)
+        {
+            var reading = _readings[i];
+            if (reading.ExportStamp is not null && reading.ExportStamp == library.ExportStamp && reading.ExportPath == library.ExportPath)
+            {
+                _readings[i] = reading with { Books = library.Books };
+            }
+        }
+    }
+
+    /// <summary>The reading <paramref name="token"/> stands for, or null when it is no longer in memory.</summary>
+    private LoadedLibrary? ReadingOf(string token)
+    {
+        if (_readings.Find(reading => reading.Token == token) is not { } library)
+        {
+            // Read by a sort before any page asked, and given to whoever asked for the books since.
+            return _latest.Token == token ? _latest : null;
+        }
+
+        UseFirst(library);
+        return library;
     }
 
     /// <summary>
@@ -146,7 +201,7 @@ public sealed class LibraryService(SettingsService settings)
         LoadedLibrary? library;
         lock (_lock)
         {
-            library = token is null ? _shown ?? _latest : new[] { _shown, _latest }.FirstOrDefault(loaded => loaded?.Token == token);
+            library = token is null ? _shown ?? _latest : ReadingOf(token);
         }
 
         if (library is null || index < 0 || index >= library.Books.Count)
@@ -166,13 +221,13 @@ public sealed class LibraryService(SettingsService settings)
     {
         lock (_lock)
         {
-            if (_covers is not { } covers || covers.Token != library.Token || covers.Source != source)
+            if (library.Covers is not { } covers || covers.Source != source)
             {
-                covers = (library.Token, source, new CoverLocator(source));
-                _covers = covers;
+                covers = (source, new CoverLocator(source));
+                library.Covers = covers;
             }
 
-            return covers.Covers;
+            return covers.Locator;
         }
     }
 

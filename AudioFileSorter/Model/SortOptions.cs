@@ -59,8 +59,9 @@ public sealed record SortOptions
     /// <summary>
     /// Books copied at once by default. Copying is bound by the slower of the two volumes, and on a
     /// network share or a spinning disk more concurrency makes throughput worse, not better.
+    /// At least two, or it would be no different from <see cref="CopySpeed.Gentle"/>.
     /// </summary>
-    public static readonly int DefaultParallelism = Math.Clamp(Environment.ProcessorCount / 4, 1, 8);
+    public static readonly int DefaultParallelism = Math.Clamp(Environment.ProcessorCount / 4, 2, 8);
 
     /// <summary>The settings used when a caller does not supply any.</summary>
     public static readonly SortOptions Default = new();

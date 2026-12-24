@@ -16,6 +16,7 @@ public sealed record ServerConfig
     public const string IntervalVariable = "SORT_INTERVAL";
     public const string PlanVariable = "SORT_SCHEDULE";
     public const string UpdatesVariable = "CHECK_FOR_UPDATES";
+    public const string AllowedHostsVariable = "ALLOWED_HOSTS";
 
     /// <summary>
     /// Loopback by default: the desktop app's backend is an unauthenticated file API and must not be
@@ -76,6 +77,12 @@ public sealed record ServerConfig
     /// <summary>OABO_PASSWORD, or null to answer everyone (see <see cref="PasswordGate"/>). Never logged.</summary>
     public string? Password { get; init; }
 
+    /// <summary>
+    /// ALLOWED_HOSTS: the names the server is opened by, besides localhost and any IP address, or null when it
+    /// is unset (see <see cref="LocalRequestGuard.IsKnownName"/>).
+    /// </summary>
+    public IReadOnlyList<string>? AllowedHosts { get; init; }
+
     /// <summary>WEBHOOK_URL: told about finished sorts (see <see cref="WebhookNotifier"/>). May hold a secret, so only its host is logged.</summary>
     public Uri? WebhookUrl { get; init; }
 
@@ -119,8 +126,8 @@ public sealed record ServerConfig
 
     /// <summary>
     /// Every address it listens on is this computer's own: the desktop app's backend. Only that one
-    /// can tell which Host names and origins are its own (see <see cref="LocalRequestGuard"/>); the
-    /// container is reached by whatever name the network gives it.
+    /// can tell by itself which Host names and origins are its own (see <see cref="LocalRequestGuard"/>);
+    /// the container is reached by whatever name the network gives it.
     /// </summary>
     public bool IsLoopbackOnly => BindUrl
         .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -311,6 +318,7 @@ public sealed record ServerConfig
             Edition = edition,
             Username = username,
             Password = password,
+            AllowedHosts = ReadAllowedHosts(read, warnings),
             WebhookUrl = ReadWebhookUrl(read, warnings),
             WebhookOn = ReadWebhookTrigger(read, warnings),
             SettingsPath = SettingText.Normalize(read("OABO_SETTINGS_PATH")),
@@ -370,6 +378,37 @@ public sealed record ServerConfig
         }
     }
 
+    /// <summary>
+    /// The names in ALLOWED_HOSTS, or null when it is unset. One that cannot be read is left out, and does not
+    /// open the server to every name again.
+    /// </summary>
+    private static IReadOnlyList<string>? ReadAllowedHosts(Func<string, string?> read, List<string> warnings)
+    {
+        var value = SettingText.Normalize(read(AllowedHostsVariable));
+        if (value is null)
+        {
+            return null;
+        }
+
+        var names = new List<string>();
+        foreach (var entry in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            // The address as copied from the browser is as good as the name in it.
+            if (Uri.TryCreate(entry.Contains("://") ? entry : $"http://{entry}", UriKind.Absolute, out var address) &&
+                address.HostNameType is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6)
+            {
+                // As the browser sends it: in lower case, and "bücher" as "xn--bcher-kva".
+                names.Add(address.IdnHost.TrimEnd('.').ToLowerInvariant());
+            }
+            else
+            {
+                warnings.Add($"\"{entry}\" in {AllowedHostsVariable} was ignored — use whole names with commas between them, like \"books.example.com, nas.local\".");
+            }
+        }
+
+        return names;
+    }
+
     private static Uri? ReadWebhookUrl(Func<string, string?> read, List<string> warnings)
     {
         var value = SettingText.Normalize(read("WEBHOOK_URL"));
@@ -421,7 +460,23 @@ public sealed record ServerConfig
         logger.LogInformation("Password required: {Required}", Password is null ? "no" : "yes");
         if (Password is null && !IsLoopbackOnly)
         {
-            logger.LogInformation("Anyone who can reach this address can use it. Set OABO_PASSWORD to ask for a password.");
+            if (AllowedHosts is null)
+            {
+                // A site can point its own name at this address, and its page is then this server's own to the browser.
+                logger.LogInformation(
+                    "Anyone who can reach this address can use it, and so can the web sites that anyone on the network opens. " +
+                    "Set OABO_PASSWORD to ask for a password, which keeps both out. To keep out the web sites only, " +
+                    "list the names you open this server by in {Variable}.", AllowedHostsVariable);
+            }
+            else
+            {
+                logger.LogInformation("Anyone who can reach this address can use it. Set OABO_PASSWORD to ask for a password.");
+            }
+        }
+
+        if (AllowedHosts is not null)
+        {
+            logger.LogInformation("Answers only to IP addresses and these names: {Names}", string.Join(", ", AllowedHosts.Prepend("localhost")));
         }
 
         LogPath(logger, SettingFor(SortPathField.Csv), CsvPath, File.Exists);

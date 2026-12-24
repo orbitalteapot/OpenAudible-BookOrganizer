@@ -5,6 +5,8 @@ using ManagerApi.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
 
 namespace AudioFileSorter.Tests;
 
@@ -338,9 +340,7 @@ public class ApiEndpointTests
         using var client = app.CreateClient();
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/config")).StatusCode);
-        Assert.Equal(
-            HttpStatusCode.MethodNotAllowed,
-            (await client.PutAsJsonAsync("/api/schedule", new { intervalMinutes = 60 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync("/api/schedule", new { intervalMinutes = 60 })).StatusCode);
     }
 
     private static ServerConfig Locked(TempWorkspace workspace, string csvPath, string? destination = null) => new()
@@ -448,6 +448,68 @@ public class ApiEndpointTests
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/settings");
         request.Headers.Host = "nas.local";
         await ExpectStatus(await client.SendAsync(request), HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("http://0.0.0.0:5123", null)]
+    [InlineData("http://0.0.0.0:5123", "secret")]
+    [InlineData(ServerConfig.DefaultBindUrl, null)]
+    public async Task With_allowed_hosts_set_only_those_names_and_addresses_are_answered(string bindUrl, string? password)
+    {
+        var config = ServerConfig.FromEnvironment(name => name == "ALLOWED_HOSTS" ? "books.example.com, NAS.local" : null);
+        await using var app = new ApiFactory(config with { BindUrl = bindUrl, Password = password });
+        using var client = app.CreateClient();
+        var admitted = password is null ? HttpStatusCode.OK : HttpStatusCode.Unauthorized;
+
+        foreach (var host in new[] { "books.example.com", "Books.Example.com:8443", "nas.local.", "localhost:5123", "192.168.1.20:5123", "[fd00::20]:5123" })
+        {
+            await ExpectStatus(await Get("/api/settings", host), admitted);
+        }
+
+        foreach (var host in new[] { "evil.example", "books.example.com.evil.example", "example.com", "192.168.1.20.evil.example" })
+        {
+            foreach (var path in new[] { "/api/settings", "/", "/api/openapi.json" })
+            {
+                var refused = await Get(path, host);
+                Assert.Empty(refused.Headers.WwwAuthenticate);
+                var body = await ExpectStatus(refused, HttpStatusCode.BadRequest);
+                Assert.Contains($"\"{host}\"", body.GetProperty("error").GetString());
+                Assert.Contains("ALLOWED_HOSTS", body.GetProperty("error").GetString());
+            }
+
+            await ExpectStatus(await Get("/api/health", host), HttpStatusCode.OK);
+        }
+
+        // Anyone can send this one, so it proves nothing.
+        using var forwarded = new HttpRequestMessage(HttpMethod.Get, "/api/settings");
+        forwarded.Headers.Host = "evil.example";
+        forwarded.Headers.Add("X-Forwarded-Host", "books.example.com");
+        await ExpectStatus(await client.SendAsync(forwarded), HttpStatusCode.BadRequest);
+
+        Task<HttpResponseMessage> Get(string path, string host)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Host = host;
+            return client.SendAsync(request);
+        }
+    }
+
+    [Fact]
+    public async Task A_page_under_an_allowed_name_may_send_changes_to_a_server_only_its_proxy_can_reach()
+    {
+        await using var app = new ApiFactory(new ServerConfig { AllowedHosts = ["books.example.com"] });
+        using var client = app.CreateClient();
+
+        await ExpectStatus(await Save("https://books.example.com"), HttpStatusCode.OK);
+        await ExpectStatus(await Save("https://evil.example"), HttpStatusCode.Forbidden);
+
+        Task<HttpResponseMessage> Save(string origin)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Put, "/api/settings") { Content = JsonContent.Create(new { copySpeed = "gentle" }) };
+            request.Headers.Host = "books.example.com";
+            request.Headers.Add("Origin", origin);
+            return client.SendAsync(request);
+        }
     }
 
     [Fact]
@@ -605,9 +667,17 @@ public class ApiEndpointTests
             await ExpectStatus(await client.GetAsync($"/api/books/cover?{query}"), HttpStatusCode.NotFound);
         }
 
-        // Read again, the same place may hold another book, so its covers have another address.
+        // Read again, the same place may hold another book, so its covers have another address. The page
+        // that has the old one open, on another device, still gets its own.
+        File.WriteAllText(csv, "Title,Author,File name\nDune,Herbert,dune\nThe Hobbit,Tolkien,the-hobbit\n");
         parsed = await ExpectStatus(await client.PostAsync("/api/books/parse", EmptyJson()), HttpStatusCode.OK);
-        Assert.NotEqual(token, parsed.GetProperty("coverToken").GetString());
+        var newToken = parsed.GetProperty("coverToken").GetString();
+        Assert.NotEqual(token, newToken);
+        await ExpectStatus(await client.GetAsync($"/api/books/cover?index=0&v={newToken}"), HttpStatusCode.NotFound);
+        foreach (var address in new[] { $"index=1&v={newToken}", $"index=0&v={token}" })
+        {
+            Assert.Equal("picture", await client.GetStringAsync($"/api/books/cover?{address}"));
+        }
     }
 
     [Fact]
@@ -629,9 +699,8 @@ public class ApiEndpointTests
         workspace.WriteSourceFile("private.txt");
         await using var app = new ApiFactory(new ServerConfig());
         using var client = app.CreateClient();
-        var at = "/api/browse?path=" + Uri.EscapeDataString(workspace.Source);
 
-        var folder = await client.GetFromJsonAsync<JsonElement>(at + "&files=export");
+        var folder = await ExpectStatus(await client.PostAsJsonAsync("/api/browse", new { path = workspace.Source, files = "export" }), HttpStatusCode.OK);
         Assert.Equal(workspace.Source, folder.GetProperty("path").GetString());
         Assert.Equal(workspace.Root, folder.GetProperty("parent").GetString());
         Assert.False(folder.GetProperty("truncated").GetBoolean());
@@ -640,14 +709,14 @@ public class ApiEndpointTests
         Assert.Equal("file", folder.GetProperty("entries")[4].GetProperty("kind").GetString());
         Assert.Equal(Path.Combine(workspace.Source, "disc 2"), folder.GetProperty("entries")[1].GetProperty("path").GetString());
 
-        Assert.Equal(["Åse", "disc 2", "Disc 10"], Names(await client.GetFromJsonAsync<JsonElement>(at)));
+        Assert.Equal(["Åse", "disc 2", "Disc 10"], Names(await ExpectStatus(await client.PostAsJsonAsync("/api/browse", new { path = workspace.Source }), HttpStatusCode.OK)));
 
-        var home = await client.GetFromJsonAsync<JsonElement>("/api/browse");
+        var home = await ExpectStatus(await client.PostAsync("/api/browse", EmptyJson()), HttpStatusCode.OK);
         Assert.Contains(home.GetProperty("path").GetString(), home.GetProperty("roots").EnumerateArray().Select(root => root.GetString()));
 
         foreach (var path in new[] { "relative/folder", Path.Combine(workspace.Root, "missing"), Path.Combine(workspace.Source, "books.json") })
         {
-            var body = await ExpectStatus(await client.GetAsync("/api/browse?path=" + Uri.EscapeDataString(path)), HttpStatusCode.BadRequest);
+            var body = await ExpectStatus(await client.PostAsJsonAsync("/api/browse", new { path }), HttpStatusCode.BadRequest);
             Assert.Contains(path, body.GetProperty("error").GetString());
         }
 
@@ -666,35 +735,82 @@ public class ApiEndpointTests
 
         await using var app = new ApiFactory(new ServerConfig());
         using var client = app.CreateClient();
-        var folder = await client.GetFromJsonAsync<JsonElement>("/api/browse?path=" + Uri.EscapeDataString(workspace.Source));
+        var folder = await ExpectStatus(await client.PostAsJsonAsync("/api/browse", new { path = workspace.Source }), HttpStatusCode.OK);
 
         Assert.True(folder.GetProperty("truncated").GetBoolean());
         Assert.Equal(FolderBrowser.MaxEntries, folder.GetProperty("entries").GetArrayLength());
     }
 
     [Fact]
-    public async Task Folders_cannot_be_looked_through_when_the_server_sets_them_or_for_another_site()
+    public async Task Folders_cannot_be_looked_through_when_the_server_sets_them()
     {
-        await using (var app = new ApiFactory(new ServerConfig { SourcePath = "/books" }))
+        await using var app = new ApiFactory(new ServerConfig { SourcePath = "/books" });
+        using var client = app.CreateClient();
+
+        Assert.False((await client.GetFromJsonAsync<JsonElement>("/api/settings")).GetProperty("canBrowse").GetBoolean());
+        var body = await ExpectStatus(await client.PostAsync("/api/browse", EmptyJson()), HttpStatusCode.Forbidden);
+        Assert.Equal("browseDisabled", body.GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData(ServerConfig.DefaultBindUrl)]
+    [InlineData("http://0.0.0.0:5123")]
+    public async Task No_other_web_site_can_have_a_folder_looked_at(string bindUrl)
+    {
+        // On Windows, looking at \\server\share signs in to that server: the request alone does the harm.
+        using var workspace = new TempWorkspace();
+        Directory.CreateDirectory(Path.Combine(workspace.Source, "Tolkien"));
+        await using var app = new ApiFactory(new ServerConfig { BindUrl = bindUrl });
+        using var client = app.CreateClient();
+
+        // An <img>, a sandboxed frame, a frame of a page on disk and a plain page. What a browser says of
+        // itself in Sec-Fetch-Site it only says to https and localhost, so none of them has it here.
+        foreach (var origin in new[] { null, "null", "file://", "https://evil.example" })
         {
-            using var client = app.CreateClient();
-            Assert.False((await client.GetFromJsonAsync<JsonElement>("/api/settings")).GetProperty("canBrowse").GetBoolean());
-            var body = await ExpectStatus(await client.GetAsync("/api/browse"), HttpStatusCode.Forbidden);
-            Assert.Equal("browseDisabled", body.GetProperty("code").GetString());
+            var asked = await Send(HttpMethod.Get, "/api/browse?path=" + Uri.EscapeDataString(workspace.Source), origin);
+            Assert.NotEqual(HttpStatusCode.OK, asked.StatusCode);
+
+            // Everything else a page may send without asking the server first.
+            foreach (var type in new[] { "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x" })
+            {
+                var sent = await Send(HttpMethod.Post, "/api/browse", origin, content: $$"""{"path":{{JsonSerializer.Serialize(workspace.Source)}}}""", type);
+                Assert.False(sent.IsSuccessStatusCode);
+                Assert.DoesNotContain("Tolkien", await sent.Content.ReadAsStringAsync());
+            }
         }
 
-        await using (var app = new ApiFactory(new ServerConfig()))
+        // JSON takes a preflight, which only the dev server's page passes.
+        foreach (var origin in new[] { "null", "file://", "https://evil.example" })
         {
-            using var client = app.CreateClient();
-            using var image = new HttpRequestMessage(HttpMethod.Get, "/api/browse?path=%5C%5Cevil.example%5Cshare");
-            image.Headers.Add("Sec-Fetch-Site", "cross-site");
-            await ExpectStatus(await client.SendAsync(image), HttpStatusCode.Forbidden);
+            Assert.False((await Preflight(origin)).Headers.Contains("Access-Control-Allow-Origin"));
+        }
 
-            // The desktop window's page is from a file, which a browser calls another site as well.
-            using var window = new HttpRequestMessage(HttpMethod.Get, "/api/browse");
-            window.Headers.Add("Sec-Fetch-Site", "cross-site");
-            window.Headers.Add("Origin", "file://");
-            await ExpectStatus(await client.SendAsync(window), HttpStatusCode.OK);
+        Assert.True((await Preflight("http://localhost:5173")).Headers.Contains("Access-Control-Allow-Origin"));
+
+        Task<HttpResponseMessage> Preflight(string origin)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Options, "/api/browse");
+            request.Headers.Add("Origin", origin);
+            request.Headers.Add("Access-Control-Request-Method", "POST");
+            request.Headers.Add("Access-Control-Request-Headers", "content-type");
+            return client.SendAsync(request);
+        }
+
+        Task<HttpResponseMessage> Send(HttpMethod method, string path, string? origin, string? content = null, string? type = null)
+        {
+            var request = new HttpRequestMessage(method, path);
+            if (origin is not null)
+            {
+                request.Headers.Add("Origin", origin);
+            }
+
+            if (content is not null)
+            {
+                request.Content = new StringContent(content);
+                request.Content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(type!);
+            }
+
+            return client.SendAsync(request);
         }
     }
 
@@ -764,17 +880,173 @@ public class ApiEndpointTests
         Assert.Equal(19, operations.Count);
         Assert.All(operations, operation => Assert.False(string.IsNullOrWhiteSpace(operation.Value.GetProperty("summary").GetString()), operation.Name));
         Assert.Equal("OpenAudible Book Organizer", description.GetProperty("info").GetProperty("title").GetString());
+
+        // Whoever follows the description is not refused for something it leaves out.
+        var signIn = description.GetProperty("components").GetProperty("securitySchemes").GetProperty("basic");
+        Assert.Equal("http", signIn.GetProperty("type").GetString());
+        Assert.Equal("basic", signIn.GetProperty("scheme").GetString());
+        Assert.True(description.GetProperty("security")[0].TryGetProperty("basic", out _));
+        foreach (var (name, operation) in operations)
+        {
+            var isHealth = name == "get /api/health";
+            Assert.Equal(!isHealth, DescribesRefusal(operation, "401"));
+            Assert.Equal(isHealth, operation.TryGetProperty("security", out var security) && security.GetArrayLength() == 0);
+
+            var changes = !name.StartsWith("get ", StringComparison.Ordinal);
+            Assert.Equal(changes, DescribesRefusal(operation, "403"));
+            Assert.Equal(changes, DescribesRefusal(operation, "415"));
+            Assert.Equal(changes, operation.TryGetProperty("requestBody", out var body));
+            if (changes)
+            {
+                Assert.True(body.GetProperty("required").GetBoolean(), name);
+                Assert.Equal("application/json", Assert.Single(body.GetProperty("content").EnumerateObject()).Name);
+            }
+        }
+
+        static bool DescribesRefusal(JsonElement operation, string status) =>
+            operation.GetProperty("responses").TryGetProperty(status, out var response) &&
+            response.GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString() ==
+            "#/components/schemas/ErrorResponse";
+    }
+
+    [Theory]
+    [InlineData("PUT", "/api/settings", """{"copyCovers":"yes"}""", "\"copyCovers\" has a value of the wrong kind", "copyCovers")]
+    [InlineData("PUT", "/api/settings", """{"schedule":{"intervalMinutes":"often"}}""", "\"schedule.intervalMinutes\" has a value of the wrong kind", "schedule")]
+    [InlineData("PUT", "/api/settings", "{bad", "not valid JSON", null)]
+    [InlineData("PUT", "/api/settings", """{"copyCovers":tru}""", "not valid JSON", null)]
+    [InlineData("PUT", "/api/settings", """{"copyCovers":""", "not valid JSON", null)]
+    [InlineData("POST", "/api/sort/start", "[]", "JSON object", null)]
+    [InlineData("POST", "/api/browse", "\"/books\"", "JSON object", null)]
+    [InlineData("GET", "/api/books/cover?index=x", null, "/api/openapi.json", null)]
+    public async Task A_request_that_cannot_be_read_says_what_is_wrong(string method, string path, string? json, string expected, string? field)
+    {
+        var log = new RecordingLogger<ApiEndpointTests>();
+        await using var app = new ApiFactory(new ServerConfig(), log);
+        using var client = app.CreateClient();
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
+        if (json is not null)
+        {
+            request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+        }
+
+        var body = await ExpectStatus(await client.SendAsync(request), HttpStatusCode.BadRequest);
+
+        var error = body.GetProperty("error").GetString()!;
+        Assert.Contains(expected, error);
+        Assert.Equal(field, body.GetProperty("field").GetString());
+        // Names of the program's own types mean nothing to whoever sent the request.
+        Assert.DoesNotContain("Nullable", error);
+        Assert.DoesNotContain("Request", error);
+        // The sender's mistake, not the server's.
+        Assert.DoesNotContain(log.Messages, message => message.Contains("exception", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task A_request_that_is_too_large_or_in_an_unknown_encoding_says_so()
+    {
+        await using var app = new ApiFactory(new ServerConfig());
+        // Only the real server puts a limit to the size of a request.
+        app.UseKestrel(0);
+        app.StartServer();
+        using var client = app.CreateClient();
+
+        using var large = new HttpRequestMessage(HttpMethod.Put, "/api/settings");
+        large.Content = new StringContent(new string(' ', 31_000_000), System.Text.Encoding.UTF8, "application/json");
+        // Asks before it sends all of it, as the server hangs up on whoever goes on sending.
+        large.Headers.ExpectContinue = true;
+        var body = await ExpectStatus(await client.SendAsync(large), HttpStatusCode.RequestEntityTooLarge);
+        Assert.Contains("too large", body.GetProperty("error").GetString());
+
+        using var unknown = new StringContent("{}");
+        unknown.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse("application/json; charset=klingon");
+        body = await ExpectStatus(await client.PutAsync("/api/settings", unknown), HttpStatusCode.UnsupportedMediaType);
+        Assert.Contains("application/json", body.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task An_address_the_api_does_not_have_is_an_error_and_not_the_page()
+    {
+        using var web = new TempWorkspace();
+        await using var app = WithWebPage(web);
+        using var client = app.CreateClient();
+
+        foreach (var request in new[]
+                 {
+                     new HttpRequestMessage(HttpMethod.Get, "/api/setings"),
+                     new HttpRequestMessage(HttpMethod.Get, "/api"),
+                     new HttpRequestMessage(HttpMethod.Get, "/api/sort/start"),
+                     new HttpRequestMessage(HttpMethod.Post, "/api/history") { Content = EmptyJson() }
+                 })
+        {
+            var body = await ExpectStatus(await client.SendAsync(request), HttpStatusCode.NotFound);
+            Assert.Contains($"{request.Method} {request.RequestUri!.AbsolutePath}", body.GetProperty("error").GetString());
+        }
+
+        Assert.Equal("the page", await client.GetStringAsync("/apiary"));
+        await ExpectStatus(await client.GetAsync("/api/health"), HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/api/health"))).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/", "no-cache")]
+    [InlineData("/index.html", "no-cache")]
+    [InlineData("/library", "no-cache")]
+    [InlineData("/assets/index-abc.js", "max-age=31536000, immutable")]
+    public async Task A_browser_asks_for_the_page_again_and_keeps_only_what_never_changes(string address, string caching)
+    {
+        using var web = new TempWorkspace();
+        await using var app = WithWebPage(web);
+        using var client = app.CreateClient();
+
+        var response = await client.GetAsync(address);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(caching, Assert.Single(response.Headers.GetValues("Cache-Control")));
+    }
+
+    /// <summary>The app as the server edition ships it, with a page beside it.</summary>
+    private static ApiFactory WithWebPage(TempWorkspace web)
+    {
+        var assets = Directory.CreateDirectory(Path.Combine(web.Root, "wwwroot", "assets"));
+        File.WriteAllText(Path.Combine(web.Root, "wwwroot", "index.html"), "the page");
+        File.WriteAllText(Path.Combine(assets.FullName, "index-abc.js"), "code");
+        return new ApiFactory(new ServerConfig(), webRoot: Path.Combine(web.Root, "wwwroot"));
     }
 
     /// <summary>A POST with no body, sent as JSON the way the page sends it.</summary>
     private static StringContent EmptyJson() => new(string.Empty, System.Text.Encoding.UTF8, "application/json");
 
     /// <summary>The real app, with the given configuration in place of whatever the environment says.</summary>
-    private sealed class ApiFactory(ServerConfig config) : WebApplicationFactory<Program>
+    private sealed class ApiFactory(ServerConfig config, ILogger? log = null, string? webRoot = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.ConfigureServices(services => services.AddSingleton(config));
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton(config);
+                if (webRoot is not null)
+                {
+                    // Set here, as the factory's own way is an argument, which the command line refuses.
+                    var environment = services.Select(service => service.ImplementationInstance).OfType<IWebHostEnvironment>().First();
+                    environment.ContentRootPath = Path.GetDirectoryName(webRoot)!;
+                    environment.WebRootPath = webRoot;
+                    environment.WebRootFileProvider = new PhysicalFileProvider(webRoot);
+                }
+
+                if (log is not null)
+                {
+                    services.AddSingleton<ILoggerProvider>(new LogInto(log));
+                }
+            });
+        }
+
+        private sealed class LogInto(ILogger log) : ILoggerProvider
+        {
+            public ILogger CreateLogger(string categoryName) => log;
+
+            public void Dispose()
+            {
+            }
         }
     }
 }

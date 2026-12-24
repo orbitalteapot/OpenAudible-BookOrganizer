@@ -94,11 +94,11 @@ A request that is refused gets an error status and says why:
 | 400 | Something is wrong with the request or a setting. If the body is not valid JSON, the answer is empty. |
 | 401 | The user name or password is missing or wrong. |
 | 403 | Not allowed here. |
-| 404 | There is no such cover. |
+| 404 | There is no such address, or no such cover. |
 | 409 | A sort is running already. |
 | 415 | The `Content-Type` header is missing or is not JSON. |
 
-A mistyped address does not give an error: the server answers with the web page. If you get HTML, check the path.
+An address the API does not have gets status 404 too. If you get HTML, the address does not start with `/api/`.
 
 ## Sort from a script
 
@@ -159,6 +159,7 @@ curl http://127.0.0.1:5123/api/settings
   "folderLayout": "bookNumber",
   "comparisonMode": "quick",
   "copySpeed": "normal",
+  "booksAtOnce": 2,
   "copyCovers": false,
   "writeDetails": false,
   "schedule": { "mode": "off", "intervalMinutes": 1440, "time": "03:00", "day": "sunday" },

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AudioFileSorter.Model;
 using ManagerApi.Services;
 
@@ -13,7 +14,31 @@ namespace ManagerApi.Endpoints;
 public sealed record ErrorResponse(string Error, string? Code = null, string? Field = null)
 {
     public static ErrorResponse From(RunFailure failure) => new(failure.Error, failure.Code, failure.Field);
+
+    /// <summary>What is wrong with a request that could not be read, without the program's own names for things.</summary>
+    public static ErrorResponse From(BadHttpRequestException refusal)
+    {
+        if (refusal.InnerException is not JsonException problem)
+        {
+            return new ErrorResponse($"The request holds a value of the wrong kind. {ApiEndpoints.DescriptionPath} says what it can hold.");
+        }
+
+        // Text that is not JSON has the reader's own exception inside; a value that does not fit has not.
+        if (problem.InnerException is JsonException)
+        {
+            return new ErrorResponse("The request is not valid JSON.");
+        }
+
+        var name = problem.Path?.TrimStart('$', '.');
+        return string.IsNullOrEmpty(name)
+            ? new ErrorResponse("The request has to be a JSON object.")
+            : new ErrorResponse($"\"{name}\" has a value of the wrong kind.", Field: name.Split('.')[0]);
+    }
 }
+
+/// <param name="Path">A full path, or empty for the home folder.</param>
+/// <param name="Files">"export" lists the .csv and .json files as well.</param>
+public sealed record BrowseRequest(string? Path = null, string? Files = null);
 
 public sealed record HealthResponse(string Status);
 

@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Net.Http.Headers;
 
 namespace ManagerApi.Services;
@@ -6,19 +7,17 @@ namespace ManagerApi.Services;
 /// Keeps web sites out of the backend.
 ///
 /// CORS only stops a page from reading an answer; it does not stop a page on any web site from
-/// sending a simple POST to the backend, which is enough to start or cancel a sort. So a request
-/// that changes something must be JSON, which a browser will not send cross-site without a
-/// preflight the CORS policy refuses. That holds for the container as much as for the desktop app.
+/// sending a simple GET or POST to the backend, which is enough to start or cancel a sort. So a request
+/// that does something must not be a GET, and any other must be JSON, which a browser will not send
+/// cross-site without a preflight the CORS policy refuses. That holds for the container as much as for
+/// the desktop app.
 ///
 /// The desktop backend also checks where a change comes from, and only answers to its own host
-/// names (see <see cref="AllowedHosts"/>): without that a site can rebind its own name to 127.0.0.1
+/// names (see <see cref="IsKnownName"/>): without that a site can rebind its own name to 127.0.0.1
 /// and read the settings and the library.
 /// </summary>
 public static class LocalRequestGuard
 {
-    /// <summary>The names the desktop backend answers to. Anything else is a rebound name.</summary>
-    public static readonly string[] AllowedHosts = ["127.0.0.1", "localhost", "[::1]"];
-
     /// <summary>The Vite dev server, whose page talks to a backend started by hand.</summary>
     public static readonly string[] DevServerOrigins = ["http://localhost:5173", "http://127.0.0.1:5173"];
 
@@ -29,14 +28,40 @@ public static class LocalRequestGuard
     /// </summary>
     private static readonly string[] AppPageOrigins = ["null", "file://"];
 
-    /// <summary>Why <paramref name="request"/> is refused, or null to let it through.</summary>
-    /// <param name="checkOrigin">
-    /// Whether a change must come from the app's own page. Only the desktop backend knows what that
-    /// looks like: a container is often reached through a reverse proxy that changes the scheme or
+    /// <summary>
+    /// Whether the name <paramref name="request"/> was sent to can be this server's own. A web site can point
+    /// its name at the server's address, and to the browser its page is then the server's own. It cannot do
+    /// that with an IP address or localhost.
+    ///
+    /// A server open to the network, often through a reverse proxy, is reached by names it cannot know, so it
+    /// answers to all of them until ALLOWED_HOSTS lists them. The health check always answers, as it says
+    /// nothing. What a proxy says in X-Forwarded-Host counts for nothing: such a page can send that as well.
+    /// </summary>
+    public static bool IsKnownName(HttpRequest request, ServerConfig config)
+    {
+        if ((config.AllowedHosts is null && !config.IsLoopbackOnly) || request.Path == PasswordGate.OpenPath)
+        {
+            return true;
+        }
+
+        // A browser always names a host; only a simple monitoring tool leaves it out. The dot some write at
+        // the end is not part of the name.
+        var host = request.Host.Host.TrimEnd('.');
+        return host.Length == 0 ||
+               IPAddress.TryParse(host, out _) ||
+               string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+               IsAllowedHost(host, config);
+    }
+
+    /// <summary>
+    /// Why <paramref name="request"/> is refused, or null to let it through.
+    ///
+    /// Whether a change comes from the app's own page is only checked on the desktop backend, which knows what
+    /// that looks like: a container is often reached through a reverse proxy that changes the scheme or
     /// the host name the backend sees, so its own page's origin would not match and every change
     /// would be refused. The JSON rule alone already keeps other sites' requests out there.
-    /// </param>
-    public static (int Status, string Error)? Refusal(HttpRequest request, bool checkOrigin)
+    /// </summary>
+    public static (int Status, string Error)? Refusal(HttpRequest request, ServerConfig config)
     {
         if (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method) || HttpMethods.IsOptions(request.Method))
         {
@@ -44,33 +69,27 @@ public static class LocalRequestGuard
         }
 
         var origin = request.Headers.Origin.ToString();
-        if (checkOrigin && origin.Length > 0 && !IsAllowedOrigin(origin, request))
+        if (config.IsLoopbackOnly && origin.Length > 0 && !IsAllowedOrigin(origin, request, config))
         {
             return (StatusCodes.Status403Forbidden, "Requests from other web sites are not accepted.");
         }
 
         return MediaTypeHeaderValue.TryParse(request.ContentType, out var contentType) &&
-               contentType.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase)
+               contentType.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) &&
+               // In an encoding that can be read, or reading it would fail as if the fault were the server's.
+               (!contentType.Charset.HasValue || contentType.Encoding is not null)
             ? null
             : (StatusCodes.Status415UnsupportedMediaType, "Send the request as JSON (Content-Type: application/json).");
     }
 
-    /// <summary>
-    /// Whether a page of another web site is asking. Not needed for most of what is read here, as the
-    /// browser keeps the answer from that page; it is for reads that do something by being asked. Listing a
-    /// folder is one: on Windows, looking at "\\server\share" signs in to that server.
-    /// </summary>
-    public static bool IsFromAnotherSite(HttpRequest request)
-    {
-        var origin = request.Headers.Origin.ToString();
-        return request.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site" &&
-               (origin.Length == 0 || !IsAllowedOrigin(origin, request));
-    }
-
-    private static bool IsAllowedOrigin(string origin, HttpRequest request)
+    private static bool IsAllowedOrigin(string origin, HttpRequest request, ServerConfig config)
     {
         return DevServerOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
                AppPageOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
-               string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase);
+               string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase) ||
+               (Uri.TryCreate(origin, UriKind.Absolute, out var page) && IsAllowedHost(page.IdnHost, config));
     }
+
+    private static bool IsAllowedHost(string host, ServerConfig config) =>
+        config.AllowedHosts?.Contains(host, StringComparer.OrdinalIgnoreCase) == true;
 }

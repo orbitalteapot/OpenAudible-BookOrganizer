@@ -105,7 +105,7 @@ export const PROGRESS_TIMEOUT_MS = 5_000;
 
 async function request(path, { method = 'GET', body, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
   const options = { method, signal: AbortSignal.timeout(timeoutMs) };
-  // Every change is sent as JSON, with or without a body: the desktop backend refuses anything else,
+  // Everything but a GET is sent as JSON, with or without a body: the backend refuses anything else,
   // because a web site can only send JSON to it after a preflight the backend turns down.
   if (method !== 'GET') options.headers = { 'Content-Type': 'application/json' };
   if (body !== undefined) options.body = JSON.stringify(body);
@@ -187,9 +187,12 @@ export function coverUrl(index, coverToken) {
  * One folder on the server, for choosing paths in the browser:
  * `{ path, parent, entries: [{ name, path, kind: 'folder' | 'file' }], roots, truncated }`. Without a
  * `path` it starts in the home folder. `files: 'export'` also lists the files that could be a library export.
+ *
+ * A POST although it changes nothing: on Windows, only looking at \\server\share signs in to that server,
+ * and a web site can have any browser send a GET.
  */
 export function browseFolder({ path = '', files = 'none' } = {}) {
-  return request(`/api/browse?${new URLSearchParams({ path, files })}`);
+  return request('/api/browse', { method: 'POST', body: { path, files } });
 }
 
 /**

@@ -26,7 +26,7 @@ public sealed class PasswordGate
     /// <summary>Lets <paramref name="request"/> through, or adds the header that has the browser ask to <paramref name="response"/>.</summary>
     public bool Admits(HttpRequest request, HttpResponse response)
     {
-        if (_expected is null || (HttpMethods.IsGet(request.Method) && request.Path == OpenPath))
+        if (_expected is null || ((HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) && request.Path == OpenPath))
         {
             return true;
         }

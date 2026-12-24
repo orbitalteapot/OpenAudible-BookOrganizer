@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using ManagerApi.Endpoints;
 using ManagerApi.Services;
-using Microsoft.AspNetCore.HostFiltering;
 
 namespace ManagerApi;
 
@@ -49,12 +48,8 @@ public static class BookOrganizerServer
         }
 
         UseGuards(app, config);
-        var servesWebUi = UseWebPage(app);
+        UseWebPage(app);
         app.MapApi();
-        if (servesWebUi)
-        {
-            app.MapFallbackToFile("index.html");
-        }
 
         try
         {
@@ -92,12 +87,10 @@ public static class BookOrganizerServer
         // Enums go over the wire as the page spells them: "running", "scheduled", "notFound".
         services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
-        services.AddOpenApi(options => options.AddDocumentTransformer((document, _, _) =>
-        {
-            document.Info.Title = "OpenAudible Book Organizer";
-            document.Info.Version = AppInfo.Version;
-            return Task.CompletedTask;
-        }));
+        services.AddOpenApi(options => options.AddDocumentTransformer(ApiDescription.Complete));
+
+        // Off by default outside of development, where a request that cannot be read gets an empty 400.
+        services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
 
         services.AddSingleton(serverConfig);
         services.AddSingleton(TimeProvider.System);
@@ -118,16 +111,6 @@ public static class BookOrganizerServer
         AddHostedSingleton<UpdateService>(services);
         services.AddHostedService<ParentProcessWatch>();
         AddHttpClients(services);
-
-        // The desktop backend only answers to its own names, so a web site cannot rebind one of its own
-        // to 127.0.0.1 and read the library. Read from the registered ServerConfig, so a test's own applies.
-        services.AddOptions<HostFilteringOptions>().Configure<ServerConfig>((options, config) =>
-        {
-            if (config.IsLoopbackOnly)
-            {
-                options.AllowedHosts = LocalRequestGuard.AllowedHosts;
-            }
-        });
     }
 
     /// <summary>A service that both runs by itself and is asked for by others.</summary>
@@ -162,19 +145,54 @@ public static class BookOrganizerServer
         app.UseCors();
 
         var gate = app.Services.GetRequiredService<PasswordGate>();
+        var hasLoggedName = 0;
         app.Use(async (context, next) =>
         {
-            if (!gate.Admits(context.Request, context.Response))
+            if (!LocalRequestGuard.IsKnownName(context.Request, config))
+            {
+                var name = context.Request.Host.Host;
+                if (Interlocked.Exchange(ref hasLoggedName, 1) == 0)
+                {
+                    app.Logger.LogWarning(
+                        "Refused a request for the name {Name}. If that is how you open this server, add it to {Variable}. " +
+                        "Other names that are refused are not logged.", name, ServerConfig.AllowedHostsVariable);
+                }
+
+                await Refuse(context, StatusCodes.Status400BadRequest,
+                    $"This organizer does not answer to the name \"{name}\". Use its IP address, or add the name to the " +
+                    $"{ServerConfig.AllowedHostsVariable} environment variable and restart it.");
+            }
+            else if (!gate.Admits(context.Request, context.Response))
             {
                 await Refuse(context, StatusCodes.Status401Unauthorized, "This organizer needs a user name and a password.");
             }
-            else if (LocalRequestGuard.Refusal(context.Request, checkOrigin: config.IsLoopbackOnly) is { } refusal)
+            else if (LocalRequestGuard.Refusal(context.Request, config) is { } refusal)
             {
                 await Refuse(context, refusal.Status, refusal.Error);
             }
             else
             {
                 await next(context);
+            }
+        });
+
+        app.Use(async (context, next) =>
+        {
+            try
+            {
+                await next(context);
+            }
+            catch (BadHttpRequestException ex) when (!context.Response.HasStarted)
+            {
+                context.Response.StatusCode = ex.StatusCode;
+                await context.Response.WriteAsJsonAsync(ErrorResponse.From(ex));
+                return;
+            }
+
+            // This one the framework does not throw, and answers without a word.
+            if (context.Response is { StatusCode: StatusCodes.Status413PayloadTooLarge, HasStarted: false })
+            {
+                await Refuse(context, StatusCodes.Status413PayloadTooLarge, "The request is too large.");
             }
         });
 
@@ -191,19 +209,26 @@ public static class BookOrganizerServer
     /// to host, rather than logging "the WebRootPath was not found" on every desktop launch and
     /// answering unknown routes with an index.html that does not exist.
     /// </summary>
-    private static bool UseWebPage(WebApplication app)
+    private static void UseWebPage(WebApplication app)
     {
-        var servesWebUi = Directory.Exists(Path.Combine(app.Environment.ContentRootPath, "wwwroot"));
-        if (servesWebUi)
-        {
-            app.UseDefaultFiles();
-            app.UseStaticFiles();
-        }
-        else
+        if (!Directory.Exists(Path.Combine(app.Environment.ContentRootPath, "wwwroot")))
         {
             app.Logger.LogInformation("No wwwroot alongside the backend: serving the API only.");
+            return;
         }
 
-        return servesWebUi;
+        var files = new StaticFileOptions { OnPrepareResponse = file => SetCaching(file.Context) };
+        app.UseDefaultFiles();
+        app.UseStaticFiles(files);
+        app.MapFallbackToFile("index.html", files);
     }
+
+    /// <summary>
+    /// Without this a browser decides for itself how long the page is good for, and goes on showing the old one
+    /// after an update. The build names its assets after what is in them, so those never change.
+    /// </summary>
+    internal static void SetCaching(HttpContext context) =>
+        context.Response.Headers.CacheControl = context.Request.Path.StartsWithSegments("/assets")
+            ? "max-age=31536000, immutable"
+            : "no-cache";
 }

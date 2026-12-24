@@ -611,8 +611,53 @@ public class SettingsServiceTests
         var local = new RecordingLogger<ServerConfig>();
         new ServerConfig().Log(local);
 
-        Assert.Contains(open.Messages, message => message.Contains("OABO_PASSWORD"));
+        // Not only the people on the network: a site one of them opens can point its own name at this server.
+        Assert.Contains(open.Messages, message => message.Contains("web sites") && message.Contains("OABO_PASSWORD") && message.Contains("ALLOWED_HOSTS"));
         Assert.DoesNotContain(local.Messages, message => message.Contains("OABO_PASSWORD"));
+    }
+
+    [Fact]
+    public void A_server_that_answers_to_chosen_names_only_says_which_and_no_longer_warns_of_web_sites()
+    {
+        var log = new RecordingLogger<ServerConfig>();
+        ServerConfig.FromEnvironment(Env(("ALLOWED_HOSTS", "books.example.com,nas"), ("ASPNETCORE_URLS", "http://0.0.0.0:5123"))).Log(log);
+
+        Assert.Contains(log.Messages, message => message.Contains("books.example.com, nas"));
+        Assert.DoesNotContain(log.Messages, message => message.Contains("web sites"));
+        Assert.Contains(log.Messages, message => message.Contains("OABO_PASSWORD"));
+    }
+
+    [Theory]
+    [InlineData("books.example.com", "books.example.com")]
+    [InlineData(" Books.Example.com. ,, nas ", "books.example.com nas")]
+    [InlineData("https://books.example.com/, nas.local:5123", "books.example.com nas.local")]
+    [InlineData("book_organizer,bücher.example", "book_organizer xn--bcher-kva.example")]
+    public void Allowed_hosts_are_read_as_people_write_them(string value, string names)
+    {
+        var config = ServerConfig.FromEnvironment(Env(("ALLOWED_HOSTS", value)));
+
+        Assert.Empty(config.Warnings);
+        Assert.Equal(names.Split(' '), config.AllowedHosts);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public void Without_allowed_hosts_no_name_is_refused(string? value)
+    {
+        Assert.Null(ServerConfig.FromEnvironment(Env(("ALLOWED_HOSTS", value))).AllowedHosts);
+    }
+
+    [Theory]
+    [InlineData("*")]
+    [InlineData("*.example.com")]
+    [InlineData("books.example.com nas.local")]
+    public void An_allowed_host_that_is_no_name_is_warned_about_and_lets_nobody_else_in(string value)
+    {
+        var config = ServerConfig.FromEnvironment(Env(("ALLOWED_HOSTS", value)));
+
+        Assert.StartsWith($"\"{value}\" in ALLOWED_HOSTS was ignored", Assert.Single(config.Warnings));
+        Assert.Empty(config.AllowedHosts!);
     }
 
     [Theory]

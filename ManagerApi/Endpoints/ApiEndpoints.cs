@@ -13,6 +13,13 @@ public static class ApiEndpoints
     {
         app.MapOpenApi(DescriptionPath);
 
+        // For everything the others do not take. The page answers any other address, which a script would
+        // mistake for a success.
+        app.Map("/api/{**rest}", (HttpRequest request) => Results.Json(
+                new ErrorResponse($"The API has nothing at {request.Method} {request.Path}. {DescriptionPath} lists what it has."),
+                statusCode: StatusCodes.Status404NotFound))
+            .ExcludeFromDescription();
+
         MapSettings(app);
         MapLibrary(app, app.Logger);
         MapSorting(app);
@@ -26,6 +33,9 @@ public static class ApiEndpoints
             .WithTags("Server")
             .WithSummary("Whether the server runs. The one request that never needs the password.")
             .Produces<HealthResponse>();
+
+        // How many monitors ask.
+        app.MapMethods(PasswordGate.OpenPath, [HttpMethods.Head], () => Results.Ok()).ExcludeFromDescription();
 
         app.MapGet("/api/settings", (SettingsService settings) => Results.Ok(SettingsResponse.From(settings)))
             .WithTags("Settings")
@@ -49,30 +59,26 @@ public static class ApiEndpoints
             .Produces<SettingsResponse>()
             .Produces<ErrorResponse>(StatusCodes.Status400BadRequest);
 
-        app.MapGet("/api/browse", (string? path, string? files, HttpRequest request, ServerConfig config) =>
+        // A POST although it changes nothing. On Windows, only looking at \\server\share signs in to that server,
+        // and any web site can have a browser send a GET: LocalRequestGuard keeps them out of everything else.
+        app.MapPost("/api/browse", (BrowseRequest? request, ServerConfig config) =>
             {
                 if (config.PathsLocked)
                 {
-                    return Refused("The folders are set by the server, so there is nothing to choose here.");
+                    return Results.Json(
+                        new ErrorResponse("The folders are set by the server, so there is nothing to choose here.", RunErrors.BrowseDisabled),
+                        statusCode: StatusCodes.Status403Forbidden);
                 }
 
-                if (LocalRequestGuard.IsFromAnotherSite(request))
-                {
-                    return Refused("Requests from other web sites are not accepted.");
-                }
-
-                var withExports = string.Equals(files, "export", StringComparison.OrdinalIgnoreCase);
-                return FolderBrowser.List(path, withExports, out var problem) is { } folder
+                var withExports = string.Equals(request?.Files, "export", StringComparison.OrdinalIgnoreCase);
+                return FolderBrowser.List(request?.Path, withExports, out var problem) is { } folder
                     ? Results.Ok(folder)
                     : Results.BadRequest(new ErrorResponse(problem!));
-
-                static IResult Refused(string error) =>
-                    Results.Json(new ErrorResponse(error, RunErrors.BrowseDisabled), statusCode: StatusCodes.Status403Forbidden);
             })
             .WithTags("Settings")
             .WithSummary("Lists a folder on the server, for choosing the paths. Names only.")
             .WithDescription(
-                "\"path\" is a full path, or empty for the home folder. With \"files=export\" the .csv and .json files are listed too. " +
+                "\"path\" is a full path, or empty for the home folder. With \"files\": \"export\" the .csv and .json files are listed too. " +
                 "Not available (403) when the server's environment sets the paths.")
             .Produces<BrowseResult>()
             .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
@@ -166,6 +172,7 @@ public static class ApiEndpoints
             .WithSummary("The cover of one book, from the source folder.")
             .WithDescription("\"index\" is the book's place in the list, and \"v\" the coverToken that came with that list.")
             .Produces(StatusCodes.Status200OK, contentType: "image/jpeg", additionalContentTypes: ["image/png", "image/webp"])
+            .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
     }
 

@@ -29,6 +29,9 @@ services:
 
       # Ask for a name ("admin") and this password. Set it if anyone else can reach this port.
       # OABO_PASSWORD: change-me
+      # Without a password, web sites that anyone on your network opens can reach this port as well. To
+      # keep those out, list the names you open the page by; IP addresses and localhost always work.
+      # ALLOWED_HOSTS: nas.local, books.example.com
 
       # Sort on its own: "changes" for when new books have arrived, "6h", "daily 03:00" or
       # "weekly sunday 03:00". This fixes the schedule; leave it out to choose on the Automation page.

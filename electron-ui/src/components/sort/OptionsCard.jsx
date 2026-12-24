@@ -19,8 +19,13 @@ const COMPARISON_MODES = [
   },
 ];
 
-const COPY_SPEEDS = [
-  { value: 'normal', label: 'Normal', icon: Zap, description: 'Copies several books at once.' },
+const copySpeeds = (booksAtOnce) => [
+  {
+    value: 'normal',
+    label: 'Normal',
+    icon: Zap,
+    description: booksAtOnce > 1 ? `Copies up to ${booksAtOnce} books at once.` : 'One book at a time on this server, the same as Gentle.',
+  },
   {
     value: 'gentle',
     label: 'Gentle',
@@ -94,7 +99,7 @@ export default function OptionsCard({ settings, update, saving, fieldErrors, run
           <OptionField
             label="Copy speed"
             field="copySpeed"
-            options={COPY_SPEEDS}
+            options={copySpeeds(settings.booksAtOnce)}
             settings={settings}
             update={update}
             saving={saving}

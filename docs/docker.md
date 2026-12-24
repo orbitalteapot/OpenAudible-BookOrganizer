@@ -115,7 +115,7 @@ All settings are environment variables. The first three are the only ones you ne
 | `COPY_COVERS` | `false` | Puts the cover picture beside each book. * |
 | `WRITE_DETAILS` | `false` | Writes an `.opf` file with author, narrator, series and more beside each book. * |
 | `COMPARISON_MODE` | `quick` | How to see that a sorted book is out of date. `quick` compares size and samples, `full` reads every byte. * |
-| `OABO_MAX_PARALLELISM` | A quarter of the CPU cores, from 1 to 8 | Books copied at once at the **Normal** copy speed. **Gentle** always copies one. |
+| `OABO_MAX_PARALLELISM` | A quarter of the CPU cores, from 2 to 8 | Books copied at once at the **Normal** copy speed. **Gentle** always copies one. |
 | `OABO_PASSWORD` | None | The page asks for this password. |
 | `OABO_USERNAME` | `admin` | The name that goes with the password. |
 | `WEBHOOK_URL` | None | Address to send a message to after a sort. See [Automation](automation.md). |

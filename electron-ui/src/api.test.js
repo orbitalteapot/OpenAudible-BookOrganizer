@@ -81,13 +81,21 @@ describe('requests', () => {
     await expect(clearHistory()).resolves.toBeNull();
   });
 
-  it('escapes the folder it asks for', async () => {
+  it('asks for a folder in a way no other web site can', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({}) });
     vi.stubGlobal('fetch', fetch);
 
     await browseFolder({ path: '/mnt/Books & more', files: 'export' });
+    await browseFolder();
 
-    expect(fetch.mock.calls[0][0]).toBe('/api/browse?path=%2Fmnt%2FBooks+%26+more&files=export');
+    for (const [path, options] of fetch.mock.calls) {
+      expect(`${options.method} ${path}`).toBe('POST /api/browse');
+      expect(options.headers['Content-Type']).toBe('application/json');
+    }
+    expect(fetch.mock.calls.map(([, { body }]) => JSON.parse(body))).toEqual([
+      { path: '/mnt/Books & more', files: 'export' },
+      { path: '', files: 'none' },
+    ]);
   });
 
   it("asks the desktop app's own backend for covers", () => {

@@ -16,6 +16,7 @@ export const settingsResponse = (overrides = {}) => ({
   folderLayout: 'bookNumber',
   comparisonMode: 'quick',
   copySpeed: 'normal',
+  booksAtOnce: 2,
   copyCovers: false,
   writeDetails: false,
   schedule: scheduleSetting(),
