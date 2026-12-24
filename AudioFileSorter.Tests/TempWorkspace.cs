@@ -52,6 +52,21 @@ public sealed class TempWorkspace : IDisposable
         return WriteCsv(Enumerable.Range(0, count).Select(i => $"Book {i},Author,book-{i}").ToArray());
     }
 
+    /// <summary>
+    /// A library that is still being copied when a test comes to stop the sort, however fast the disk. Its
+    /// files are empty space, so making them costs nothing: only let a sort of it finish when it has to.
+    /// </summary>
+    public string WriteEndlessLibrary(int count = 300)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            using var file = File.Create(Path.Combine(Source, $"book-{i}.m4b"));
+            file.SetLength(5_000_000);
+        }
+
+        return WriteCsv(Enumerable.Range(0, count).Select(i => $"Book {i},Author,book-{i}").ToArray());
+    }
+
     public string WriteDestinationFile(string relativePath, string content)
     {
         var path = Path.Combine(Destination, relativePath);

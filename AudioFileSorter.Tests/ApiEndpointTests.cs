@@ -180,7 +180,7 @@ public class ApiEndpointTests
     public async Task Starting_while_a_sort_runs_is_a_conflict_and_cancel_stops_it()
     {
         using var workspace = new TempWorkspace();
-        await using var app = new ApiFactory(Locked(workspace, workspace.WriteLargeLibrary(400)));
+        await using var app = new ApiFactory(Locked(workspace, workspace.WriteEndlessLibrary()));
         using var client = app.CreateClient();
 
         // One book at a time, so the run is still going when the next requests arrive.
@@ -201,7 +201,7 @@ public class ApiEndpointTests
     public async Task A_cancel_sent_by_the_quitting_desktop_app_says_the_app_closed()
     {
         using var workspace = new TempWorkspace();
-        await using var app = new ApiFactory(Locked(workspace, workspace.WriteLargeLibrary(400)));
+        await using var app = new ApiFactory(Locked(workspace, workspace.WriteEndlessLibrary()));
         using var client = app.CreateClient();
         await ExpectStatus(await client.PutAsJsonAsync("/api/settings", new { copySpeed = "gentle" }), HttpStatusCode.OK);
         await ExpectStatus(await client.PostAsJsonAsync("/api/sort/start", new { }), HttpStatusCode.Accepted);
@@ -631,7 +631,7 @@ public class ApiEndpointTests
             Assert.Equal("notSet", body.GetProperty("code").GetString());
         }
 
-        await using (var app = new ApiFactory(Locked(workspace, workspace.WriteLargeLibrary(200))))
+        await using (var app = new ApiFactory(Locked(workspace, workspace.WriteEndlessLibrary())))
         {
             using var client = app.CreateClient();
             await ExpectStatus(await client.PutAsJsonAsync("/api/settings", new { copySpeed = "gentle" }), HttpStatusCode.OK);

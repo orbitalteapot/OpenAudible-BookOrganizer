@@ -327,7 +327,7 @@ public class SortScheduleTests
     {
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
-        using var backend = Unlocked(workspace, workspace.WriteLargeLibrary(200), time);
+        using var backend = Unlocked(workspace, workspace.WriteEndlessLibrary(), time);
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         SetSchedule(backend, "1d");
         MakeOverdue(backend);
@@ -527,7 +527,7 @@ public class SortScheduleTests
     {
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
-        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200), 1440, time: time);
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteEndlessLibrary(), 1440, time: time);
         MakeOverdue(backend);
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         using var scheduler = backend.CreateScheduler();
@@ -550,7 +550,7 @@ public class SortScheduleTests
     {
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
-        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200), 1440, time: time);
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteEndlessLibrary(), 1440, time: time);
         MakeOverdue(backend);
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         using var scheduler = backend.CreateScheduler();
@@ -599,7 +599,7 @@ public class SortScheduleTests
     {
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
-        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200), 1440, time: time);
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteEndlessLibrary(), 1440, time: time);
         MakeOverdue(backend);
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out _));
@@ -624,7 +624,7 @@ public class SortScheduleTests
     {
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
-        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200), 1440, time: time);
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteEndlessLibrary(), 1440, time: time);
         MakeOverdue(backend);
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var manual));
@@ -785,9 +785,9 @@ public class SortScheduleTests
 
         await AdvanceUntil(time, () => backend.Settings.Schedule.LastRun is not null, "the run");
         await Task.Delay(200);
-        var ranAt = time.GetUtcNow().UtcDateTime;
+        var ranAt = backend.Settings.Schedule.LastRun!.StartedUtc!.Value;
         Assert.Equal(!succeeds, scheduler.GetStatus().Retrying);
-        Assert.InRange(scheduler.GetStatus().NextRunUtc!.Value, ranAt.AddMinutes(succeeds ? 19 : 14), ranAt.AddMinutes(succeeds ? 20 : 15));
+        Assert.InRange(scheduler.GetStatus().NextRunUtc!.Value, ranAt.AddMinutes(succeeds ? 20 : 15), ranAt.AddMinutes(succeeds ? 21 : 16));
 
         // Once it has stayed behind for an hour, that is what the time is.
         for (var step = 0; step < 12; step++)
