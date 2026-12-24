@@ -1,3 +1,7 @@
 # These run inside Linux containers and on Linux build machines, where a carriage return added by a
 # Windows checkout stops them with "not found".
 *.sh text eol=lf
+
+# Text written over several lines in the code is shown as it is in the file, so it has to be the same
+# wherever the program is built.
+*.cs text eol=lf

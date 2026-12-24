@@ -616,7 +616,12 @@ public class ApiEndpointTests
         using var workspace = new TempWorkspace();
         foreach (var name in new[] { "Disc 10", "disc 2", "Åse", ".hidden" })
         {
-            Directory.CreateDirectory(Path.Combine(workspace.Source, name));
+            var created = Directory.CreateDirectory(Path.Combine(workspace.Source, name));
+            if (OperatingSystem.IsWindows() && name.StartsWith('.'))
+            {
+                // A dot is what hides a folder everywhere else.
+                created.Attributes |= FileAttributes.Hidden;
+            }
         }
 
         workspace.WriteSourceFile("books.CSV");

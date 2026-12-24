@@ -36,6 +36,7 @@ public static class BookOrganizerServer
         builder.WebHost.UseUrls(serverConfig.BindUrl);
 
         var app = builder.Build();
+        using IDisposable host = app;
 
         // From the container and not the parameter: a test puts its own there.
         var config = app.Services.GetRequiredService<ServerConfig>();
@@ -57,8 +58,9 @@ public static class BookOrganizerServer
 
         try
         {
-            app.Run();
-            return 0;
+            // Not Run, which disposes of everything on its way out: on Windows there is then no log left
+            // to write to, and saying what went wrong would itself fail.
+            app.Start();
         }
         catch (Exception ex) when (ex is IOException or SocketException or FormatException)
         {
@@ -67,6 +69,9 @@ public static class BookOrganizerServer
             app.Logger.LogCritical("Could not listen on {BindUrl}: {Reason}", config.BindUrl, ex.Message);
             return 1;
         }
+
+        app.WaitForShutdown();
+        return 0;
     }
 
     private static void AddServices(IServiceCollection services, ServerConfig serverConfig)

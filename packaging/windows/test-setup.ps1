@@ -13,8 +13,9 @@ The setup, as packaging/build-server-packages.sh made it: book-organizer-X.Y.Z-w
 param([Parameter(Mandatory)][string] $Setup)
 
 $ErrorActionPreference = 'Stop'
-$setup = Get-Item $Setup
-$version = $setup.Name -replace '^book-organizer-(.*)-windows-x64-setup\.exe$', '$1'
+# Not $setup: names are the same in any case, and that one only holds text.
+$file = Get-Item $Setup
+$version = $file.Name -replace '^book-organizer-(.*)-windows-x64-setup\.exe$', '$1'
 $script = Join-Path $PSScriptRoot '..\..\install.ps1'
 $program = 'C:\Program Files\Book Organizer Server'
 $data = 'C:\ProgramData\Book Organizer'
@@ -42,8 +43,8 @@ function Wait-Healthy {
 $release = Join-Path $work "releases\download\$version"
 $latest = Join-Path $work 'releases\latest\download'
 New-Item -ItemType Directory -Force $release, $latest | Out-Null
-Copy-Item $setup.FullName $release
-$listed = "$((Get-FileHash $setup.FullName).Hash.ToLower())  $($setup.Name)"
+Copy-Item $file.FullName $release
+$listed = "$((Get-FileHash $file.FullName).Hash.ToLower())  $($file.Name)"
 Set-Content "$latest\SHA256SUMS.txt" $listed -Encoding ascii
 Copy-Item "$latest\SHA256SUMS.txt" $release
 
@@ -57,7 +58,7 @@ try {
     $pathBefore = Get-MachinePath
 
     # Not the file the release lists.
-    Set-Content "$latest\SHA256SUMS.txt" "$('0' * 64)  $($setup.Name)" -Encoding ascii
+    Set-Content "$latest\SHA256SUMS.txt" "$('0' * 64)  $($file.Name)" -Encoding ascii
     $refusal = ''
     try { & $script -Service -Yes } catch { $refusal = "$_" }
     Assert ($refusal -like '*checksum*') 'a file other than the one the release lists is refused'
