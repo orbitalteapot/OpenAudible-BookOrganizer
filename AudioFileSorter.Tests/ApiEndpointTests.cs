@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace AudioFileSorter.Tests;
 
@@ -872,6 +873,72 @@ public class ApiEndpointTests
     }
 
     [Fact]
+    public async Task Wrong_passwords_are_logged_once_a_minute_and_shut_nobody_out()
+    {
+        var log = new RecordingLogger<PasswordGate>();
+        var time = new FakeTimeProvider();
+        await using var app = new ApiFactory(new ServerConfig { Password = "hunter2", CheckForUpdates = false }, log, time: time);
+        using var client = app.CreateClient();
+
+        // As every browser starts, which is no attempt at anything.
+        Assert.Equal(HttpStatusCode.Unauthorized, await Status(null));
+        Assert.Empty(Lines());
+
+        for (var i = 0; i < 25; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await Status("admin:hunter3"));
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await Status("admin:hunter2"));
+        Assert.Single(Lines());
+
+        // The rest is told when the minute is over, whether or not anybody tries again.
+        time.Advance(PasswordGate.LogInterval);
+        Assert.Equal(2, Lines().Count);
+        Assert.Contains("24 more", Lines()[1]);
+
+        time.Advance(PasswordGate.LogInterval * 5);
+        Assert.Equal(2, Lines().Count);
+
+        await Status("admin:hunter3");
+        Assert.Equal(3, Lines().Count);
+        Assert.DoesNotContain(log.Messages, message => message.Contains("hunter"));
+
+        List<string> Lines() => [.. log.Messages.Where(message => message.StartsWith("Wrong user name or password"))];
+
+        async Task<HttpStatusCode> Status(string? credentials)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, "/api/settings");
+            if (credentials is not null)
+            {
+                request.Headers.Add("Authorization", "Basic " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(credentials)));
+            }
+
+            return (await client.SendAsync(request)).StatusCode;
+        }
+    }
+
+    [Fact]
+    public async Task No_web_site_can_show_the_page_in_a_frame()
+    {
+        using var web = new TempWorkspace();
+        await using var open = WithWebPage(web);
+        await using var closed = new ApiFactory(new ServerConfig { Password = "secret" });
+        using var client = open.CreateClient();
+        using var refused = closed.CreateClient();
+
+        foreach (var response in new[]
+                 {
+                     await client.GetAsync("/"), await client.GetAsync("/library"), await client.GetAsync("/assets/index-abc.js"),
+                     await client.GetAsync("/api/settings"), await client.GetAsync("/api/nothing"), await refused.GetAsync("/")
+                 })
+        {
+            Assert.Equal("DENY", Assert.Single(response.Headers.GetValues("X-Frame-Options")));
+            Assert.Equal("frame-ancestors 'none'", Assert.Single(response.Headers.GetValues("Content-Security-Policy")));
+        }
+    }
+
+    [Fact]
     public async Task The_update_status_says_which_copy_this_is()
     {
         await using var app = new ApiFactory(new ServerConfig { Edition = AppEdition.Docker, CheckForUpdates = false });
@@ -1063,13 +1130,19 @@ public class ApiEndpointTests
     private static StringContent EmptyJson() => new(string.Empty, System.Text.Encoding.UTF8, "application/json");
 
     /// <summary>The real app, with the given configuration in place of whatever the environment says.</summary>
-    private sealed class ApiFactory(ServerConfig config, ILogger? log = null, string? webRoot = null) : WebApplicationFactory<Program>
+    private sealed class ApiFactory(
+        ServerConfig config, ILogger? log = null, string? webRoot = null, TimeProvider? time = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton(config);
+                if (time is not null)
+                {
+                    services.AddSingleton(time);
+                }
+
                 if (webRoot is not null)
                 {
                     // Set here, as the factory's own way is an argument, which the command line refuses.

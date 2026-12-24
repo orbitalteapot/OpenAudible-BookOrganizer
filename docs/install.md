@@ -265,7 +265,7 @@ stops. Ctrl+C stops it.
 
 - **macOS:** if it cannot be opened, run `xattr -dr com.apple.quarantine .` once in that folder.
 - **Linux:** if it cannot find a valid ICU package, install your distribution's ICU library (`libicu`, or `libicu-dev`
-  on Debian and Ubuntu).
+  on Debian and Ubuntu). If the log says that the computer has no time zone data, install `tzdata`.
 
 ### Install without questions
 
@@ -386,6 +386,8 @@ If the computer has a firewall, allow TCP port 5123 in it. Then open `http://<th
 
 The password is sent without encryption (HTTP Basic). On a home network you trust, that is a fair choice. Anywhere else,
 and always when the page can be reached from the internet, put a reverse proxy with HTTPS in front of it.
+Wrong passwords are written to the log, at most once a minute, with the address they came from. Behind a proxy, that is
+the proxy's address. The organizer does not limit how often somebody can try, so set a limit in the proxy.
 
 **The proxy is on the same computer.** Let the organizer listen on `127.0.0.1` only, as it does at first, and set
 `ALLOWED_HOSTS` to the name you open the page by, such as `books.example.com`. Nobody can then go around the proxy.

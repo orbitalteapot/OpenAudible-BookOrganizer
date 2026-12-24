@@ -11,9 +11,9 @@ on:
     tags:
       - '*.*.*'
 
+# The jobs that publish something ask for more themselves. The others run what npm packages bring along.
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   # ── Build and test before anything is tagged or published ────────────────────
@@ -58,6 +58,8 @@ jobs:
   resolve-version:
     name: Resolve release version
     needs: [verify]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -145,8 +147,6 @@ jobs:
   build-server:
     name: Server edition
     needs: [resolve-version, verify]
-    permissions:
-      contents: read
     uses: ./.github/workflows/server.yml
     with:
       version: ${{ needs.resolve-version.outputs.version }}
@@ -189,6 +189,9 @@ jobs:
       - build-desktop
       - build-server
       - build-docker
+    permissions:
+      contents: write
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

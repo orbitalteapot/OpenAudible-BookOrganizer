@@ -230,6 +230,11 @@ public static partial class BookOrganizerServer
         var hasLoggedName = 0;
         app.Use(async (context, next) =>
         {
+            // In an invisible frame, another web site could have its visitor's clicks start a sort. The page's own
+            // policy cannot say this: browsers take it from a header only.
+            context.Response.Headers.XFrameOptions = "DENY";
+            context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+
             if (!LocalRequestGuard.IsKnownName(context.Request, config))
             {
                 var name = LocalRequestGuard.NameOf(context.Request);

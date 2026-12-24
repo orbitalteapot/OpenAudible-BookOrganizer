@@ -153,6 +153,7 @@ the next new book. Press **Start sorting** to sort now.
    background**.
 
 **It sorts at the wrong hour.** Times go by the server's clock. In Docker, set `TZ`, such as `TZ: Europe/London`.
+If the name is mistyped, times are in UTC, and the log and the page say so.
 
 **No message reaches Slack or Discord.** By default, a message is sent only when something changed or failed. Set
 `WEBHOOK_ON` to `always` to try it. The log says "Could not tell the webhook at …" when sending failed.

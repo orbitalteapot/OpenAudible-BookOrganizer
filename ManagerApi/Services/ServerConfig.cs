@@ -284,6 +284,7 @@ public sealed record ServerConfig
         }
 
         var (schedule, scheduleVariable) = ReadSchedule(read, warnings);
+        CheckTimeZone(read, warnings);
 
         // Not trimmed: a space can be part of a password.
         var password = read("OABO_PASSWORD") is { Length: > 0 } secret ? secret : null;
@@ -361,6 +362,31 @@ public sealed record ServerConfig
 
         // "off" here has always meant "leave it to the page".
         return (minutes is null ? null : new SchedulePlan { Mode = ScheduleMode.Interval, IntervalMinutes = minutes.Value }, IntervalVariable);
+    }
+
+    /// <summary>Warns when TZ names no time zone .NET knows: it then goes by UTC without a word, and a daily sort runs at the wrong hour.</summary>
+    private static void CheckTimeZone(Func<string, string?> read, List<string> warnings)
+    {
+        var value = read("TZ");
+        // The names of UTC itself are right even where they cannot be looked up.
+        if (OperatingSystem.IsWindows() || string.IsNullOrEmpty(value) || value is "Etc/UTC" or "GMT" or "Etc/GMT" or "UTC0")
+        {
+            return;
+        }
+
+        // ":Europe/London" and the full path of a zone's file are fine too. A Windows name can be looked up, but not in TZ.
+        var name = value[0] == ':' ? value[1..] : value;
+        var isKnown = Path.IsPathRooted(name)
+            ? File.Exists(name)
+            : TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone) && zone.HasIanaId;
+        if (!isKnown)
+        {
+            // The plain Linux download can land on a system without any time zones, where no name would do.
+            var advice = TimeZoneInfo.TryFindSystemTimeZoneById("Europe/London", out _)
+                ? "use a name like Europe/London"
+                : "this computer has no time zone data. Install the package tzdata";
+            warnings.Add($"TZ=\"{value}\" was ignored — {advice}. Times are in UTC.");
+        }
     }
 
     /// <summary>A yes-or-no variable, or null when it is unset or unreadable (which is warned about).</summary>

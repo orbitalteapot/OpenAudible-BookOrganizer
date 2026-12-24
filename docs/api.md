@@ -62,7 +62,7 @@ Content-Type: application/json
 ```
 
 Without it, the answer is status 415. This keeps other web sites from starting sorts
-or looking at folders through your browser.
+or looking at folders through your browser. For the same reason, no web site can show the page in a frame.
 
 Times are in UTC, such as `2026-12-24T12:49:37Z`. Later versions may add fields, so ignore those you do not know.
 

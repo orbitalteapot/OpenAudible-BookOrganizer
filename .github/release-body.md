@@ -67,6 +67,9 @@ over.
   `(2)` and `(3)`, and series numbers such as `.5`, `1,5` or `1 - 3` are now read as meant. If you sorted with version 3.1.2
   or older, books that lie loose in an author's folder get folders of their own. An automatic sort does this too, so press
   **Preview** soon after updating to see what moves.
+- **If you changed files in your library yourself,** such as their tags, choose **Verify contents** for your first sort.
+  It finds the ones you changed and leaves them alone.
+- **The page no longer opens inside a frame.** If a home dashboard shows it that way, use a link instead.
 - **The desktop app needs macOS 13 or newer.** On an older Mac, version 3 keeps working.
 
 To update the desktop app from version 3, download the new one below and install it over the old one. On Windows, do

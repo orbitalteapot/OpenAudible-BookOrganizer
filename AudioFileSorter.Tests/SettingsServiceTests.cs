@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AudioFileSorter.Model;
@@ -586,6 +587,92 @@ public class SettingsServiceTests
         Assert.DoesNotContain("secret", warning);
         Assert.False(config.ScheduleLocked);
         Assert.Null(config.WebhookUrl);
+    }
+
+    [Theory]
+    [InlineData("Europe/Olso")]
+    [InlineData("europe/oslo")]
+    [InlineData("CEST")]
+    [InlineData("GMT+2")]
+    [InlineData(" Europe/Oslo")]
+    [InlineData("\"Europe/Oslo\"")]
+    [InlineData("CET-1CEST,M3.5.0,M10.5.0/3")]
+    [InlineData("W. Europe Standard Time")]
+    [InlineData("/no/such/zone")]
+    [InlineData(":")]
+    public void A_time_zone_that_is_taken_for_utc_is_warned_about(string value)
+    {
+        // Windows does not go by TZ, and a Mac's disk does not mind capitals.
+        if (OperatingSystem.IsWindows() || (OperatingSystem.IsMacOS() && value == "europe/oslo"))
+        {
+            return;
+        }
+
+        var warning = Assert.Single(ServerConfig.FromEnvironment(Env(("TZ", value), ("SORT_SCHEDULE", "daily 03:00"))).Warnings);
+
+        Assert.StartsWith($"TZ=\"{value}\" was ignored", warning);
+        Assert.Contains("UTC", warning);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Europe/Oslo")]
+    [InlineData(":Europe/Oslo")]
+    [InlineData("/usr/share/zoneinfo/Europe/Oslo")]
+    [InlineData("EST5EDT")]
+    [InlineData("Etc/GMT+2")]
+    [InlineData("UTC")]
+    [InlineData("UTC0")]
+    public void A_time_zone_that_works_is_not_warned_about(string? value)
+    {
+        Assert.Empty(ServerConfig.FromEnvironment(Env(("TZ", value))).Warnings);
+    }
+
+    /// <summary>The real program, as .NET looks for the time zones only once. "Use a name like Europe/London" is no help here.</summary>
+    [Theory]
+    [InlineData("Europe/London", true)]
+    [InlineData("Etc/UTC", false)]
+    [InlineData("GMT", false)]
+    public async Task Without_any_time_zones_on_the_computer_it_says_what_to_install(string value, bool isWarnedAbout)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var workspace = new TempWorkspace();
+        using var program = Process.Start(new ProcessStartInfo("dotnet", [typeof(ServerConfig).Assembly.Location, "serve"])
+        {
+            Environment =
+            {
+                ["TZ"] = value, ["TZDIR"] = workspace.Root, ["ASPNETCORE_URLS"] = "http://127.0.0.1:0", ["CHECK_FOR_UPDATES"] = "false"
+            },
+            RedirectStandardOutput = true
+        })!;
+        var log = new List<string>();
+        try
+        {
+            while (await program.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)) is { } line && !line.Contains("Application started"))
+            {
+                log.Add(line);
+            }
+        }
+        finally
+        {
+            program.Kill();
+        }
+
+        Assert.NotEmpty(log);
+        var warnings = log.Where(line => line.Contains("TZ=")).ToList();
+        if (isWarnedAbout)
+        {
+            Assert.Contains("was ignored — this computer has no time zone data. Install the package tzdata.", Assert.Single(warnings));
+        }
+        else
+        {
+            Assert.Empty(warnings);
+        }
     }
 
     [Theory]

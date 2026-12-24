@@ -20,7 +20,7 @@ cleanup() {
     docker rm --force --volumes "$container" > /dev/null 2>&1 || true
     # The files belong to the users the containers ran as, so a container has to remove them.
     docker run --rm --entrypoint rm --volume "$work:/work" "$image" -rf \
-        /work/data /work/source /work/destination /work/locked-down || true
+        /work/data /work/source /work/destination /work/locked-down /work/config /work/root-library /work/somebody /work/shared || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -39,11 +39,12 @@ expect() {
     check "$1"
 }
 
-mkdir "$work/data" "$work/source" "$work/destination" "$work/locked-down"
+mkdir "$work/data" "$work/source" "$work/destination" "$work/locked-down" "$work/config" "$work/root-library" "$work/somebody" "$work/shared"
+mkdir "$work/shared/Ann Author"
 # As Docker leaves a folder it had to create itself.
-docker run --rm --entrypoint chown --volume "$work:/work" "$image" 0:0 /work/data
+docker run --rm --entrypoint chown --volume "$work:/work" "$image" 0:0 /work/data /work/config /work/root-library /work/shared
 docker run --rm --entrypoint chown --volume "$work:/work" "$image" "$owner" /work/destination
-docker run --rm --entrypoint chown --volume "$work:/work" "$image" 5555:5555 /work/locked-down
+docker run --rm --entrypoint chown --volume "$work:/work" "$image" 5555:5555 /work/locked-down /work/somebody
 
 printf 'audio' > "$work/source/B001.m4b"
 printf 'Title,Author,Series Name,Series Sequence,File name\nFirst Study,Ann Author,Studies,1,B001\n' > "$work/books.csv"
@@ -84,6 +85,26 @@ result=$(docker run --rm --user 5555:5555 --read-only --cap-drop ALL "${paths[@]
 expect "it sorts with --user, --read-only and no capabilities" "$(jq .counts.new <<< "$result")" 1
 expect "the source is untouched" "$(cat "$work/source/B001.m4b")" audio
 
+# ── Settings kept somewhere else ──────────────────────────────────────────────
+# Runs the entry point with the settings in $1 and prints who owns the folder $2 then.
+owner_after() {
+    docker run --rm --env PUID="${owner%:*}" --env PGID="${owner#*:}" "${paths[@]}" --env OABO_SETTINGS_PATH="$1" \
+        --env UMASK=077 --env DESTINATION_PATH=" /destination " \
+        --volume "$work/config:/config" --volume "$work/root-library:/destination" \
+        --volume "$work/somebody:/somebody" --volume "$work/shared:/shared" --entrypoint sh "$image" \
+        -c 'book-organizer version > /dev/null && stat -c %u:%g "$1"' sh "$2" 2> "$work/warning"
+}
+expect "a settings folder Docker made as root becomes PUID:PGID's" "$(owner_after /config/settings.json /config)" "$owner"
+docker run --rm --entrypoint chown --volume "$work:/work" "$image" 0:0 /work/config
+expect "so does one that is still to be made in it" "$(owner_after /config/a/b/settings.json /config/a/b)" "$owner"
+expect "and that user can get to it, whatever UMASK is" "$(cat "$work/warning")" ""
+expect "the library keeps its owner" "$(owner_after /destination/settings.json /destination)" 0:0
+expect "and it is said that nothing can be saved there" "$(grep -c 'cannot write in /destination' "$work/warning")" 1
+expect "a folder of somebody else's keeps its owner" "$(owner_after /somebody/settings.json /somebody)" 5555:5555
+expect "so does a folder with other things in it, such as a library chosen on the page" "$(owner_after /shared/settings.json /shared)" 0:0
+expect "so does the program's own folder" "$(owner_after settings.json /app)" 0:0
+expect "and it is said that settings in the container are not kept" "$(grep -c 'Nothing is mapped to /app' "$work/warning")" 1
+
 # ── The server ────────────────────────────────────────────────────────────────
 docker run --detach --name "$container" --env PUID="${owner%:*}" --env PGID="${owner#*:}" "${paths[@]}" \
     --read-only --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID \
@@ -109,10 +130,11 @@ expect "the settings are saved by PUID:PGID in a folder Docker made as root" \
 # `docker exec` starts as root whatever PUID says; a second book shows whose files it makes.
 printf 'more audio' > "$work/source/B002.m4b"
 printf 'Second Study,Ann Author,Studies,2,B002\n' >> "$work/books.csv"
-result=$(docker exec "$container" book-organizer sort --json)
+# With the umask some Dockers hand on, under which everybody could change the books.
+result=$(docker exec "$container" sh -c "umask 000; exec book-organizer sort --json")
 expect "\"docker exec\" sorts beside the running server" "$(jq -c '[.counts.new, .counts.upToDate]' <<< "$result")" "[1,1]"
-expect "its files belong to PUID:PGID too" \
-    "$(docker exec --user "$owner" "$container" stat -c %u:%g "/destination/Ann Author/Studies/Book 2/Second Study.m4b")" "$owner"
+expect "its files belong to PUID:PGID too, and nobody else can change them" \
+    "$(docker exec --user "$owner" "$container" stat -c '%u:%g %a' "/destination/Ann Author/Studies/Book 2/Second Study.m4b")" "$owner 644"
 
 started=$SECONDS
 docker stop --timeout 20 "$container" > /dev/null

@@ -123,7 +123,7 @@ All settings are environment variables. The first three are the only ones you ne
 | `WEBHOOK_URL` | None | Address to send a message to after a sort. See [Automation](automation.md). |
 | `WEBHOOK_ON` | `changes` | Which sorts to tell about: `changes`, `problems` or `always`. |
 | `CHECK_FOR_UPDATES` | `true` | Looks on GitHub for new versions. When set, the page cannot change it. |
-| `OABO_SETTINGS_PATH` | `/data/settings.json` | Where choices made on the page are saved. The history is kept beside it. |
+| `OABO_SETTINGS_PATH` | `/data/settings.json` | Where choices made on the page are saved. The history is kept beside it. Map a folder to any other place you choose, or the choices are lost with the container. |
 | `ASPNETCORE_URLS` | `http://0.0.0.0:5123` | Address and port inside the container. To use another port, change `ports` instead. |
 
 \* Only a starting point. Once you choose on the page, the saved choice wins.
@@ -157,8 +157,9 @@ uid=1000(me) gid=1000(me) groups=1000(me)
 
 That user must be able to read the books and the export, and write in the library.
 
-When it starts, the container makes this user the owner of `/data` and of the settings and history files in it. It never
-changes the owner of your export or your library. If books in the library belong to root from an earlier version, change
+When it starts, the container makes this user the owner of `/data` and of the settings and history files. If
+`OABO_SETTINGS_PATH` names another folder, it does the same there only when the folder belongs to root and holds nothing
+else. Otherwise, let this user write there yourself. It never changes the owner of your export or your library. If books in the library belong to root from an earlier version, change
 that once yourself:
 
 ```sh
@@ -253,6 +254,8 @@ passes on another name, list that one too.
 
 The password is sent without encryption (HTTP Basic). On a home network you trust, that is a fair choice. Anywhere else,
 and always when the page can be reached from the internet, put a reverse proxy with HTTPS in front of it.
+Wrong passwords are written to the log, at most once a minute, with the address they came from. Behind a proxy, that is
+the proxy's address. The organizer does not limit how often somebody can try, so set a limit in the proxy.
 
 ## Check that it runs
 
