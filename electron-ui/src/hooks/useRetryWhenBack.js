@@ -7,7 +7,8 @@ export const BACK_POLL_MS = 3_000;
 /**
  * Runs `retry` once the organizer answers again, when `error` (an ApiError, or null) says that a request
  * could not reach it. For what is asked for only now and then: its error would otherwise stay on the page
- * long after the organizer is back.
+ * long after the organizer is back. A `retry` that resolves to false got no answer after all, and is run
+ * again later.
  */
 export default function useRetryWhenBack(error, retry) {
   useEffect(() => {
@@ -18,8 +19,8 @@ export default function useRetryWhenBack(error, retry) {
     const look = async () => {
       const isBack = await healthCheck();
       if (!active) return;
-      if (isBack) retry();
-      else timer = setTimeout(look, BACK_POLL_MS);
+      const isDone = isBack && (await retry()) !== false;
+      if (active && !isDone) timer = setTimeout(look, BACK_POLL_MS);
     };
     timer = setTimeout(look, BACK_POLL_MS);
 

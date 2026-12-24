@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isUnanswered } from '../../api';
 import { summarisePreview } from '../../format';
-import { isRunning, useFocusFallback, useLatest } from '../../hooks';
+import { isRunning, useFocusFallback, useLatest, useRetryWhenBack } from '../../hooks';
 import { isFoundAgain, pathsBlockedReason } from '../../paths';
 import ActionBar from './ActionBar';
 import FoldersCard from './FoldersCard';
@@ -24,7 +24,7 @@ function describePreview(preview, shown) {
  * Where sorting is set up, tried out, started and followed. Everything on it reads from the backend: the
  * settings, the run in progress (whoever started it) and the preview.
  *
- * `focusProgress` asks for the Progress card to take focus, and `onProgressFocused` says it has.
+ * `lostContact` says that the app already tells the organizer cannot be reached. `focusProgress` asks for the Progress card to take focus, and `onProgressFocused` says it has.
  */
 export default function SortPage({
   settingsState,
@@ -32,6 +32,7 @@ export default function SortPage({
   previewState,
   books,
   isElectron,
+  lostContact = false,
   focusProgress,
   onProgressFocused,
 }) {
@@ -56,6 +57,8 @@ export default function SortPage({
     const answered = isUnanswered(refusal.error) && (runActive || settings !== refusal.settingsThen);
     if (answered || (refusal.checked && isFoundAgain(refusal.error, pathStatus))) setRefusal(null);
   }, [refusal, settings, pathStatus, runActive]);
+
+  useRetryWhenBack(startError, refresh);
 
   // A refusal means the folders are not what the page last heard, so they are asked about again,
   // and the refusal can be answered by what comes back. `error` is null when the refusal is shown
@@ -121,7 +124,7 @@ export default function SortPage({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 pb-4 sm:pb-6">
       {/* Not the organizer being out of reach while the app's own notice already says so. */}
-      {settingsError && !(run.error && errorCode === 'unreachable') && <Banner tone="critical">{settingsError}</Banner>}
+      {settingsError && !(lostContact && errorCode === 'unreachable') && <Banner tone="critical">{settingsError}</Banner>}
 
       <div ref={scrollRef} className="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-1">
         <PageHeader
@@ -181,7 +184,7 @@ export default function SortPage({
         run={run}
         reason={blocked}
         note={describePreview(preview, previewShown)}
-        refusal={run.error && startError?.code === 'unreachable' ? null : refusal}
+        refusal={lostContact && startError?.code === 'unreachable' ? null : refusal}
         previewing={previewStarting || previewRunning}
         previewRef={previewButtonRef}
         onPreview={handlePreview}

@@ -44,7 +44,7 @@ function ServerCard({ scheduleLocked }) {
 }
 
 /** Where automatic sorting is turned on and followed. */
-export default function AutomationPage({ settingsState, scheduleState, run, isElectron, onNavigate }) {
+export default function AutomationPage({ settingsState, scheduleState, run, isElectron, lostContact = false, onNavigate }) {
   const { settings, update, saving, error, errorCode } = settingsState;
 
   return (
@@ -55,7 +55,7 @@ export default function AutomationPage({ settingsState, scheduleState, run, isEl
           description="Let the organizer sort on its own, with the folders and options from the Sort page."
         />
         {/* Not the organizer being out of reach while the app's own notice already says so. */}
-        {error && !(run.error && errorCode === 'unreachable') && <Banner tone="critical">{error}</Banner>}
+        {error && !(lostContact && errorCode === 'unreachable') && <Banner tone="critical">{error}</Banner>}
         <ScheduleCard
           scheduleState={scheduleState}
           settings={settings}

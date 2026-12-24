@@ -163,6 +163,7 @@ public static class RunErrors
     public const string DestinationBusy = "destinationBusy";
     public const string Interrupted = "interrupted";
     public const string BrowseDisabled = "browseDisabled";
+    public const string NotFound = "notFound";
 
     public const string CsvPathField = "csvPath";
     public const string SourcePathField = "sourcePath";

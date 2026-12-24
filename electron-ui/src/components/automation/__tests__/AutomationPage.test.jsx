@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getRunStatus, getSchedule, startSort, updateSettings } from '../../../api';
+import { ApiError, getRunStatus, getSchedule, startSort, updateSettings } from '../../../api';
 import { EXPECT_RUN_MS, IDLE_POLL_MS } from '../../../hooks/useRunStatus';
 import { idleStatus, runningStatus, scheduleResponse, scheduleSetting, settingsResponse } from '../../../test/fixtures';
 import { renderApp } from '../../../test/renderApp';
@@ -55,6 +55,23 @@ describe('AutomationPage', () => {
   ])('has no background options with the schedule %s, desktop %s', (mode, isElectron) => {
     renderPage({ mode, isElectron });
     expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it('says that a new destination has to be sorted into once before it can be sorted into automatically', async () => {
+    renderApp({ settings: settingsResponse({ pathStatus: { csv: 'ok', source: 'ok', destination: 'notFound' } }) });
+    vi.mocked(updateSettings).mockRejectedValueOnce(
+      new ApiError('The destination folder does not exist. Is the drive connected?', {
+        status: 400,
+        code: 'destinationMissing',
+        field: 'destinationPath',
+      })
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Automation' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'When new books arrive' }));
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /Is the drive connected\? If the folder is new, start one sort yourself first: it creates the folder\./
+    );
   });
 
   it('keeps focus on a switch that is busy saving', () => {

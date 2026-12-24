@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock } from '../../../format';
 import { DRAFT_SETTLE_MS } from '../../../hooks/useDraft';
@@ -18,7 +18,7 @@ beforeEach(() => {
  * The card with its hooks stood in for: a change is taken, the save's reply carries it, and the backend
  * then reports the schedule for it, with `status` over that. With `refuse` it is turned down instead.
  */
-function Harness({ setting, status, settings: given, error = null, refuse = false, isElectron = false, runStatus = idleStatus() }) {
+function Harness({ setting, status, settings: given, error = null, errorField = null, refuse = false, isElectron = false, runStatus = idleStatus() }) {
   const [settings, setSettings] = useState(settingsResponse({ schedule: scheduleSetting(setting), ...given }));
   const changeSchedule = async (change) => {
     changes.push(change);
@@ -29,7 +29,7 @@ function Harness({ setting, status, settings: given, error = null, refuse = fals
 
   return (
     <ScheduleCard
-      scheduleState={{ schedule: scheduleResponse({ ...settings.schedule, ...status }), error, changeSchedule }}
+      scheduleState={{ schedule: scheduleResponse({ ...settings.schedule, ...status }), error, errorField, changeSchedule }}
       settings={settings}
       runStatus={runStatus}
       isElectron={isElectron}
@@ -88,6 +88,23 @@ describe('ScheduleCard', () => {
     await screen.findByText(NOTHING_NOW);
     fireEvent.click(radio(OFF));
     await waitFor(() => expect(screen.queryByText(NOTHING_NOW)).toBeNull());
+  });
+
+  it.each([
+    ['is named but not made yet', { pathStatus: { csv: 'ok', source: 'ok', destination: 'notFound' } }, true],
+    ['is there after all', {}, false],
+    [
+      'is set by the server',
+      { pathStatus: { csv: 'ok', source: 'ok', destination: 'notFound' }, locks: { paths: true, schedule: false } },
+      false,
+    ],
+  ])('says how a new destination is made only when it %s', (_, settings, isSaid) => {
+    render(<Harness refuse error="The destination folder does not exist." errorField="destinationPath" settings={settings} />);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent.includes('start one sort yourself first')).toBe(isSaid);
+    if (!isSaid) return;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Go to Sort' }));
+    expect(onNavigate).toHaveBeenCalledWith('sort');
   });
 
   it('does not say so when the choice was refused, but why it was', async () => {

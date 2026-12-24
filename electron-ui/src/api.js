@@ -98,7 +98,7 @@ async function readError(res) {
 const REQUEST_TIMEOUT_MS = 60_000;
 
 /**
- * The run's progress only reads the organizer's memory, so it never needs long. Polls that hang for
+ * The run's progress only reads the organizer's memory, and its health nothing at all, so they never need long. Polls that hang for
  * a minute each (a paused container, a dropped VPN) would take half an hour to add up to "lost contact".
  */
 export const PROGRESS_TIMEOUT_MS = 5_000;
@@ -131,7 +131,7 @@ async function request(path, { method = 'GET', body, timeoutMs = REQUEST_TIMEOUT
 
 export async function healthCheck() {
   try {
-    await request('/api/health');
+    await request('/api/health', { timeoutMs: PROGRESS_TIMEOUT_MS });
     return true;
   } catch {
     return false;

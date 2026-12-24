@@ -18,6 +18,13 @@ public sealed record BrowseEntry(string Name, string Path, BrowseEntryKind Kind)
 public sealed record BrowseResult(
     string Path, string? Parent, IReadOnlyList<BrowseEntry> Entries, IReadOnlyList<string> Roots, bool Truncated);
 
+/// <summary>Why a folder cannot be listed.</summary>
+/// <param name="Message">Worded for the user.</param>
+/// <param name="Code">
+/// <see cref="RunErrors.NotFound"/> when nothing is there, so that a new folder could be; null for anything else.
+/// </param>
+public sealed record BrowseProblem(string Message, string? Code = null);
+
 /// <summary>
 /// Lists the server's folders, so that someone using the web page can choose paths there: a browser's own
 /// folder picker only knows the computer it runs on. Names only, and of files only those that can be a
@@ -35,21 +42,28 @@ public static class FolderBrowser
 
     /// <param name="path">A full path, or blank for the home folder.</param>
     /// <param name="withExports">List the files that can be a library export as well.</param>
-    /// <param name="problem">Why the folder cannot be listed, worded for the user.</param>
+    /// <param name="problem">Why the folder cannot be listed.</param>
     /// <returns>The folder, or null when it cannot be listed.</returns>
-    public static BrowseResult? List(string? path, bool withExports, out string? problem)
+    public static BrowseResult? List(string? path, bool withExports, out BrowseProblem? problem)
     {
         problem = null;
         var requested = string.IsNullOrWhiteSpace(path) ? Home() : path.Trim();
         if (!Path.IsPathFullyQualified(requested))
         {
-            problem = $"Give the full path of a folder, not \"{requested}\".";
+            problem = new BrowseProblem($"Give the full path of a folder, not \"{requested}\".");
             return null;
         }
 
         try
         {
             var folder = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(requested)));
+            if (File.Exists(folder.FullName))
+            {
+                // Except on Windows, a link with nothing behind it, such as one to a drive that is not mounted, is here too.
+                problem = new BrowseProblem(
+                    folder.LinkTarget is null ? $"This is a file, not a folder: {requested}" : $"This link does not lead to a folder: {requested}");
+                return null;
+            }
 
             // Hidden entries are skipped by the default options: nobody keeps a library in one.
             var found = folder.EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = false })
@@ -67,15 +81,17 @@ public static class FolderBrowser
         }
         catch (DirectoryNotFoundException)
         {
-            problem = $"The folder was not found: {requested}";
+            // On Windows such a link ends up here. Its name is taken all the same.
+            var isLink = new FileInfo(Path.TrimEndingDirectorySeparator(requested)).LinkTarget is not null;
+            problem = new BrowseProblem($"The folder was not found: {requested}", isLink ? null : RunErrors.NotFound);
         }
         catch (UnauthorizedAccessException)
         {
-            problem = $"The folder may not be read: {requested}";
+            problem = new BrowseProblem($"The folder may not be read: {requested}");
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException)
         {
-            problem = $"The folder could not be read: {ex.Message}";
+            problem = new BrowseProblem($"The folder could not be read: {ex.Message}");
         }
 
         return null;

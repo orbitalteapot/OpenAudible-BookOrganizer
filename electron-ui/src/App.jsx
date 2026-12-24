@@ -16,6 +16,7 @@ import {
   useBackendStopped,
   useBookFiles,
   useIsElectron,
+  useLostContact,
   useLibrary,
   usePage,
   usePreview,
@@ -81,7 +82,7 @@ export default function App() {
   const run = useRunStatus();
   const runFinishedUtc = run.status?.state === 'finished' ? run.status.finishedUtc : null;
   // Said once above every page (see AppNotices), so the pages leave it out.
-  const lostContact = Boolean(run.error);
+  const lostContact = useLostContact(run.error);
   const scheduleState = useSchedule({
     settings,
     update: settingsState.update,
@@ -217,6 +218,7 @@ export default function App() {
                     previewState={previewState}
                     books={library.books}
                     isElectron={isElectron}
+                    lostContact={lostContact}
                     focusProgress={focusProgress}
                     onProgressFocused={handleProgressFocused}
                     onNavigate={goToPage}
@@ -228,6 +230,7 @@ export default function App() {
                     scheduleState={scheduleState}
                     run={run}
                     isElectron={isElectron}
+                    lostContact={lostContact}
                     onNavigate={goToPage}
                   />
                 )}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, CornerLeftUp, FileSpreadsheet, Folder, FolderPlus, X } from 'lucide-react';
-import { browseFolder } from '../../api';
+import { browseFolder, isUnanswered } from '../../api';
 import { choosePath } from '../../desktop';
 import Button from '../ui/Button';
 import Dialog from '../ui/Dialog';
@@ -61,11 +61,26 @@ async function listOrName(path) {
   try {
     return await listFolder(path, 'none');
   } catch (err) {
+    // Something else is there, such as a file, or it could not be looked at.
+    if (err.code !== 'notFound') throw err;
     const wanted = splitPath(path);
     const { listing } = wanted ? await listFolder(wanted.folder, 'none').catch(() => ({})) : {};
-    // One that is there after all could not be opened for another reason.
-    if (!listing || hasFolder(listing, wanted.name)) throw err;
+    if (!listing) throw err;
     return { listing, name: wanted.name };
+  }
+}
+
+/**
+ * Why no folder can be made at `path`, or null when one can. The listing does not say: it has no files, no
+ * hidden folders, and only so many of the others. Rejects when the organizer did not answer.
+ */
+async function newFolderProblem(path) {
+  try {
+    await browseFolder({ path, files: 'none' });
+    return 'There is already a folder with this name. To use it, type its path above.';
+  } catch (err) {
+    if (isUnanswered(err)) throw err;
+    return err.code === 'notFound' ? null : err.message;
   }
 }
 
@@ -82,19 +97,25 @@ function describeListing({ path, entries }) {
  * Opens where `currentPath` is, or in the home folder when that is gone. `onChosen` gets the path.
  *
  * The destination may also be a folder that is not there yet: one named here, or a typed path in a folder
- * that is. Nothing is made here; the first sort creates it.
+ * that is. Nothing is made here; the first sort creates it. Not with automatic sorting on (`sortsOnItsOwn`):
+ * nobody is there to say that a folder is new rather than on a drive that is missing.
  */
-function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
+function ServerPathDialog({ pathField, currentPath, sortsOnItsOwn, onChosen, onClose }) {
   const { noun, kind } = pathField;
   const choosesFile = kind === 'file';
-  const canBeNew = pathField.field === 'destinationPath';
+  const isDestination = pathField.field === 'destinationPath';
+  const canBeNew = isDestination && !sortsOnItsOwn;
   const [listing, setListing] = useState(null);
   const [typed, setTyped] = useState('');
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
-  // The name of a folder to be made in the one that is open; null when that one itself is meant.
-  const [newName, setNewName] = useState(null);
+  // The name of a folder to be made in the one that is open, and whether it was typed as one (`isTyped`)
+  // rather than taken from a path; null when the open folder itself is meant.
+  const [newFolder, setNewFolder] = useState(null);
+  const newName = newFolder?.name ?? null;
+  // The last path no new folder could be made at, as `{ path, why }`.
+  const [taken, setTaken] = useState(null);
   // The entry Tab lands on; the arrows move it.
   const [stop, setStop] = useState(0);
 
@@ -114,7 +135,9 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
         const files = choosesFile ? 'export' : 'none';
         const { listing: next, name } = await (orNew ? listOrName(path) : listFolder(path, files));
         if (id !== latest.current) return;
-        if (name) setNewName(name);
+        // A name typed as one goes along to another folder. One taken from a path was for that path only, and
+        // a path says all there is to say.
+        setNewFolder((current) => (name ? { name, isTyped: false } : !orNew && current?.isTyped ? current : null));
         const index = Math.max(0, next.entries.findIndex((entry) => entry.path === comingFrom));
         if (takeFocus) focusNext.current = index;
         setStop(index);
@@ -173,10 +196,16 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
   };
 
   const name = newName?.trim();
-  const nameProblem = listing && newName !== null ? newNameProblem(listing, name) : null;
-  const newPath = listing && newName !== null && !nameProblem ? pathInside(listing.path, name) : null;
+  const wantedPath = listing && newName !== null ? pathInside(listing.path, name) : null;
+  const nameProblem = wantedPath && (newNameProblem(listing, name) ?? (taken?.path === wantedPath ? taken.why : null));
+  const newPath = nameProblem ? null : wantedPath;
+  const changeNewName = (value) => {
+    setNewFolder({ name: value, isTyped: true });
+    setError(null);
+  };
   const closeNewFolder = () => {
-    setNewName(null);
+    setNewFolder(null);
+    setError(null);
     newFolderButtonRef.current?.focus();
   };
 
@@ -190,6 +219,29 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
       : choosesFile
         ? 'Choose a file first.'
         : 'Open a folder first.';
+
+  const choose = async () => {
+    if (newPath) {
+      const id = ++latest.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const why = await newFolderProblem(newPath);
+        if (id !== latest.current) return;
+        setLoading(false);
+        if (why) {
+          setTaken({ path: newPath, why });
+          return;
+        }
+      } catch (err) {
+        if (id !== latest.current) return;
+        setLoading(false);
+        setError(err.message);
+        return;
+      }
+    }
+    onChosen(chosenPath);
+  };
 
   return (
     <Dialog
@@ -206,13 +258,13 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
               icon={FolderPlus}
               className="mr-auto"
               disabledReason={newName === null ? (listing ? null : 'Open a folder first.') : 'Name the new folder above.'}
-              onClick={() => setNewName('')}
+              onClick={() => changeNewName('')}
             >
               New folder
             </Button>
           )}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={loading} disabledReason={blocked} onClick={() => onChosen(chosenPath)}>
+          <Button variant="primary" loading={loading} disabledReason={blocked} onClick={choose}>
             {choosesFile ? 'Use this file' : newName === null ? 'Use this folder' : 'Use new folder'}
           </Button>
         </>
@@ -261,7 +313,7 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (!blocked && !loading) onChosen(chosenPath);
+              if (!blocked && !loading) choose();
             }}
             // Escape backs out of the new folder first, and only then out of the dialog.
             onKeyDown={(event) => {
@@ -292,7 +344,7 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
                     value={newName}
                     spellCheck={false}
                     autoComplete="off"
-                    onChange={(event) => setNewName(event.target.value)}
+                    onChange={(event) => changeNewName(event.target.value)}
                   />
                   <IconButton icon={X} label="No new folder" onClick={closeNewFolder} />
                 </div>
@@ -351,6 +403,12 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
             Only the first {entries.length.toLocaleString()} are listed. To open another, type its path above.
           </p>
         )}
+        {isDestination && sortsOnItsOwn && (
+          <p className="text-xs text-fg-subtle">
+            Automatic sorting is on, so this has to be a folder that is already there. To name a new one here, turn
+            automatic sorting off first.
+          </p>
+        )}
         <p aria-live="polite" className="sr-only">
           {listing && !loading && describeListing(listing)}
         </p>
@@ -362,16 +420,17 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
 /**
  * Asks for one of PATH_FIELDS in whatever way this app can: the system's own picker on the desktop, the
  * server's folders in a browser. `pick(pathField, currentPath)` resolves to the chosen path, or null when
- * the question is dismissed; render `dialog` somewhere in the page that asks.
+ * the question is dismissed; render `dialog` somewhere in the page that asks. Its third argument is what
+ * else a browser's dialog has to know (see ServerPathDialog).
  */
 export default function usePathPicker(isElectron) {
   const [request, setRequest] = useState(null);
 
   const pick = useCallback(
-    (pathField, currentPath) =>
+    (pathField, currentPath, { sortsOnItsOwn = false } = {}) =>
       isElectron
         ? choosePath(pathField, currentPath)
-        : new Promise((resolve) => setRequest({ pathField, currentPath, resolve })),
+        : new Promise((resolve) => setRequest({ pathField, currentPath, sortsOnItsOwn, resolve })),
     [isElectron]
   );
 
@@ -384,6 +443,7 @@ export default function usePathPicker(isElectron) {
     <ServerPathDialog
       pathField={request.pathField}
       currentPath={request.currentPath}
+      sortsOnItsOwn={request.sortsOnItsOwn}
       onChosen={answer}
       onClose={() => answer(null)}
     />

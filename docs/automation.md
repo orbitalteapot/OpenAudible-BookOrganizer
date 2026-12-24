@@ -32,7 +32,8 @@ setting. Each change makes the organizer wait for the next time the condition is
 sorting** on the Sort page.
 
 You can only turn automatic sorting on while the folders work. If one is missing or cannot be written, the page says
-which, and the choice is not saved.
+which, and the choice is not saved. A destination that is still to be made needs one sort first: press **Start sorting**,
+then turn automatic sorting on.
 
 An automatic sort uses the same folders and options as **Start sorting**: the folder layout, the update check, the copy
 speed, covers and details files.

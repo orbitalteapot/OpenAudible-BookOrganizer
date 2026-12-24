@@ -721,10 +721,27 @@ public class ApiEndpointTests
         var home = await ExpectStatus(await client.PostAsync("/api/browse", EmptyJson()), HttpStatusCode.OK);
         Assert.Contains(home.GetProperty("path").GetString(), home.GetProperty("roots").EnumerateArray().Select(root => root.GetString()));
 
-        foreach (var path in new[] { "relative/folder", Path.Combine(workspace.Root, "missing"), Path.Combine(workspace.Source, "books.json") })
+        // Only where nothing is at all can a new folder be made.
+        foreach (var (path, code) in new[]
+                 {
+                     (Path.Combine(workspace.Root, "missing"), "notFound"),
+                     (Path.Combine(workspace.Source, "books.json"), null),
+                     ("relative/folder", null)
+                 })
         {
             var body = await ExpectStatus(await client.PostAsJsonAsync("/api/browse", new { path }), HttpStatusCode.BadRequest);
             Assert.Contains(path, body.GetProperty("error").GetString());
+            Assert.Equal(code, body.GetProperty("code").GetString());
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            // A link to a drive that is not mounted: nothing can be made under its name either.
+            var link = Path.Combine(workspace.Root, "link");
+            Directory.CreateSymbolicLink(link, Path.Combine(workspace.Root, "missing"));
+            var body = await ExpectStatus(await client.PostAsJsonAsync("/api/browse", new { path = link }), HttpStatusCode.BadRequest);
+            Assert.Equal($"This link does not lead to a folder: {link}", body.GetProperty("error").GetString());
+            Assert.Equal(JsonValueKind.Null, body.GetProperty("code").ValueKind);
         }
 
         static string[] Names(JsonElement folder) =>

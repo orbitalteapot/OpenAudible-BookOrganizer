@@ -82,7 +82,7 @@ A request that is refused gets an error status and says why:
 | `notSet` | The export, the source or the destination is not set. |
 | `csvNotFound` | The export is not there. |
 | `csvInvalid` | The file is not an OpenAudible export, or cannot be read. |
-| `notFound` | The source folder is not there. |
+| `notFound` | The source folder, or the folder to list, is not there. |
 | `destinationMissing` | The destination folder is not there. |
 | `destinationUnmounted` | The destination has lost the file earlier sorts left in it. The drive may not be connected. |
 | `destinationInsideSource` | The destination is the source folder, or inside it. |
@@ -255,8 +255,9 @@ curl -X POST -H 'Content-Type: application/json' \
 }
 ```
 
-`truncated` is `true` when the folder holds more than 1,000 entries. A folder that is not there gives status 400. When
-the server's environment sets the paths, as `docker-compose.yml` does, the answer is status 403 with `browseDisabled`.
+`truncated` is `true` when the folder holds more than 1,000 entries. A folder that is not there gives status 400 with
+`notFound`. When the server's environment sets the paths, as `docker-compose.yml` does, the answer is status 403 with
+`browseDisabled`.
 
 ### Library
 

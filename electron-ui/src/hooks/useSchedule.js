@@ -22,7 +22,8 @@ const NEAR_MS = 5 * 60_000;
  * `error` says why the last change was refused. A refusal about a path ("The destination folder
  * does not exist") is the one `fieldErrors` holds for that path, shown until that one goes: a
  * different path is picked, or the folder turns up. A refusal about no one setting (the settings
- * file cannot be written, the backend is unreachable) is left to `useSettings`' own `error`.
+ * file cannot be written, the backend is unreachable) is left to `useSettings`' own `error`. `errorField`
+ * is the path it is about.
  */
 export default function useSchedule({ settings, update, fieldErrors, runFinishedUtc, onDue }) {
   const [schedule, setSchedule] = useState(null);
@@ -77,5 +78,5 @@ export default function useSchedule({ settings, update, fieldErrors, runFinished
 
   const error = refusedField ? (fieldErrors?.[refusedField] ?? null) : null;
 
-  return useMemo(() => ({ schedule, error, changeSchedule }), [schedule, error, changeSchedule]);
+  return useMemo(() => ({ schedule, error, errorField: error && refusedField, changeSchedule }), [schedule, error, refusedField, changeSchedule]);
 }

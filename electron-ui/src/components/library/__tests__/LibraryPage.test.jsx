@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, browseFolder, getBookFiles, getRunStatus, getSettings, parseLibrary, updateSettings } from '../../../api';
+import { ApiError, browseFolder, getBookFiles, getRunStatus, getSettings, healthCheck, parseLibrary, updateSettings } from '../../../api';
 import { IDLE_POLL_MS, LOST_CONTACT_MS } from '../../../hooks/useRunStatus';
+import { BACK_POLL_MS } from '../../../hooks/useRetryWhenBack';
 import { unreachableMessage } from '../../../mode';
-import { libraryResponse, settingsResponse } from '../../../test/fixtures';
+import { idleStatus, libraryResponse, settingsResponse } from '../../../test/fixtures';
 import { renderApp } from '../../../test/renderApp';
 
 vi.mock('../../../api', async (original) => (await import('../../../test/mockApi')).mockApi(original));
@@ -94,6 +95,37 @@ describe('Library page', () => {
       await act(() => vi.advanceTimersByTimeAsync(LOST_CONTACT_MS.idle + IDLE_POLL_MS * 2));
       expect(screen.getAllByText(unreachableMessage())).toHaveLength(1);
       expect(shown()).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not say again that a new export got no answer once the organizer is back', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openLibrary({ settings: settingsResponse({ canBrowse: true }) });
+      const folder = { path: '/books', parent: '/', roots: ['/'], truncated: false };
+      const entries = [{ name: 'new.csv', path: '/books/new.csv', kind: 'file' }];
+      vi.mocked(browseFolder).mockResolvedValue({ ...folder, entries });
+      fireEvent.click(screen.getByRole('button', { name: 'Choose export…' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'new.csv' }));
+
+      const unreachable = () => new ApiError(unreachableMessage(), { code: 'unreachable' });
+      [updateSettings, getSettings, getRunStatus].forEach((request) => vi.mocked(request).mockRejectedValue(unreachable()));
+      vi.mocked(healthCheck).mockResolvedValue(false);
+      fireEvent.click(screen.getByRole('button', { name: 'Use this file' }));
+      expect(await screen.findByText(/^Couldn't use this export/)).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(LOST_CONTACT_MS.idle + IDLE_POLL_MS * 2));
+      expect(screen.queryByText(/^Couldn't use this export/)).toBeNull();
+
+      vi.mocked(getRunStatus).mockResolvedValue(idleStatus());
+      vi.mocked(getSettings).mockResolvedValue(settingsResponse({ canBrowse: true }));
+      vi.mocked(healthCheck).mockResolvedValue(true);
+      await act(() => vi.advanceTimersByTimeAsync(IDLE_POLL_MS));
+      for (let waited = 0; waited < 4 * BACK_POLL_MS; waited += 500) {
+        expect(screen.queryByText(new RegExp(unreachableMessage()))).toBeNull();
+        await act(() => vi.advanceTimersByTimeAsync(500));
+      }
     } finally {
       vi.useRealTimers();
     }

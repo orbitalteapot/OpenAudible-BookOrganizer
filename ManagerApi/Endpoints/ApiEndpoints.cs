@@ -73,12 +73,13 @@ public static class ApiEndpoints
                 var withExports = string.Equals(request?.Files, "export", StringComparison.OrdinalIgnoreCase);
                 return FolderBrowser.List(request?.Path, withExports, out var problem) is { } folder
                     ? Results.Ok(folder)
-                    : Results.BadRequest(new ErrorResponse(problem!));
+                    : Results.BadRequest(new ErrorResponse(problem!.Message, problem.Code));
             })
             .WithTags("Settings")
             .WithSummary("Lists a folder on the server, for choosing the paths. Names only.")
             .WithDescription(
                 "\"path\" is a full path, or empty for the home folder. With \"files\": \"export\" the .csv and .json files are listed too. " +
+                "Refused with the code \"notFound\" when nothing is there. " +
                 "Not available (403) when the server's environment sets the paths.")
             .Produces<BrowseResult>()
             .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)

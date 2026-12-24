@@ -6,6 +6,7 @@ export { default as useFocusFallback } from './useFocusFallback';
 export { default as useBookFiles } from './useBookFiles';
 export { default as useHistory } from './useHistory';
 export { default as useLibrary } from './useLibrary';
+export { default as useLostContact } from './useLostContact';
 export { default as useModal } from './useModal';
 export { default as usePage } from './usePage';
 export { default as usePreview } from './usePreview';

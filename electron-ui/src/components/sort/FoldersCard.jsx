@@ -27,7 +27,7 @@ export default function FoldersCard({ settings, update, errors, runActive, isEle
 
   const browse = async (pathField) => {
     const { field } = pathField;
-    const path = await pick(pathField, settings[field]);
+    const path = await pick(pathField, settings[field], { sortsOnItsOwn: settings.schedule.mode !== 'off' });
     if (!path) return;
     onPicked(field);
     await update({ [field]: path });

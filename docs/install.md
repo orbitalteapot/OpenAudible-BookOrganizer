@@ -300,7 +300,7 @@ Open the **Sort** page and press **Browse** next to each of the three:
 | **Destination folder** | Where the sorted library goes. It cannot be the source folder or a folder inside it. |
 
 For a destination that does not exist yet, press **New folder** in the server's folder window and name it. The first
-sort creates it, after asking you.
+sort creates it, after asking you. Do this before you turn automatic sorting on, which needs a folder that is there.
 
 On the server's web page, **Browse** shows the folders of the computer the organizer runs on, not of the device in your
 hand.

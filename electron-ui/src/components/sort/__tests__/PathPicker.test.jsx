@@ -7,12 +7,14 @@ import usePathPicker from '../PathPicker';
 vi.mock('../../../api', async (original) => (await import('../../../test/mockApi')).mockApi(original));
 
 const [, SOURCE_FIELD, DESTINATION_FIELD] = PATH_FIELDS;
-const FOLDERS = { '/': ['books', 'home'], '/books': ['new', 'old'], '/books/old': [], '/home': [] };
+const FOLDERS = { '/': ['books', 'home'], '/books': ['new', 'old'], '/books/new': [], '/books/old': [], '/books/.hidden': [], '/home': [] };
+const FILE = '/books/notes.txt';
 
-/** A small file system, with an export in /books. */
+/** A small file system, with an export, another file and a hidden folder in /books. */
 function browse({ path, files }) {
   const at = path || '/home';
-  if (!(at in FOLDERS)) return Promise.reject(new ApiError(`${at} was not found.`, { status: 400 }));
+  if (at === FILE) return Promise.reject(new ApiError(`This is a file, not a folder: ${at}`, { status: 400 }));
+  if (!(at in FOLDERS)) return Promise.reject(new ApiError(`${at} was not found.`, { status: 400, code: 'notFound' }));
   const child = (name) => (at === '/' ? `/${name}` : `${at}/${name}`);
   return Promise.resolve({
     path: at,
@@ -26,11 +28,11 @@ function browse({ path, files }) {
   });
 }
 
-function Harness({ field, currentPath, onAnswer, isElectron = false }) {
+function Harness({ field, currentPath, onAnswer, isElectron = false, sortsOnItsOwn }) {
   const { pick, dialog } = usePathPicker(isElectron);
   return (
     <>
-      <button onClick={async () => onAnswer(await pick(field, currentPath))}>Browse</button>
+      <button onClick={async () => onAnswer(await pick(field, currentPath, { sortsOnItsOwn }))}>Browse</button>
       {dialog}
     </>
   );
@@ -132,6 +134,11 @@ describe('the folder picker in a browser', () => {
   describe('for a destination that is not there yet', () => {
     const use = (dialog) => dialog.getByRole('button', { name: /^Use (this|new) folder$/ });
     const nameField = (dialog) => dialog.getByRole('textbox', { name: 'Name of the new folder' });
+    const openTyped = (dialog, path) => {
+      const input = dialog.getByRole('textbox', { name: 'Folder' });
+      fireEvent.change(input, { target: { value: path } });
+      fireEvent.submit(input.closest('form'));
+    };
 
     it('names a new folder in the one that is open', async () => {
       const { dialog, onAnswer } = await openPicker({ field: DESTINATION_FIELD, currentPath: '/books' });
@@ -163,6 +170,75 @@ describe('the folder picker in a browser', () => {
       await waitFor(() => expect(onAnswer).toHaveBeenCalledWith('/books/Sorted'));
     });
 
+    it('forgets the name of a saved folder that is gone once another folder is opened', async () => {
+      const { dialog, onAnswer } = await openPicker({ field: DESTINATION_FIELD, currentPath: '/books/Library' });
+      expect(nameField(dialog).value).toBe('Library');
+
+      fireEvent.click(dialog.getByRole('button', { name: 'old' }));
+      await waitFor(() => expect(folderShown(dialog)).toBe('/books/old'));
+      expect(dialog.queryByRole('textbox', { name: 'Name of the new folder' })).toBeNull();
+      fireEvent.click(dialog.getByRole('button', { name: 'Use this folder' }));
+      await waitFor(() => expect(onAnswer).toHaveBeenCalledWith('/books/old'));
+    });
+
+    it('forgets the name of a typed path once the path of another folder is typed', async () => {
+      const { dialog, onAnswer } = await openPicker({ field: DESTINATION_FIELD, currentPath: '/home' });
+      openTyped(dialog, '/books/fresh');
+      expect((await dialog.findByRole('textbox', { name: 'Name of the new folder' })).value).toBe('fresh');
+
+      openTyped(dialog, '/books/old');
+      await waitFor(() => expect(folderShown(dialog)).toBe('/books/old'));
+      fireEvent.click(dialog.getByRole('button', { name: 'Use this folder' }));
+      await waitFor(() => expect(onAnswer).toHaveBeenCalledWith('/books/old'));
+    });
+
+    it('takes no path of a file for a new folder', async () => {
+      const { dialog } = await openPicker({ field: DESTINATION_FIELD, currentPath: '/home' });
+      openTyped(dialog, FILE);
+      expect((await dialog.findByRole('alert')).textContent).toBe(`This is a file, not a folder: ${FILE}`);
+      expect(dialog.queryByRole('textbox', { name: 'Name of the new folder' })).toBeNull();
+    });
+
+    it('asks whether a name is free before using it, as the list does not show everything', async () => {
+      const { dialog, onAnswer } = await openPicker({ field: DESTINATION_FIELD, currentPath: '/books' });
+      fireEvent.click(dialog.getByRole('button', { name: 'New folder' }));
+
+      for (const [name, why] of [
+        ['notes.txt', /^This is a file/],
+        ['.hidden', /^There is already a folder with this name/],
+      ]) {
+        fireEvent.change(nameField(dialog), { target: { value: name } });
+        fireEvent.click(use(dialog));
+        await waitFor(() => expect(dialog.getByRole('status').textContent).toMatch(why));
+        expect(use(dialog).getAttribute('aria-disabled')).toBe('true');
+      }
+
+      fireEvent.change(nameField(dialog), { target: { value: 'Sorted' } });
+      vi.mocked(browseFolder).mockRejectedValueOnce(new ApiError('No answer.', { code: 'unreachable' }));
+      fireEvent.click(use(dialog));
+      expect((await dialog.findByRole('alert')).textContent).toBe('No answer.');
+      expect(onAnswer).not.toHaveBeenCalled();
+      fireEvent.click(use(dialog));
+      await waitFor(() => expect(onAnswer).toHaveBeenCalledWith('/books/Sorted'));
+    });
+
+    it('wants a folder that is there while books are sorted automatically, and says so', async () => {
+      const { dialog, onAnswer } = await openPicker({
+        field: DESTINATION_FIELD,
+        currentPath: '/books',
+        sortsOnItsOwn: true,
+      });
+      expect(dialog.queryByRole('button', { name: 'New folder' })).toBeNull();
+      expect(dialog.getByText(/^Automatic sorting is on/)).toBeTruthy();
+
+      openTyped(dialog, '/books/Sorted');
+      expect((await dialog.findByRole('alert')).textContent).toBe('/books/Sorted was not found.');
+      openTyped(dialog, '/books/old');
+      await waitFor(() => expect(folderShown(dialog)).toBe('/books/old'));
+      fireEvent.click(use(dialog));
+      await waitFor(() => expect(onAnswer).toHaveBeenCalledWith('/books/old'));
+    });
+
     it('says when there is no folder for it to go in either', async () => {
       const { dialog } = await openPicker({ field: DESTINATION_FIELD, currentPath: '/home' });
       const input = dialog.getByRole('textbox', { name: 'Folder' });
@@ -191,7 +267,11 @@ describe('the folder picker in a browser', () => {
     });
 
     it('writes the path the way Windows does, and knows what it allows in a name', async () => {
-      vi.mocked(browseFolder).mockResolvedValue({ path: 'D:\\', parent: null, roots: ['D:\\'], truncated: false, entries: [] });
+      vi.mocked(browseFolder).mockImplementation(({ path }) =>
+        path === 'D:\\'
+          ? Promise.resolve({ path, parent: null, roots: [path], truncated: false, entries: [] })
+          : Promise.reject(new ApiError(`${path} was not found.`, { status: 400, code: 'notFound' }))
+      );
       const { dialog, onAnswer } = await openPicker({ field: DESTINATION_FIELD, currentPath: 'D:\\' });
       fireEvent.click(dialog.getByRole('button', { name: 'New folder' }));
 

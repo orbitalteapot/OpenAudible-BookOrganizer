@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getSettings, isUnanswered, updateSettings } from '../api';
 import { isFoundAgain } from '../paths';
+import useRetryWhenBack from './useRetryWhenBack';
 
 // The desktop backend is started alongside the window and takes a few seconds to answer; a Docker
 // container may be restarting. Keep asking, and only call it an error once it has taken a while:
@@ -131,6 +132,9 @@ export default function useSettings() {
     queuedRefresh.current = refreshing;
     return refreshing;
   }, [enqueue]);
+
+  // Until the settings are in, the loading above asks again itself.
+  useRetryWhenBack(settings ? errorState : null, refresh);
 
   /**
    * Saves `patch` (wire names: `{ destinationPath }`). Resolves to null once saved, or to the

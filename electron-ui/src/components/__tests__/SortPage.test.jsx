@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, cancelSort, getRunStatus, getSettings, startSort, updateSettings } from '../../api';
+import { ApiError, browseFolder, cancelSort, getRunStatus, getSettings, healthCheck, startSort, updateSettings } from '../../api';
 import { IDLE_POLL_MS, LOST_CONTACT_MS, RUNNING_POLL_MS } from '../../hooks/useRunStatus';
+import { BACK_POLL_MS } from '../../hooks/useRetryWhenBack';
 import { unreachableMessage } from '../../mode';
-import { idleStatus, runningStatus, settingsResponse } from '../../test/fixtures';
+import { idleStatus, runningStatus, scheduleSetting, settingsResponse } from '../../test/fixtures';
 import { renderApp } from '../../test/renderApp';
 
 vi.mock('../../api', async (original) => (await import('../../test/mockApi')).mockApi(original));
@@ -360,6 +361,80 @@ describe('SortPage', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('does not say so again once the organizer is back, here or on Automation', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openSortPage();
+      const unreachable = () => new ApiError(unreachableMessage(), { code: 'unreachable' });
+      [startSort, updateSettings, getSettings, getRunStatus].forEach((request) =>
+        vi.mocked(request).mockRejectedValue(unreachable())
+      );
+      vi.mocked(healthCheck).mockResolvedValue(false);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Start sorting' }));
+      const speed = screen.getByRole('radiogroup', { name: 'Copy speed' });
+      fireEvent.click(within(speed).getByRole('radio', { name: 'Gentle' }));
+      await act(() => vi.advanceTimersByTimeAsync(LOST_CONTACT_MS.idle + IDLE_POLL_MS * 2));
+      expect(screen.getAllByText(new RegExp(unreachableMessage()))).toHaveLength(1);
+
+      vi.mocked(getRunStatus).mockResolvedValue(idleStatus());
+      vi.mocked(getSettings).mockResolvedValue(settingsResponse());
+      vi.mocked(healthCheck).mockResolvedValue(true);
+      await act(() => vi.advanceTimersByTimeAsync(IDLE_POLL_MS));
+      // Well before the settings are asked for again on their own.
+      for (let waited = 0; waited < 4 * BACK_POLL_MS; waited += 500) {
+        expect(screen.queryByText(new RegExp(unreachableMessage()))).toBeNull();
+        await act(() => vi.advanceTimersByTimeAsync(500));
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Automation' }));
+      expect(screen.queryByText(unreachableMessage())).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a start that got no answer soon after an outage too short for the app to mention', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openSortPage();
+      vi.mocked(startSort).mockRejectedValueOnce(new ApiError(unreachableMessage(), { code: 'unreachable' }));
+      vi.mocked(getSettings)
+        .mockRejectedValueOnce(new ApiError(unreachableMessage(), { code: 'unreachable' }))
+        .mockResolvedValue(settingsResponse());
+      vi.mocked(healthCheck).mockResolvedValue(true);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Start sorting' }));
+      expect(await screen.findByText(/Couldn't start the sort/)).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(BACK_POLL_MS + 100));
+      expect(screen.queryByText(/Couldn't start the sort/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes a missing destination for a new one only while no sort starts on its own', async () => {
+    const pathStatus = { csv: 'ok', source: 'ok', destination: 'notFound' };
+    await openSortPage({ settings: settingsResponse({ pathStatus }) });
+    const line = () => statusLine(screen.getByLabelText('Destination folder')).textContent;
+    expect(line()).toMatch(/^Folder not found\. If it is new, the first sort creates it\./);
+
+    vi.mocked(getSettings).mockResolvedValue(settingsResponse({ pathStatus, schedule: scheduleSetting({ mode: 'daily' }) }));
+    fireEvent.focus(window);
+    await waitFor(() => expect(line()).toBe('Folder not found'));
+  });
+
+  it.each([
+    ['off', true],
+    ['changes', false],
+  ])('lets a new destination be named with automatic sorting %s: %s', async (mode, isOffered) => {
+    await openSortPage({ settings: settingsResponse({ canBrowse: true, schedule: scheduleSetting({ mode }) }) });
+    vi.mocked(browseFolder).mockResolvedValue({ path: '/books', parent: '/', roots: ['/'], truncated: false, entries: [] });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Browse for the destination folder' }));
+    await screen.findByText('No folders in here.');
+    expect(Boolean(screen.queryByRole('button', { name: 'New folder' }))).toBe(isOffered);
   });
 
   it('never offers to create a destination the server sets', async () => {

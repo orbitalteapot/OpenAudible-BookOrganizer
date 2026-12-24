@@ -58,7 +58,7 @@ function LastSort({ lastRun, onNavigate }) {
  * automatic sorting on may be waiting for one all the same, so that is said, with the way to sort now.
  */
 export default function ScheduleCard({ scheduleState, settings, runStatus, isElectron, onNavigate }) {
-  const { schedule, error, changeSchedule } = scheduleState;
+  const { schedule, error, errorField, changeSchedule } = scheduleState;
   const hintId = useId();
   // The sort there was when automatic sorting was turned on, `{ startedUtc }`: once there is another, or
   // one is running, "nothing is sorted now" is no longer so.
@@ -72,6 +72,10 @@ export default function ScheduleCard({ scheduleState, settings, runStatus, isEle
   const lastStartedUtc = runStatus?.startedUtc ?? null;
   const saysNothingNow =
     turnedOn !== null && !isOff && turnedOn.startedUtc === lastStartedUtc && !isRunning(runStatus);
+
+  // One that was just named is made by the first sort, which only someone at the page can start: it asks first.
+  const mayBeNew =
+    errorField === 'destinationPath' && settings.pathStatus?.destination === 'notFound' && !settings.locks?.paths;
 
   const change = async (next) => {
     const isNewMode = next.mode && next.mode !== chosen.mode;
@@ -104,7 +108,12 @@ export default function ScheduleCard({ scheduleState, settings, runStatus, isEle
           describedBy={locked || blocked ? hintId : undefined}
           onChange={change}
         />
-        {error && <Banner tone="critical">{error}</Banner>}
+        {error && (
+          <Banner tone="critical" actions={mayBeNew && goToSort}>
+            {error}
+            {mayBeNew && ' If the folder is new, start one sort yourself first: it creates the folder.'}
+          </Banner>
+        )}
 
         <div className="space-y-3 border-t border-line pt-4">
           <Standing {...standing} />

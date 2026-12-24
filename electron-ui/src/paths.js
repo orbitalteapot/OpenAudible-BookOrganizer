@@ -55,8 +55,9 @@ const NOT_THERE_YET =
 export function describePath({ field, status, kind, variable }, settings, error, isElectron) {
   if (error) return { tone: 'critical', text: error };
   // Where paths are chosen here, a destination that is not there may be one that was just named, and a
-  // sort can start: it asks first, in case a drive is missing.
-  const mayBeNew = field === 'destinationPath' && !settings?.locks?.paths;
+  // sort can start: it asks first, in case a drive is missing. With automatic sorting on it was there
+  // when it was chosen.
+  const mayBeNew = field === 'destinationPath' && !settings?.locks?.paths && settings?.schedule?.mode === 'off';
 
   switch (settings?.pathStatus?.[status]) {
     case 'ok':
