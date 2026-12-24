@@ -231,6 +231,11 @@ public class UpdateServiceTests
     {
         Assert.Equal("docker compose pull && docker compose up -d", UpdateService.HowToUpdate(AppEdition.Docker));
         Assert.Contains("https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest/download/install.", UpdateService.HowToUpdate(AppEdition.Server));
+        // "latest" stays with the last stable release, so somebody who tries a pre-release needs its number.
+        var beta = UpdateService.HowToUpdate(AppEdition.Server, SemanticVersion.Parse("4.1.0-beta.2"))!;
+        Assert.Contains("https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/download/4.1.0-beta.2/install.", beta);
+        Assert.EndsWith("ersion 4.1.0-beta.2", beta);
+        Assert.Contains("/latest/", UpdateService.HowToUpdate(AppEdition.Server, SemanticVersion.Parse("4.1.0")));
         Assert.Null(UpdateService.HowToUpdate(AppEdition.Desktop));
         Assert.Null(UpdateService.HowToUpdate(AppEdition.Dev));
     }

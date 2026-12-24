@@ -1,5 +1,8 @@
 # Change the two /path/to/your/... folders, put your OpenAudible export in ./data as books.csv, run
 # "docker compose up -d" and open http://localhost:5123. Everything commented out is optional.
+#
+# In place of a file from version 3, start it once with "docker compose up -d --remove-orphans": the
+# service was called book-organizer-web there, and the old container would keep the port.
 services:
   book-organizer:
     image: ghcr.io/orbitalteapot/openaudible-bookorganizer:latest
@@ -14,7 +17,9 @@ services:
 
     environment:
       # Who the sorted books belong to: your own user and group ids (run `id` on the host). Without
-      # them the container works as root, and you could not rename or delete the books yourself.
+      # them the container works as root, and you could not rename or delete the books yourself. If an
+      # earlier version has sorted this library as root, give it to yourself once, on the host:
+      #   sudo chown -R 1000:1000 /path/to/your/library
       PUID: 1000
       PGID: 1000
 

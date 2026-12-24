@@ -182,6 +182,11 @@ function ByHand({ release, runActive }) {
           : 'To update, run this on the computer Book Organizer runs on:'}
       </p>
       <CommandToCopy command={howTo} label="Command to update" />
+      {edition === 'docker' && (
+        <p className="text-sm text-fg-muted">
+          If that file asks for an exact version instead of <code>latest</code>, change the number there first.
+        </p>
+      )}
       {runActive && (
         <p className="text-sm text-fg-muted">A sort is running, and updating would stop it. Let it finish first.</p>
       )}

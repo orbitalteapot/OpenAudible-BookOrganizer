@@ -269,6 +269,15 @@ expect "and leaves the file alone" "$(everything_in "$home")" "$before"
 install --docker --yes --source "$source" --destination "$destination"
 expect "it does not write over the file" "$status" 1
 
+install --docker --yes --version 4.0.0
+expect "a version asked for by number is written into it" "$status:$(config .image)" "0:ghcr.io/orbitalteapot/openaudible-bookorganizer:4.0.0"
+says "and it says that it stays there" "stays with it"
+install
+expect "also the next time" "$status:$(config .image)" "0:ghcr.io/orbitalteapot/openaudible-bookorganizer:4.0.0"
+says "instead of calling that up to date" "stays with it"
+sed -i 's/:4\.0\.0$/:latest/' "$home/book-organizer/docker-compose.yml"
+expect "and nothing else in the file is changed" "$(everything_in "$home")" "$before"
+
 install --uninstall
 grep -q 'docker compose down$' "$work/docker-calls" || die "the container was not removed"
 expect "removing it keeps the folder" "$status:$(everything_in "$home")" "0:$before"

@@ -303,12 +303,39 @@ Function SetUpService
     ${EndIf}
   ${EndIf}
 
+  ; Two organizers cannot have the same port, and the page would open the one that was there first. Only
+  ; looked at the first time: a service that has been here before may have been given another port.
+  ${If} $0 == 0
+  ${AndIf} $HadService != 1
+    nsExec::Exec '"$INSTDIR\${PROGRAM}" health --url ${PAGE}'
+    Pop $1
+    ${If} $1 == 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "The Book Organizer is installed, but its service was not started: another one already answers at ${PAGE}. Stop that one, then start $\"OpenAudible Book Organizer$\" in Services." /SD IDOK
+      SetErrorLevel 4
+      Return
+    ${EndIf}
+  ${EndIf}
+
   ${If} $0 == 0
     nsExec::ExecToLog '"$SYSDIR\sc.exe" start ${SERVICE}'
     Pop $0
   ${EndIf}
+  ; Windows calls it started before it has tried to open its port.
+  ${If} $0 == 0
+  ${AndIf} $HadService != 1
+    StrCpy $R1 30
+    ${Do}
+      Sleep 500
+      nsExec::Exec '"$INSTDIR\${PROGRAM}" health --url ${PAGE}'
+      Pop $0
+      ${If} $0 == 0
+        ${ExitDo}
+      ${EndIf}
+      IntOp $R1 $R1 - 1
+    ${LoopUntil} $R1 == 0
+  ${EndIf}
   ${If} $0 != 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "The Book Organizer is installed, but its service did not start (code $0). The Windows Event Viewer may say why." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The Book Organizer is installed, but its service did not start (code $0). Does another program already use port 5123? The Windows Event Viewer may say more." /SD IDOK
     SetErrorLevel 4
   ${EndIf}
 FunctionEnd

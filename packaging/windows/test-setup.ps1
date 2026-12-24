@@ -96,6 +96,20 @@ try {
 
     & $script -NoService -Yes
     Assert (-not (Get-Service BookOrganizer -ErrorAction SilentlyContinue)) 'it can be installed without the service'
+
+    # From another folder, as the setup only replaces a program that is not running.
+    Copy-Item $program "$work\copy" -Recurse
+    $other = Start-Process "$work\copy\book-organizer.exe" -ArgumentList 'serve', '--data', "$work\other" -PassThru -WindowStyle Hidden
+    try {
+        Wait-Healthy
+        $refusal = ''
+        try { & $script -Service -Yes } catch { $refusal = "$_" }
+        Assert ($refusal -like '*port 5123*') 'a port another one has is reported'
+        Assert ((Get-Service BookOrganizer).Status -eq 'Stopped') 'and the service is not left trying'
+    }
+    finally { Stop-Process $other -Force }
+    $other.WaitForExit()
+
     & $script -Uninstall -DeleteSettings
     foreach ($attempt in 1..20) { if (Test-Path $data) { Start-Sleep -Milliseconds 250 } }
     Assert (-not (Test-Path $data)) 'the settings are deleted when asked'

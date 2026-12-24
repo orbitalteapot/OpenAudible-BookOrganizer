@@ -61,7 +61,30 @@ export BOOK_ORGANIZER_TEST_RELEASES=http://127.0.0.1:8099
 sh -s -- --server --yes --service < "$root/install.sh"
 until_healthy "the background service of install.sh"
 check "install.sh installs it and runs it in the background"
+
+# Again, as for an update: the one that runs has to make room first.
+service_pid() { launchctl print "gui/$(id -u)/$label" | sed -n 's/^[[:space:]]*pid = //p' | head -n 1; }
+before=$(service_pid)
+sh -s -- --server --yes --service < "$root/install.sh"
+until_healthy "the background service after a second time"
+after=$(service_pid)
+if [ -z "$after" ] || [ "$after" = "$before" ]; then die "the service was not restarted (pid $before, then $after)"; fi
+check "a second time, it replaces the one that runs"
 sh -s -- --uninstall < "$root/install.sh"
 if [ -e "$HOME/.local/bin/book-organizer" ] || [ -e "$agent" ]; then die "install.sh leaves the program behind"; fi
 if curl --silent --output /dev/null "$url/api/health"; then die "the service still runs"; fi
 check "and removes it"
+
+# ── Next to another one ───────────────────────────────────────────────────────
+sh -s -- --server --yes < "$root/install.sh"
+"$HOME/.local/bin/book-organizer" serve --data "$work/other" > /dev/null 2>&1 &
+other=$!
+trap 'kill $server $other; rm -rf "$work"' EXIT
+until_healthy "the other one"
+if sh -s -- --server --yes --service < "$root/install.sh"; then die "it says that all is well on a port that is taken"; fi
+if [ -e "$agent" ]; then die "it sets up a service that cannot start"; fi
+check "a port another one has is refused"
+sh -s -- --server --yes --service --port 5124 < "$root/install.sh"
+curl --fail --silent --output /dev/null http://127.0.0.1:5124/api/health || die "it does not answer on another port"
+check "another port works beside it"
+sh -s -- --uninstall < "$root/install.sh"

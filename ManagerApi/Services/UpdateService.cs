@@ -64,7 +64,9 @@ public sealed class UpdateService : BackgroundService
     private static readonly string ReleasesUrl = $"https://api.github.com/repos/{AppInfo.Repository}/releases?per_page=20";
 
     /// <summary>Where every release has the scripts that install it, and that update it when run again.</summary>
-    private const string InstallersUrl = $"https://github.com/{AppInfo.Repository}/releases/latest/download";
+    private const string InstallersUrl = $"{ReleasesPage}/latest/download";
+
+    private const string ReleasesPage = $"https://github.com/{AppInfo.Repository}/releases";
 
     private readonly SettingsService _settings;
     private readonly IHttpClientFactory _clients;
@@ -115,7 +117,7 @@ public sealed class UpdateService : BackgroundService
                 _checkedUtc,
                 _settings.Effective.CheckForUpdates,
                 _settings.Config.Edition,
-                HowToUpdate(_settings.Config.Edition));
+                HowToUpdate(_settings.Config.Edition, _latest?.Version));
         }
     }
 
@@ -290,10 +292,14 @@ public sealed class UpdateService : BackgroundService
     public static bool IsDevelopmentBuild(string version) =>
         SemanticVersion.Parse(version) is not { } parsed || parsed.Core is (0, 0, 0) or (1, 0, 0);
 
-    /// <summary>The command that updates a copy of <paramref name="edition"/> on this computer.</summary>
-    public static string? HowToUpdate(AppEdition edition) => edition switch
+    /// <summary>The command that updates a copy of <paramref name="edition"/> on this computer to <paramref name="latest"/>.</summary>
+    public static string? HowToUpdate(AppEdition edition, SemanticVersion? latest = null) => edition switch
     {
         AppEdition.Docker => "docker compose pull && docker compose up -d",
+        // "latest" is never a pre-release, so that is asked for by its number.
+        AppEdition.Server when latest is { IsPreRelease: true } => OperatingSystem.IsWindows()
+            ? $"& ([scriptblock]::Create((irm {ReleasesPage}/download/{latest}/install.ps1))) -Version {latest}"
+            : $"curl -fsSL {ReleasesPage}/download/{latest}/install.sh | sh -s -- --version {latest}",
         AppEdition.Server when OperatingSystem.IsWindows() =>
             $"irm {InstallersUrl}/install.ps1 | iex",
         AppEdition.Server => $"curl -fsSL {InstallersUrl}/install.sh | sh",

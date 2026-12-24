@@ -104,7 +104,8 @@ as_root() {
         "$@"
     else
         have sudo || die "This needs root, and there is no sudo here. Run it again as root."
-        say "As root: $*"
+        # Not mixed with what the command prints, which may be going to a file.
+        say "As root: $*" >&2
         sudo -- "$@"
     fi
 }
@@ -365,9 +366,55 @@ write_agent() {
 AGENT
 }
 
+# Whether nothing answers at $port. Given a few seconds, as a program told to stop can take that long.
+port_is_free() {
+    tries=0
+    while :; do
+        outcome=0
+        curl --silent --noproxy '*' --max-time 5 --output /dev/null "http://127.0.0.1:$port/" || outcome=$?
+        # What curl says when nobody accepts the connection. Any other failure is of something that did.
+        if [ "$outcome" = 7 ]; then return 0; fi
+        tries=$((tries + 1))
+        if [ "$tries" -ge "$1" ]; then return 1; fi
+        sleep 1
+    done
+}
+
+# The port in the settings file handed in, or the usual one.
+read_port() {
+    port=$(sed -n 's/^ASPNETCORE_URLS=[^ ]*:\([0-9][0-9]*\)\/*$/\1/p' | tail -n 1)
+    port=${port:-5123}
+}
+
+# Puts the agent in $agent to work in place of the one that may be running. "bootout" can be done before
+# the program is, and until then "bootstrap" fails.
+load_agent() {
+    domain=gui/$(id -u)
+    tries=0
+    until launchctl bootstrap "$domain" "$agent" 2> /dev/null; do
+        tries=$((tries + 1))
+        if [ "$tries" -ge 40 ]; then
+            die "It is installed, but macOS did not start it in the background. Try: launchctl bootstrap $domain \"$agent\""
+        fi
+        sleep 1
+    done
+}
+
 can_run_service() {
     if [ "$system" = Darwin ]; then return 0; fi
     have systemctl && systemctl --user show-environment > /dev/null 2>&1
+}
+
+# $1 the program, $2 where to look when it does not answer
+wait_for_answer() {
+    attempt=0
+    until "$1" health --url "http://127.0.0.1:$port" > /dev/null 2>&1; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 30 ]; then
+            die "It is installed, but does not answer at http://127.0.0.1:$port. To see why: $2"
+        fi
+        sleep 1
+    done
 }
 
 # Sets up the background service, or restarts the one there is with the new program.
@@ -383,18 +430,28 @@ set_up_service() {
             warn "Kept the address and password there are. To change them, edit $config/server.env"
         fi
         password=
-        port=$(sed -n 's/^ASPNETCORE_URLS=http:[^ ]*:\([0-9]*\)$/\1/p' "$config/server.env" | tail -n 1)
-        port=${port:-5123}
+        read_port < "$config/server.env"
+        change_port="Set another one in $config/server.env, then run this again."
     else
         choose_access
-        write_config
+        change_port="Choose another one: --service --port $((port + 1))"
     fi
 
+    # The one there is makes room first. What answers after that is something else: without this check
+    # it would be taken for the new service, which could not start.
+    if [ "$system" = Darwin ]; then
+        launchctl bootout "gui/$(id -u)/$label" 2> /dev/null || true
+    else
+        systemctl --user stop book-organizer.service 2> /dev/null || true
+    fi
+    port_is_free 30 ||
+        die "It is installed, but not running in the background: something else already answers at http://127.0.0.1:$port, perhaps another Book Organizer. $change_port"
+
+    [ -f "$config/server.env" ] || write_config
     mkdir -p "$data"
     if [ "$system" = Darwin ]; then
         write_agent
-        launchctl bootout "gui/$(id -u)/$label" 2> /dev/null || true
-        launchctl bootstrap "gui/$(id -u)" "$agent"
+        load_agent
     else
         write_unit
         systemctl --user daemon-reload
@@ -402,15 +459,8 @@ set_up_service() {
         systemctl --user restart book-organizer.service
     fi
 
-    attempt=0
-    until "$lib/book-organizer" health --url "http://127.0.0.1:$port" > /dev/null 2>&1; do
-        attempt=$((attempt + 1))
-        if [ "$attempt" -ge 30 ]; then
-            if [ "$system" = Darwin ]; then see="Console, or $restart_command"; else see="journalctl --user -u book-organizer"; fi
-            die "It is installed, but does not answer at http://127.0.0.1:$port. To see why: $see"
-        fi
-        sleep 1
-    done
+    if [ "$system" = Darwin ]; then see="Console, or $restart_command"; else see="journalctl --user -u book-organizer"; fi
+    wait_for_answer "$lib/book-organizer" "$see"
 
     say_address "$config/server.env"
     if [ "$system" = Linux ] && [ ! -e "/var/lib/systemd/linger/$(id -un)" ]; then
@@ -522,7 +572,7 @@ package_kind() {
         echo pkg
     elif have dpkg && have apt-get; then
         echo deb
-    elif have rpm && { have dnf || have yum || have zypper; }; then
+    elif have rpm && [ -n "$(rpm_tool)" ]; then
         echo rpm
     fi
 }
@@ -536,7 +586,8 @@ system_package_installed() {
     esac
 }
 
-rpm_tool() { for tool in dnf yum zypper; do if have "$tool"; then echo "$tool"; return; fi; done; }
+# Not zypper: openSUSE has other names for what the package needs.
+rpm_tool() { for tool in dnf yum; do if have "$tool"; then echo "$tool"; return; fi; done; }
 
 install_package() {
     say "Installing it for the whole computer, which needs root."
@@ -545,9 +596,9 @@ install_package() {
         if [ -f "$agent" ]; then launchctl kickstart -k "gui/$(id -u)/$label" || true; fi
     elif [ "$kind" = deb ]; then
         # An older version only when it was asked for by number.
-        as_root apt-get install --yes ${version:+--allow-downgrades} "$package"
-    elif [ "$(rpm_tool)" = zypper ]; then
-        as_root zypper --non-interactive install --allow-unsigned-rpm "$package"
+        # Settings somebody changed stay as they are, without a question nobody is there to answer.
+        as_root apt-get install --yes ${version:+--allow-downgrades} \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$package"
     else
         as_root "$(rpm_tool)" install --assumeyes "$package"
     fi
@@ -609,7 +660,14 @@ install_for_system() {
         as_root systemctl try-restart book-organizer
     fi
     if [ "$service" = yes ]; then
+        # Only root can read it, as it is where a password goes.
+        as_root cat /etc/book-organizer/server.env > "$work/server.env" || die "Could not read /etc/book-organizer/server.env."
+        read_port < "$work/server.env"
+        if ! systemctl is-active --quiet book-organizer && ! port_is_free 5; then
+            die "It is installed, but not started: something else already answers at http://127.0.0.1:$port, perhaps another Book Organizer. Set another port in /etc/book-organizer/server.env, then run: sudo systemctl enable --now book-organizer"
+        fi
         as_root systemctl enable --now book-organizer
+        wait_for_answer /usr/bin/book-organizer "journalctl -u book-organizer"
         password=
         say_address /etc/book-organizer/server.env
     fi
@@ -674,24 +732,46 @@ choose_folder() {
 # Compose takes $$ for a dollar sign.
 yaml() { printf '%s' "$1" | sed "s/'/''/g; s/\\\$/\$\$/g; s/^/'/; s/\$/'/"; }
 
+# The folder a container is set up in unless --dir says otherwise: in the home folder of whoever is at
+# the computer, also when they needed sudo for Docker. Root's own is closed to them.
+default_folder() {
+    owner_home=
+    if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && ! is_ours "$HOME/book-organizer/docker-compose.yml"; then
+        owner_home=$(getent passwd "$SUDO_USER" 2> /dev/null || grep "^$SUDO_USER:" /etc/passwd 2> /dev/null || true)
+        owner_home=$(printf '%s\n' "$owner_home" | head -n 1 | cut -d : -f 6)
+        [ -d "$owner_home" ] || owner_home=
+    fi
+    printf '%s\n' "${owner_home:-$HOME}/book-organizer"
+}
+
 # Only a file written here: somebody's own may start other containers as well.
 is_ours() { [ -f "$1" ] && [ "$(head -n 1 "$1")" = "$compose_marker" ]; }
 
 install_docker() {
     check_docker
-    dir=${dir:-$HOME/book-organizer}
+    dir=${dir:-$(default_folder)}
     file=$dir/docker-compose.yml
 
     if [ -e "$file" ]; then
         is_ours "$file" ||
             die "$file is there already, and was not written by this script. To update what it starts, run \"docker compose pull\" and \"docker compose up -d\" there. To set up another, choose a folder with --dir."
-        if [ -n "$source_folder$destination_folder$export_file$puid$pgid$port_given$lan$version" ]; then
+        if [ -n "$source_folder$destination_folder$export_file$puid$pgid$port_given$lan" ]; then
             die "$file is there already. Change it there, then run: docker compose up -d. To write a new one, move it away first."
         fi
+        if [ -n "$version" ]; then
+            # Written back into the file rather than over it, so that it stays whose it is.
+            changed=$(sed "s|^\( *image: $image:\)[^ ]*|\1$version|" "$file")
+            printf '%s\n' "$changed" > "$file"
+        fi
+        tag=$(sed -n "s|^ *image: $image:\([^ ]*\).*|\1|p" "$file" | head -n 1)
         say "Updating the container set up in $dir"
         (cd -- "$dir" && compose pull && compose up -d) || die "Docker could not update it. See the messages above."
         wait_for_container
-        say "Up to date."
+        if is_version "$tag"; then
+            say "It runs version $tag, and stays with it until told otherwise. To follow new releases again, change \"$tag\" in $file to \"latest\" and run this again."
+        else
+            say "Up to date."
+        fi
         return 0
     fi
 
@@ -869,6 +949,13 @@ COMPOSE
         die "Docker Compose does not accept these settings. Nothing was started."
     }
     mv -- "$new_file" "$file"
+
+    # Made with sudo, the folder still belongs to whoever has to put the export in it.
+    if [ "$(id -u)" = 0 ] && is_number "${SUDO_UID:-}" && is_number "${SUDO_GID:-}"; then
+        for made in "$dir" "$dir/data" "$file" "$dir/.env"; do
+            [ ! -e "$made" ] || chown "$SUDO_UID:$SUDO_GID" "$made"
+        done
+    fi
 }
 
 wait_for_container() {
@@ -879,7 +966,11 @@ wait_for_container() {
             healthy | running) return 0 ;;
         esac
         attempt=$((attempt + 1))
-        if [ "$attempt" -ge 60 ]; then
+        # Docker before version 25 looks for the first time after a whole minute, so ask it ourselves.
+        if [ $((attempt % 10)) = 0 ] && docker exec openaudible-bookorganizer dotnet /app/ManagerApi.dll health > /dev/null 2>&1; then
+            return 0
+        fi
+        if [ "$attempt" -ge 90 ]; then
             die "The container was started but does not answer. To see why: docker logs openaudible-bookorganizer"
         fi
         sleep 1
@@ -900,7 +991,7 @@ find_installed() {
     found=
     if [ "$edition" != docker ] && [ -e "$lib" ]; then found="$found home"; fi
     if [ "$edition" != docker ] && system_package_installed; then found="$found system"; fi
-    if [ "$edition" != server ] && is_ours "${dir:-$HOME/book-organizer}/docker-compose.yml"; then found="$found docker"; fi
+    if [ "$edition" != server ] && is_ours "${dir:-$(default_folder)}/docker-compose.yml"; then found="$found docker"; fi
 }
 
 uninstall() {
@@ -952,8 +1043,6 @@ uninstall_from_system() {
         action=remove
         if [ "$delete_settings" = yes ]; then action=purge; fi
         as_root apt-get "$action" --yes book-organizer
-    elif [ "$(rpm_tool)" = zypper ]; then
-        as_root zypper --non-interactive remove book-organizer
     else
         as_root "$(rpm_tool)" remove --assumeyes book-organizer
     fi
@@ -971,7 +1060,7 @@ uninstall_from_system() {
 
 uninstall_docker() {
     check_docker
-    dir=${dir:-$HOME/book-organizer}
+    dir=${dir:-$(default_folder)}
     (cd -- "$dir" && compose down) || die "Docker could not remove the container. See the messages above."
     say "Removed the container."
 

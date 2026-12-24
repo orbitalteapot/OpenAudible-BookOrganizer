@@ -184,7 +184,7 @@ function Install-Server {
         switch (Start-AsAdministrator $file $arguments) {
             0 { Write-Host "Version $($setup.Version) is installed." }
             3 { throw 'The Book Organizer is running. Close the window it runs in, then try again.' }
-            4 { throw 'It is installed, but its service did not start. The Windows Event Viewer may say why.' }
+            4 { throw 'It is installed, but its service did not start. Does another program, or another Book Organizer, already use port 5123? The Windows Event Viewer may say more.' }
             default { throw "The setup ended with code $_." }
         }
     }
