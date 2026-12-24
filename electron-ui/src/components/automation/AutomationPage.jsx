@@ -10,15 +10,16 @@ const Code = ({ children }) => (
 const SCHEDULE_EXAMPLES = ['changes', '6h', 'daily 03:00', 'weekly sunday 03:00'];
 
 /**
- * Browser only: what someone running the organizer on a server can set up there and nowhere on this page.
+ * Browser only: what can only be set up where the organizer runs, not on this page.
  * The desktop app ignores these variables, so it says nothing about them.
  */
 function ServerCard({ scheduleLocked }) {
   return (
-    <Card title="On your server">
+    <Card title="Where the organizer runs">
       <div className="space-y-3 text-sm text-fg-muted">
         <p>
-          Sorts run on the server, so this page can be closed. They stop only while the organizer itself is not running.
+          Sorts run on the computer or server the organizer is installed on, so this page can be closed. They stop only
+          while the organizer itself is not running.
         </p>
         {!scheduleLocked && (
           <p>
@@ -30,7 +31,7 @@ function ServerCard({ scheduleLocked }) {
                 <Code>{example}</Code>
               </span>
             ))}
-            . Times are by the server&apos;s clock; <Code>TZ</Code> sets its time zone.
+            . Times are by the clock there. In Docker, <Code>TZ</Code> sets the time zone.
           </p>
         )}
         <p>

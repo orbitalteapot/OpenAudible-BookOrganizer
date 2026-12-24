@@ -38,7 +38,7 @@ describe('AutomationPage', () => {
 
   it('leaves server settings out of the desktop app, which ignores them', () => {
     renderPage({ isElectron: true });
-    expect(screen.queryByRole('heading', { name: 'On your server' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Where the organizer runs' })).toBeNull();
   });
 
   it('offers to carry on without the window on the desktop, while there is something to carry on with', () => {

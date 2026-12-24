@@ -114,7 +114,7 @@ describe('useRunStatus', () => {
 
     expect(result.current.status).toBeNull();
     expect(result.current.error).toBe(
-      "Can't reach the organizer server. Check that the container is running, then reload this page."
+      "Can't reach the organizer. Check that it is still running on its computer or server, then reload this page."
     );
     expect(result.current.error).not.toMatch(/backend/);
   });

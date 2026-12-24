@@ -92,7 +92,7 @@ function LibraryPage({ library, inSource, settings, update, fieldErrors, isElect
   const canChoose = isElectron || canChoosePaths(settings, isElectron);
 
   // An export the backend cannot see is explained the way the Folders card does, which in the browser
-  // names the container's mapping and CSV_PATH; any other failure to read it is the backend's own words.
+  // names what the server sets it with; any other failure to read it is the backend's own words.
   const csvStatus = describePath(CSV_FIELD, settings, fieldErrors.csvPath, isElectron);
   const error = refusalText
     ? `Couldn't use this export: ${refusalText}`

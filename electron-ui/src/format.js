@@ -387,7 +387,7 @@ function noneFound(counts) {
 function sourceFolderAdvice() {
   return isDesktop()
     ? 'Check that the source folder is the one OpenAudible downloads your books into.'
-    : 'Check that the source folder is the one OpenAudible downloads your books into, and that SOURCE_PATH is mapped to it.';
+    : 'Check that the source folder is the one OpenAudible downloads your books into. In Docker, also check that it is mapped into the container.';
 }
 
 /** What the user may want to act on or be told about, whichever way the run ended. */

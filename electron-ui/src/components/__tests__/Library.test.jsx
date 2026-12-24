@@ -30,7 +30,7 @@ describe('Library', () => {
       await act(() => vi.advanceTimersByTimeAsync(RUNNING_POLL_MS * 30));
 
       expect(screen.queryByRole('button', { name: /Sorting…/ })).toBeNull();
-      expect(screen.getByRole('alert').textContent).toMatch(/Can't reach the organizer server/);
+      expect(screen.getByRole('alert').textContent).toMatch(/Can't reach the organizer/);
     } finally {
       vi.useRealTimers();
     }
@@ -49,7 +49,7 @@ describe('Library', () => {
 
     expect(await screen.findByText('No library export chosen')).toBeTruthy();
     // The browser build cannot choose files, so it says where the path comes from instead.
-    expect(screen.getByText(/Set CSV_PATH in the container/)).toBeTruthy();
+    expect(screen.getByText(/Set CSV_PATH on the server/)).toBeTruthy();
     expect(parseLibrary).not.toHaveBeenCalled();
   });
 

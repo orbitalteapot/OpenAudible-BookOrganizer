@@ -1,6 +1,6 @@
 /**
  * The three paths a sort needs, as the settings name them (`field`), as `pathStatus` names them
- * (`status`), and as the server's environment names them (`variable`) — Docker users set them there.
+ * (`status`), and as the server's environment names them (`variable`) — whoever runs the server can set them there.
  * `noun` is the name inside a sentence; `description` says what the path is for, for someone setting
  * it up for the first time, and that the source is only ever read.
  */
@@ -45,7 +45,7 @@ export const RUN_ACTIVE_PATH_REASON = "Folders can't be changed while a sort is 
 /**
  * One path's status, as `{ tone, text }`: the last error the backend gave for it, otherwise what the
  * backend sees there now. The one wording for this, used by the Folders card and by the Library, where
- * the app opens. A path the container's environment sets is fixed in its volumes and variables, so the
+ * the app opens. A path the server's environment sets can only be changed there, so the
  * backend words what is wrong with it (`pathMessages`), as it does for a refused start and the
  * Automatic sorting card; it can tell a missing subfolder from a missing mount, which this cannot.
  */
@@ -68,7 +68,7 @@ export function describePath({ status, kind, variable }, settings, error, isElec
         text: settings.pathMessages?.[status] ?? 'The file earlier sorts left here is gone. Is the drive connected?',
       };
     default:
-      return { tone: 'neutral', text: isElectron || canChoosePaths(settings) ? 'Not set' : `Not set — set ${variable} in the container` };
+      return { tone: 'neutral', text: isElectron || canChoosePaths(settings) ? 'Not set' : `Not set — set ${variable} on the server` };
   }
 }
 
@@ -110,5 +110,5 @@ export function pathsBlockedReason(settings, isElectron) {
 
   return canChoosePaths(settings, isElectron)
     ? `Choose the ${listOf(missing.map(({ noun }) => noun))} first.`
-    : `Set ${listOf(missing.map(({ variable }) => variable))} in the container.`;
+    : `Set ${listOf(missing.map(({ variable }) => variable))} on the server.`;
 }

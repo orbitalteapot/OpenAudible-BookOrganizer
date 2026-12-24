@@ -87,7 +87,7 @@ export default function Welcome({ titleRef, canChoose, onChoose, chooseProps, ru
             {canChoose ? (
               <p>It tells the organizer what each file is, and fills this page with your books.</p>
             ) : (
-              <p>Set CSV_PATH in the container to your OpenAudible export to browse your books here.</p>
+              <p>Set CSV_PATH on the server to your OpenAudible export to browse your books here.</p>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
               {canChoose && (

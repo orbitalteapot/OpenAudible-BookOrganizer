@@ -1,5 +1,6 @@
 /**
- * Which app the page is part of: the desktop app's window, or a browser tab on the Docker container.
+ * Which app the page is part of: the desktop app's window, or a browser tab on a server,
+ * which may be a program installed on a computer or a Docker container.
  * The two differ in what a person can do about a problem, so messages that tell them what to do ask
  * here rather than guessing.
  */
@@ -13,5 +14,5 @@ export function isDesktop() {
 export function unreachableMessage() {
   return isDesktop()
     ? 'The organizer stopped responding. Restart the app to continue.'
-    : "Can't reach the organizer server. Check that the container is running, then reload this page.";
+    : "Can't reach the organizer. Check that it is still running on its computer or server, then reload this page.";
 }

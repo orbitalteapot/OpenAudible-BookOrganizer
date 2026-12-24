@@ -89,7 +89,7 @@ describe('summariseRun', () => {
 
     expect(summary.headline).toBe('Sort complete, but no book was found in the source folder (1,204 books in the export).');
     expect(summary.details).toEqual([
-      'None of the books in the export were found in the source folder. Check that the source folder is the one OpenAudible downloads your books into, and that SOURCE_PATH is mapped to it.',
+      'None of the books in the export were found in the source folder. Check that the source folder is the one OpenAudible downloads your books into. In Docker, also check that it is mapped into the container.',
     ]);
     expect(summary.tone).toBe('critical');
   });

@@ -86,7 +86,7 @@ describe('usePreview', () => {
     vi.mocked(getPreview).mockRejectedValue(new ApiError('unreachable', { code: 'unreachable' }));
 
     await pass(LOST_CONTACT_MS.running + IDLE_POLL_MS * 2);
-    expect(result.current.error).toMatch(/Can't reach the organizer server/);
+    expect(result.current.error).toMatch(/Can't reach the organizer/);
 
     vi.mocked(getPreview).mockResolvedValue(finishedPreview());
     await pass(IDLE_POLL_MS);
