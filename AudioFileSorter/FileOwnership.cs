@@ -79,4 +79,16 @@ internal sealed class FileOwnership(LibraryManifest manifest, SourceFiles source
         var timeHolds = own.WrittenUtc is not { } recorded || (seen.WrittenUtc is { } written && FileComparison.SameTime(recorded, written));
         return timeHolds && !(download?.LooksLike(seen) ?? false) ? true : null;
     }
+
+    /// <summary>
+    /// Whether the file at <paramref name="path"/>, which looks like <paramref name="seen"/>, is the book's
+    /// <paramref name="download"/> to the quick check and yet holds something else. Only when both could be read whole: a full
+    /// comparison also comes out as different when one of them could not be.
+    /// </summary>
+    public static async Task<bool> IsChangedUnseenAsync(string path, ContentStamp seen, string download, CancellationToken cancellationToken)
+    {
+        return FileComparison.Stamp(download) is { } offered && offered.LooksLike(seen) &&
+               await FileComparison.HashAsync(path, cancellationToken) is { } held &&
+               await FileComparison.HashAsync(download, cancellationToken) is { } wanted && held != wanted;
+    }
 }

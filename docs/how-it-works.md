@@ -134,15 +134,17 @@ never removed.
 
 **If you change an audiobook in the library,** for example its tags, the organizer no longer sees its own copy there.
 Yours is never overwritten. But at the next sort, a fresh copy from the source folder goes in a folder beside it, ending
-in ` (2)`, and **Problems** names the book. If you do not need yours, delete it. There is no setting to keep only the
-changed one, so it is best to change tags before the book is sorted, or in a copy outside the library.
+in ` (2)`, and **Problems** names the book. Its PDF, cover and details file move there too. If you do not need yours,
+delete it. There is no setting to keep only the changed one, so it is best to change tags before the book is sorted, or in
+a copy outside the library.
 
 A small change in the middle of a file can go unseen by **Quick**. The file then stays as it is, also when a new
 download arrives. That book then counts as **Failed**, with a message that names your file.
 
 Version 3 kept less of a record. In a library it sorted, such a small change may not be noticed, and a new download then
-replaces the file. If you changed files there, run your first sort with **Verify contents**. It reads every book, finds
-the ones you changed, and leaves them alone.
+replaces the file. If you changed files there, run your first sort with **Verify contents**, before OpenAudible downloads
+those books again. It reads every book, finds the ones you changed, and leaves them alone, also in later sorts. Once a new
+download is in the source folder, even **Verify contents** cannot tell such a change from an older copy.
 
 **A PDF, cover or details file you changed** is left as it is.
 
@@ -169,6 +171,8 @@ The first sort with version 4 may move a few books:
 - **Books straight in their author's folder,** where version 3.1.2 and older put those outside a series, get a folder of
   their own. Contents are compared first, so a file that differs from your download stays where it is and is named under
   **Problems**. If it is an old copy, delete it.
+- **Books with the same series number,** which version 3.1.2 and older put in one folder, get a folder each. If a copy of a
+  book is still in another book's folder, **Problems** names it. Delete it only if you did not change it.
 
 An automatic sort that you had set up in version 3 makes these moves too. Press **Preview** soon after updating to see
 them first.

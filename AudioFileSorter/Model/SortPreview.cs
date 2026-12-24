@@ -29,7 +29,7 @@ public sealed record PreviewItem(string Title, PreviewAction Action, string? Fro
 /// <summary>What a sort would do, found out without writing anything (see <see cref="FileSorter.PreviewAsync"/>).</summary>
 /// <param name="BytesToCopy">What the sort would copy in all; moving books within the destination copies nothing.</param>
 /// <param name="Items">One item per book in the export, in its order.</param>
-/// <param name="Problems">The problems the sort would report, oldest first, capped at <see cref="SortSummary.MaxReportedProblems"/>.</param>
+/// <param name="Problems">The problems the sort would report, as in <see cref="SortSummary.Problems"/>.</param>
 /// <param name="ProblemCount">All problems, which may be more than <paramref name="Problems"/> holds.</param>
 public sealed record SortPreview(
     int TotalBooks,

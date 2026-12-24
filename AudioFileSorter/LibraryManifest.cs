@@ -37,6 +37,9 @@ public sealed class LibraryManifest
     private const string FormatName = "openaudible-organizer-manifest";
     private const int FormatVersion = 1;
 
+    /// <summary>What is between a book's id and a folder in the id of what is recorded apart from the book (see <see cref="IdOfLeftBehind"/>).</summary>
+    private const string LeftBehind = " left in ";
+
     private const string Note =
         "Written by OpenAudible Book Organizer. It records which book owns which folder, and what each of its files " +
         "held, so that the folder of a book that has left the export is never given to another, and a file changed " +
@@ -190,10 +193,14 @@ public sealed class LibraryManifest
 
     /// <summary>
     /// What files that stay in <paramref name="folder"/> are recorded under once the book known by <paramref name="bookId"/>
-    /// is, or is to be, in another: the folder is still given to no book, and no book finds them by its id.
+    /// is, or is to be, in another: the folder is still given to no other book, and the book finds them there only when it is on record nowhere else.
     /// </summary>
     internal string IdOfLeftBehind(string bookId, string folder) =>
-        $"{bookId} left in {Path.GetRelativePath(Root, folder).Replace(Path.DirectorySeparatorChar, '/')}";
+        $"{bookId}{LeftBehind}{Path.GetRelativePath(Root, folder).Replace(Path.DirectorySeparatorChar, '/')}";
+
+    /// <summary>What is recorded as left behind by (see <see cref="IdOfLeftBehind"/>) or set aside from (see <see cref="SetAside"/>) <paramref name="bookId"/>, by id.</summary>
+    internal IEnumerable<KeyValuePair<string, ManifestEntry>> LeftBehindBy(string bookId) =>
+        _books.Where(book => book.Key.StartsWith(bookId + LeftBehind, StringComparison.Ordinal));
 
     /// <summary>Records what is recorded for <paramref name="bookId"/> under another id, as another book turned out to go by that one. Returns the new id.</summary>
     internal string SetAside(string bookId)
@@ -203,6 +210,13 @@ public sealed class LibraryManifest
         _books.Remove(bookId);
         _books[id] = entry;
         return id;
+    }
+
+    /// <summary>Records what is recorded under <paramref name="leftBehindId"/> for <paramref name="bookId"/> again, which nothing else is recorded for.</summary>
+    internal void TakeBack(string leftBehindId, string bookId)
+    {
+        _books.Add(bookId, _books[leftBehindId]);
+        _books.Remove(leftBehindId);
     }
 
     /// <summary>

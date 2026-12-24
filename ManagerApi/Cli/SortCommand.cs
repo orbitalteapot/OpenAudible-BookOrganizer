@@ -98,15 +98,18 @@ internal sealed class SortCommand(CliArguments args, Func<string, string?> read,
         SortRequest request, CsvParseResult library, SortReport report, IProgress<SortProgressInfo> progress, CancellationToken cancellationToken)
     {
         var sorter = new FileSorter();
+
+        // Verbose lists every one. The JSON document has as many as the web API gives.
+        var options = _isVerbose && !_isJson ? request.Options with { MaxProblems = int.MaxValue } : request.Options;
         if (!_isPreview)
         {
             var summary = await sorter.SortAudioFiles(
-                request.SourcePath, request.DestinationPath, library.Books, request.Options, progress, cancellationToken);
+                request.SourcePath, request.DestinationPath, library.Books, options, progress, cancellationToken);
             return report with { Run = report.Run.Completed(summary, UtcNow()) };
         }
 
         var preview = await sorter.PreviewAsync(
-            request.SourcePath, request.DestinationPath, library.Books, request.Options, progress, cancellationToken);
+            request.SourcePath, request.DestinationPath, library.Books, options, progress, cancellationToken);
         var totals = new SortSummary(preview.TotalBooks, preview.Counts, preview.Problems, preview.ProblemCount);
         return report with { Run = report.Run.Completed(totals, UtcNow()), Preview = preview };
     }

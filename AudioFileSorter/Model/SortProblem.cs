@@ -1,15 +1,16 @@
 namespace AudioFileSorter.Model;
 
+/// <summary>The one that needs someone most first: where only so many problems are kept or shown, it is by this order.</summary>
 public enum SortProblemKind
 {
-    /// <summary>The book is in the export but has no file in the source folder.</summary>
-    NotFound,
-
     /// <summary>The book could not be sorted.</summary>
     Failed,
 
     /// <summary>The book was sorted, but something about it is worth knowing.</summary>
-    Warning
+    Warning,
+
+    /// <summary>The book is in the export but has no file in the source folder. Most often it was never downloaded.</summary>
+    NotFound
 }
 
 /// <summary>Something that went wrong with one book, worded for the person running the sort.</summary>

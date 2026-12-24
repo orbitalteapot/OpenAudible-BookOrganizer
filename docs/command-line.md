@@ -94,7 +94,7 @@ Sorts the library once.
 | `--covers`, `--no-covers` | Copies each book's cover beside it, or does not. |
 | `--details`, `--no-details` | Writes each book's details beside it, in an `.opf` file, or does not. |
 | `--data <folder>` | Goes by the settings saved in this folder. They are only read. |
-| `--verbose` | Lists each book that changes, and each one that was not found. |
+| `--verbose` | Lists each book that changes or fails, and each one that was not found. |
 | `--quiet` | Prints nothing unless something is wrong. Not together with `--verbose`. |
 | `--json` | Prints the result as [JSON](#json-output). |
 
@@ -217,7 +217,7 @@ the result of a `sort`, spread out here to make it readable:
 
 | Field | What it holds |
 | --- | --- |
-| `problems` | At most 500. `problemCount` is the full number. `kind` is `notFound`, `failed` or `warning`. |
+| `problems` | At most 500, failed books first. `problemCount` is the full number. `kind` is `notFound`, `failed` or `warning`. |
 | `error` | Why the whole sort failed, in words, or `null`. |
 | `errorCode`, `errorField` | The same for a script, such as `notFound` and `csvPath`. |
 

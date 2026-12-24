@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AudioFileSorter.Model;
 using ManagerApi.Cli;
 using Microsoft.Extensions.Time.Testing;
 
@@ -332,6 +333,62 @@ public sealed class SortCommandTests : IDisposable
         Assert.Equal(ExitCodes.Failed, exitCode);
         Assert.StartsWith("  Failed      First Study — Ann Author", output);
         Assert.DoesNotContain("Second Study", output);
+    }
+
+    [Theory]
+    [InlineData("--quiet")]
+    [InlineData("--verbose")]
+    [InlineData("--json")]
+    public async Task Why_a_book_failed_is_told_however_many_were_never_downloaded(string option)
+    {
+        // More than a run keeps, and the one that fails is sorted last.
+        const int missing = 520;
+        var csv = _workspace.WriteCsv([.. Enumerable.Range(1, missing).Select(i => $"Missing {i},Ann Author,m{i}"), "First Study,Ann Author,a"]);
+        _workspace.WriteDestinationFile("Ann Author", "a file where the author's folder has to go");
+        string[] options = ["--csv", csv, "--source", _workspace.Source, "--destination", _workspace.Destination, "--speed", "gentle", option];
+
+        var sort = await Sort([.. options, "--new-library"]);
+        var preview = await Preview(options);
+
+        Assert.Equal((ExitCodes.Failed, ExitCodes.Failed), (sort.ExitCode, preview.ExitCode));
+        foreach (var output in new[] { sort.Out, preview.Out })
+        {
+            if (option == "--json")
+            {
+                var json = JsonDocument.Parse(output).RootElement;
+                Assert.Equal((SortSummary.MaxReportedProblems, missing + 1), (json.GetProperty("problems").GetArrayLength(), json.GetProperty("problemCount").GetInt32()));
+                Assert.Contains(json.GetProperty("problems").EnumerateArray(), problem => problem.GetProperty("kind").GetString() == "failed");
+                continue;
+            }
+
+            var lines = output.ReplaceLineEndings("\n").Split('\n');
+            var failed = Array.LastIndexOf(lines, "  Failed      First Study — Ann Author");
+            Assert.True(failed >= 0, output);
+            Assert.StartsWith("              Could not copy the file: ", lines[failed + 1]);
+            Assert.Equal(option == "--verbose" ? missing : 0, lines.Count(line => line.StartsWith("  Not found   Missing ", StringComparison.Ordinal)));
+            Assert.DoesNotContain("more.", output);
+        }
+    }
+
+    [Fact]
+    public async Task Why_a_book_failed_is_told_before_what_is_only_worth_knowing()
+    {
+        const int noted = 25;
+        for (var i = 0; i < noted; i++)
+        {
+            _workspace.WriteSourceFile($"n{i}.m4b", "download");
+            _workspace.WriteDestinationFile($"Ann Author/Noted {i}/Noted {i}.m4b", "another recording");
+        }
+
+        _workspace.WriteDestinationFile("Bob Author", "a file where the author's folder has to go");
+        var csv = _workspace.WriteCsv([.. Enumerable.Range(0, noted).Select(i => $"Noted {i},Ann Author,n{i}"), "First Study,Bob Author,a"]);
+
+        var (exitCode, output, _) = await Sort(
+            ["--csv", csv, "--source", _workspace.Source, "--destination", _workspace.Destination, "--new-library", "--quiet"]);
+
+        Assert.Equal(ExitCodes.Failed, exitCode);
+        Assert.StartsWith("  Failed      First Study — Bob Author", output);
+        Assert.Contains("  … and 6 more. Add --verbose to list them.", output);
     }
 
     [Fact]

@@ -179,11 +179,13 @@ public class LibraryReaderTests
         workspace.WriteSourceFile("Foo.m4b", "foo");
         workspace.WriteSourceFile("Bar.m4b.m4b", "bar");
         workspace.WriteSourceFile("Bar.m4b", "another book");
+        workspace.WriteSourceFile("Foo.pdf", "foo-pdf");
+        workspace.WriteSourceFile("Bar.pdf", "another book's pdf");
         var books = (await Read("""[{ "title": "Foo", "author": "A", "asin": "1", "filename": "Foo.m4b" }, { "title": "Bar", "author": "A", "asin": "2", "filename": "Bar.m4b" }]""")).Books;
 
         await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books);
 
-        Assert.Equal(["A/Bar/Bar.m4b", "A/Foo/Foo.m4b"], workspace.DestinationFiles());
+        Assert.Equal(["A/Bar/Bar.m4b", "A/Foo/Foo.m4b", "A/Foo/Foo.pdf"], workspace.DestinationFiles());
 
         // A file really called so still comes first.
         Assert.Equal("bar", File.ReadAllText(Path.Combine(workspace.Destination, "A", "Bar", "Bar.m4b")));

@@ -23,7 +23,8 @@ public sealed class NoDataLossPropertyCollection;
 /// every content the destination held before a run is still somewhere in it afterwards, unless it was
 /// a book's own copy, recorded for it in the manifest, that the book's changed download replaced. That
 /// goes for what a person changed most of all, before the run or in the middle of it, and also when the size
-/// and all the quick check reads stayed the same (see <see cref="IsPastTelling"/> for the one exception);
+/// and all the quick check reads stayed the same (see <see cref="IsPastTelling"/> for the one exception, which ends
+/// once a full check has found the change);
 /// </item>
 /// <item>
 /// a file that moved went to a folder the manifest records for the book whose content it is, never
@@ -36,8 +37,8 @@ public sealed class NoDataLossPropertyCollection;
 /// put none there itself;
 /// </item>
 /// <item>
-/// a book whose own current audio the record knew of, or that no more than its folder's name is new for,
-/// is never copied a second time;
+/// a book whose own current audio the record knew of, or that is where the version on main left it under the
+/// name it still has, is never copied a second time;
 /// </item>
 /// <item>
 /// a preview made just before the run left the destination exactly as it was, and foretold what the run did
@@ -47,7 +48,8 @@ public sealed class NoDataLossPropertyCollection;
 ///
 /// The libraries are built from a small pool of names chosen to collide: two spellings of an author,
 /// titles that differ only in case, "Foo 2" beside the "Foo (2)" older versions wrote, a book called
-/// "Saga" beside the series "Saga", an unnumbered series book called "Book 1". Between runs books join
+/// "Saga" beside the series "Saga", an unnumbered series book called "Book 1", numbers and names the version on main
+/// took for others (".5" for "5", "Vol. 1.5" for "Vol. 15"). Between runs books join
 /// and leave the export, change title, author, series and number, gain or lose an ASIN or a PDF, are
 /// downloaded again with new content, change format, go missing or are left empty in the source; the
 /// folder layout changes, covers and details are turned on and off, and a person edits those or puts
@@ -73,8 +75,8 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
     private static readonly string[] Authors = ["Ann Author", "ann author", "Bob Writer"];
     private static readonly string[] Titles = ["Foo", "foo", "Foo 2", "Bar", "Saga", "Book 1", "Alpha", "Vol. 1.5", "Vol. 15", "Foo: One", "Foo: Two"];
-    private static readonly string[] SeriesNames = ["Saga", "The Saga Series", "saga", "Foo"];
-    private static readonly string[] Sequences = ["1", "2"];
+    private static readonly string[] SeriesNames = ["Saga", "The Saga Series", "saga", "Foo", "Saga 1.5", "Saga 15"];
+    private static readonly string[] Sequences = ["1", "1", "2", "5", ".5", "1 - 3"];
 
     private static readonly StringComparer PathComparer = StringComparer.FromComparison(PathSanitizer.PathComparison);
 
@@ -615,6 +617,10 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         var claimedBy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var fileIndex = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
 
+        // It passed over every dot and dash in a name, and read ".5" as "5" and "1 - 3" as "1".
+        static string KeyOf(string name) => PathSanitizer.NormalizeComparisonKey(name).Replace(".", "").Replace("-", "");
+        static string SeriesKeyOf(string name) => PathSanitizer.NormalizeSeriesKey(name).Replace(".", "").Replace("-", "");
+
         foreach (var book in books)
         {
             var plan = BookNaming.BuildPlan(ToRow(book));
@@ -624,13 +630,13 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 continue;
             }
 
-            var folder = Path.Combine(destination, FolderName(destination, plan.Author, PathSanitizer.NormalizeComparisonKey));
+            var folder = Path.Combine(destination, FolderName(destination, plan.Author, KeyOf));
             if (plan.SeriesName is not null)
             {
-                folder = Path.Combine(folder, FolderName(folder, plan.SeriesName, PathSanitizer.NormalizeSeriesKey));
-                if (plan.SeriesSequence is not null)
+                folder = Path.Combine(folder, FolderName(folder, plan.SeriesName, SeriesKeyOf));
+                if (book.Sequence is not null)
                 {
-                    folder = Path.Combine(folder, $"Book {plan.SeriesSequence}");
+                    folder = Path.Combine(folder, $"Book {Regex.Match(book.Sequence, @"\d+").Value}");
                 }
             }
 
@@ -645,7 +651,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             }
         }
 
-        string FolderName(string parent, string name, Func<string?, string> normalise)
+        string FolderName(string parent, string name, Func<string, string> normalise)
         {
             var key = normalise(name);
             if (key.Length == 0)
@@ -688,7 +694,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             return null;
         }
 
-        static string IndexKey(string stem, string extension) => $"{PathSanitizer.NormalizeComparisonKey(stem)}\u0000{extension.ToLowerInvariant()}";
+        static string IndexKey(string stem, string extension) => $"{KeyOf(stem)}\u0000{extension.ToLowerInvariant()}";
     }
 
     private static void Write(string path, string content)
@@ -758,17 +764,21 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     /// <param name="Before">What was there before the run, and once the person changed a file in the middle of it, that.</param>
     /// <param name="Written">When each file of <paramref name="Before"/> was last written.</param>
     /// <param name="EditMade">What the person changed in the middle of the run, or null.</param>
+    /// <param name="Found">What a full check of an earlier run has told the person they changed, on record since.</param>
+    /// <param name="NamedAsLeft">The books the version on main sorted just before the run, under the names they still have.</param>
     private sealed record RunFacts(
         string Destination,
         Dictionary<string, string> Before,
         Dictionary<string, DateTime> Written,
         Dictionary<string, string> After,
         EditMade? EditMade,
+        IReadOnlySet<string> Found,
         LibraryManifest RecordBefore,
         Dictionary<string, HashSet<int>> FolderOwnersAfter,
         Dictionary<int, Downloads> Downloads,
         SortPreview Preview,
-        SortSummary? Summary)
+        SortSummary? Summary,
+        IReadOnlySet<int> NamedAsLeft)
     {
         /// <summary>
         /// The books a content may be the own copy of: only the book it was downloaded for, whatever it
@@ -784,12 +794,18 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         using var workspace = new TempWorkspace();
         var destination = workspace.Destination;
         WriteMainLayout(destination, scenario.OldLayout);
+        var found = new HashSet<string>(StringComparer.Ordinal);
 
         for (var index = 0; index < scenario.Runs.Count; index++)
         {
             var run = scenario.Runs[index];
             var downloads = PrepareSource(workspace.Source, run.Rows);
             PrepareRecord(destination, run);
+            if (run.DeleteManifest || run.DamageManifest || run.OldRecord)
+            {
+                found.Clear();
+            }
+
             if (run.UserFile is { } slot)
             {
                 AddUserFile(destination, slot, index);
@@ -851,7 +867,12 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 written[editMade.Path] = DateTime.MaxValue;
             }
 
-            var facts = new RunFacts(destination, before, written, Snapshot(destination), editMade, recordBefore, FolderOwners(destination), downloads, preview, summary);
+            var namedAsLeft = scenario.OldLayout
+                .Where(left => index == 0 && run.Rows.FirstOrDefault(row => row.Id == left.Id) is { } row &&
+                               (row.Author, row.Title, row.Series, row.Sequence) == (left.Author, left.Title, left.Series, left.Sequence))
+                .Select(left => left.Id)
+                .ToHashSet();
+            var facts = new RunFacts(destination, before, written, Snapshot(destination), editMade, found, recordBefore, FolderOwners(destination), downloads, preview, summary, namedAsLeft);
             stats?.Add(facts);
 
             var violation = failure is not null
@@ -865,6 +886,14 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             if (run.LoseRecord)
             {
                 RestoreRecord(destination, savedRecord);
+                found.Clear();
+            }
+            else if (run.ComparisonMode == FileComparisonMode.Full)
+            {
+                found.UnionWith(facts.After
+                    .Where(file => IsEdited(file.Value) && summary?.Problems.Any(problem =>
+                        problem.Message.Contains($"{Path.Combine(destination, file.Key)} differs from the download", StringComparison.Ordinal)) == true)
+                    .Select(file => file.Value));
             }
         }
 
@@ -1168,7 +1197,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             return false;
         }
 
-        if (IsEdited(content) && !IsPastTelling(facts, path))
+        if (IsEdited(content) && (facts.Found.Contains(content) || !IsPastTelling(facts, path)))
         {
             return false;
         }
@@ -1288,9 +1317,9 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
     /// <summary>
     /// A second copy of a book's current audio, when the record the run started with already had it, under
-    /// that one id: a book that lost its ASIN and got it back is on record as two. (Off the
-    /// record it depends on what the book was called then: see
-    /// <see cref="Changing_the_layout_moves_every_book_and_changing_it_back_restores_the_library"/>.)
+    /// that one id: a book that lost its ASIN and got it back is on record as two. Off the
+    /// record it depends on what the book was called then, so only when it still is (see also
+    /// <see cref="Changing_the_layout_moves_every_book_and_changing_it_back_restores_the_library"/>).
     /// </summary>
     private static string? CopiedAgain(RunFacts facts)
     {
@@ -1305,7 +1334,8 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 (download.Asin || pair.Key.StartsWith("file:", StringComparison.Ordinal)) &&
                 pair.Value.Files.Any(name =>
                 facts.Before.GetValueOrDefault(Relative(facts.Destination, Path.Combine(pair.Value.Folder, name))) == download.Audio));
-            if (download.Audio is not null && wasOnRecord && after > before)
+            var wasFound = before > 0 && facts.NamedAsLeft.Contains(id);
+            if (download.Audio is not null && (wasOnRecord || wasFound) && after > before)
             {
                 return $"The audio of book {id} was in the destination {before} times before the run, and is {after} times after it.";
             }

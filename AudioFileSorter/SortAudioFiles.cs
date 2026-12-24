@@ -65,7 +65,7 @@ public class FileSorter
         var manifest = LibraryManifest.Load(destinationRoot);
         SaveBeforeSorting(manifest);
 
-        var run = new Run(source, destinationRoot, books, options, manifest, new RunTally(books.Count, progress));
+        var run = new Run(source, destinationRoot, books, options, manifest, new RunTally(books.Count, options.MaxProblems, progress));
         try
         {
             await SortBooksAsync(run, () => new LiveFiles(manifest), cancellationToken);
@@ -116,10 +116,11 @@ public class FileSorter
             throw new SortPathException(pathProblem);
         }
 
+        options ??= SortOptions.Default;
         var destinationRoot = Path.GetFullPath(destination);
         var run = new Run(
-            source, destinationRoot, books, options ?? SortOptions.Default,
-            LibraryManifest.Load(destinationRoot), new RunTally(books.Count, progress));
+            source, destinationRoot, books, options,
+            LibraryManifest.Load(destinationRoot), new RunTally(books.Count, options.MaxProblems, progress));
 
         var movedAway = PreviewFiles.NothingMoved();
         await SortBooksAsync(run, () => new PreviewFiles(movedAway), cancellationToken);
@@ -231,8 +232,8 @@ public class FileSorter
             });
         }
 
-        // After every book's outcome: the problems list keeps only the first few hundred, and a
-        // library with hundreds of loose files must not crowd out why a book failed.
+        // After every book's outcome: the problems list keeps only a few hundred, and what is wrong with a
+        // book comes before what lies loose.
         foreach (var warning in planner.Warnings)
         {
             tally.AddProblem(new SortProblem(SortProblemKind.Warning, DestinationProblemSubject, warning));
@@ -347,7 +348,8 @@ public class FileSorter
         /// proven. Added as each settles, so a run cancelled part way records what was proven before the cancel
         /// and nothing else: moved in under <see cref="FileOwnership.MayMoveAsync"/>, written by the copy, or found to be
         /// its download. Never a file the copier left alone (<see cref="FileOutcome.Refused"/>), but for the book's own
-        /// copy once it was found changed, which goes on record as that (see <see cref="ContentStamp.Changed"/>). Only the
+        /// copy, or one the quick check would take for it, once it was found changed: it goes on record as that (see
+        /// <see cref="ContentStamp.Changed"/>), and is never replaced. Only the
         /// book's own worker adds to it, and it is read once every worker is done.
         /// </summary>
         public Dictionary<string, ContentStamp> Proven { get; } = new(StringComparer.FromComparison(PathSanitizer.PathComparison));
@@ -541,7 +543,10 @@ public class FileSorter
         var courtesyProblems = new List<string>();
         var refusals = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        Func<string, Task<ContentStamp?>>? Same(string? source) => source is null ? null : file => IfUpToDateAsync(source, file, comparisonMode, cancellationToken);
+        // Not canceled any more once one of the book's files has moved: the book would be on record in its new folder, and
+        // its PDF for good in the old one.
+        var whileMoving = cancellationToken;
+        Func<string, Task<ContentStamp?>>? Same(string? source) => source is null ? null : file => IfUpToDateAsync(source, file, comparisonMode, whileMoving);
         var moves = new List<(string? From, string? To, string? Source, Func<string, Task<ContentStamp?>>? IfTheBooks)>
         {
             (item.AudioMoveFrom, item.AudioDestination, item.AudioSource, Same(item.AudioSource)),
@@ -568,8 +573,9 @@ public class FileSorter
                         leftAlone.Add(from);
                     }
                 }
-                else if (await files.MoveAsync(from, to, source, cancellationToken))
+                else if (await files.MoveAsync(from, to, source, whileMoving))
                 {
+                    whileMoving = CancellationToken.None;
                     movedHere[to] = mine;
                     attempt.Proven[to] = mine.Stamp;
                 }
@@ -584,7 +590,19 @@ public class FileSorter
         var audio = await CopyIfNeededAsync(item.AudioSource, item.AudioDestination);
         if (audio == FileOutcome.Refused)
         {
-            return (PreviewAction.Failed, new SortProblem(SortProblemKind.Failed, item.Title, refusals[item.AudioDestination!]));
+            var message = refusals[item.AudioDestination!];
+            if (comparisonMode == FileComparisonMode.Full && attempt.Proven.ContainsKey(item.AudioDestination!))
+            {
+                // It is the book's own, but changed. The full check is to find every change, so not only this one.
+                await LookAtAsync(item.PdfSource, item.PdfDestination);
+                await LookAtAsync(item.CoverSource, item.CoverDestination);
+                if (item.PdfDestination is { } pdfFile && attempt.Proven.TryGetValue(pdfFile, out var found) && found.Hash == ContentStamp.Changed)
+                {
+                    message = $"{message} {refusals[pdfFile]}";
+                }
+            }
+
+            return (PreviewAction.Failed, new SortProblem(SortProblemKind.Failed, item.Title, message));
         }
 
         var pdf = await CopyIfNeededAsync(item.PdfSource, item.PdfDestination);
@@ -630,6 +648,19 @@ public class FileSorter
                     mayReplace => files.CopyAsync(source, destination, mayReplace, cancellationToken));
         }
 
+        // Notes what the file already there is, as when it is put in place, and writes nothing.
+        async Task LookAtAsync(string? source, string? destination)
+        {
+            if (source is not null && destination is not null)
+            {
+                await PutInPlaceAsync(
+                    destination,
+                    source,
+                    current => IfUpToDateAsync(source, current, comparisonMode, cancellationToken),
+                    _ => Task.FromResult<ContentStamp?>(null));
+            }
+        }
+
         async Task<FileOutcome> WriteDetailsIfNeededAsync()
         {
             return item.Details is not { } content || item.DetailsDestination is not { } destination
@@ -666,26 +697,33 @@ public class FileSorter
                 return FileOutcome.UpToDate;
             }
 
-            if (FileComparison.Stamp(current) is not { } seen || Own(seen) is not { } recorded)
+            if (FileComparison.Stamp(current) is not { } seen)
             {
                 refusals[destination] = RefusedMessage(destination);
                 return FileOutcome.Refused;
             }
 
-            var isUntouched = await FileOwnership.IsUntouchedAsync(
-                current, seen, recorded, source is null ? null : FileComparison.Stamp(source), cancellationToken);
+            var own = Own(seen);
+            bool? isUntouched = own is { } recorded
+                ? await FileOwnership.IsUntouchedAsync(current, seen, recorded, source is null ? null : FileComparison.Stamp(source), cancellationToken)
+                : null;
             if (isUntouched == true)
             {
                 // Asked again when the copy is made: by then the file may have been changed or replaced.
                 return Written(await write(() => FileComparison.Stamp(destination) == seen), FileOutcome.Replaced, ChangedMessage(destination));
             }
 
-            if (isUntouched == false)
+            // Without a hash, and written when the record says: nothing speaks for a change, but nothing rules one out either.
+            var isUnknown = isUntouched is null && own is { Hash: null, WrittenUtc: { } was } && seen.WrittenUtc is { } now && FileComparison.SameTime(was, now);
+
+            // Remembered, also when no record of the file says so: a later sort may only check quickly, and see its own copy there.
+            if (isUntouched == false || (own?.Hash is null && source is not null && await FileOwnership.IsChangedUnseenAsync(current, seen, source, cancellationToken)))
             {
-                attempt.Proven[destination] = recorded with { Hash = ContentStamp.Changed };
+                own = (own ?? seen) with { Hash = ContentStamp.Changed };
+                attempt.Proven[destination] = own.Value;
             }
 
-            refusals[destination] = ChangedMessage(destination);
+            refusals[destination] = own is null ? RefusedMessage(destination) : isUnknown ? UnknownMessage(destination) : ChangedMessage(destination);
             return FileOutcome.Refused;
 
             FileOutcome Written(ContentStamp? stamp, FileOutcome outcome, string refusal)
@@ -726,6 +764,10 @@ public class FileSorter
     private static string ChangedMessage(string destination) =>
         $"The copy at {destination} differs from the download, and may have been changed since it was put there, so it was left alone. " +
         "If you do not need it, delete it and sort again.";
+
+    private static string UnknownMessage(string destination) =>
+        $"The copy at {destination} differs from the download, and may have been changed since it was put there, so it was left alone: " +
+        "what an earlier version put on record of it is too little to tell. If you have not changed it, delete it and sort again.";
 
     private static string LeftAloneMessage(IEnumerable<string> files) =>
         $"Left {string.Join(", ", files)} where it was: it is not on record as this book's and differs from the download. " +
@@ -768,14 +810,14 @@ public class FileSorter
     /// counts add up to the books finished), and reports arrive in the order the books finished,
     /// so a slow report can never overwrite a newer one.
     /// </summary>
-    private sealed class RunTally(int totalBooks, IProgress<SortProgressInfo>? progress)
+    private sealed class RunTally(int totalBooks, int maxProblems, IProgress<SortProgressInfo>? progress)
     {
         private readonly object _lock = new();
 
         // Immutable, so every snapshot can share it instead of copying up to 500 problems per book.
         private ImmutableList<SortProblem> _problems = [];
 
-        // Kept apart from the capped list above, which stops at the oldest 500: a page following
+        // Kept apart from the capped list above, which stops at the oldest few hundred: a page following
         // the run wants the latest ones.
         private ImmutableList<SortProblem> _recentProblems = [];
         private int _problemCount;
@@ -823,9 +865,14 @@ public class FileSorter
         private void RecordProblem(SortProblem problem)
         {
             _problemCount++;
-            if (_problems.Count < SortSummary.MaxReportedProblems)
+            if (_problems.Count < maxProblems)
             {
                 _problems = _problems.Add(problem);
+            }
+            else if (_problems.Count > 0 && _problems.Max(kept => kept.Kind) is var least && least > problem.Kind)
+            {
+                // Hundreds of books never downloaded are usual, and done first. They must not crowd out why a book failed.
+                _problems = _problems.RemoveAt(_problems.FindLastIndex(kept => kept.Kind == least)).Add(problem);
             }
 
             _recentProblems = _recentProblems.Count < SortProgressInfo.RecentProblemLimit

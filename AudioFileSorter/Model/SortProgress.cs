@@ -9,7 +9,7 @@ namespace AudioFileSorter.Model;
 /// <param name="CurrentTitle">The book that just finished, as a person would name it. Null before the first.</param>
 /// <param name="Counts">Where the finished books ended up.</param>
 /// <param name="Problems">
-/// The problems recorded so far, oldest first, capped at <see cref="SortSummary.MaxReportedProblems"/>.
+/// The problems recorded so far, as in <see cref="SortSummary.Problems"/>.
 /// Carried in every snapshot so a run that is cancelled part way still has them to show.
 /// </param>
 /// <param name="RecentProblems">The latest <see cref="RecentProblemLimit"/> problems, oldest first, for a page following the run.</param>

@@ -31,6 +31,8 @@ public static class BookNaming
         @"|(?<first>\d+(?:\.\d+)?)(?:-(?<last>\d+(?:\.\d+)?)|\s*[-\u2013\u2014]\s*(?<last>\d+(?:\.\d+)?)(?!\p{L}|\d|\.\d))?",
         RegexOptions.Compiled);
 
+    private static readonly Regex EarlierSequenceValueRegex = new(@"\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?", RegexOptions.Compiled);
+
     public const string UnknownAuthor = "Unknown";
     public const string UnknownTitle = "Unknown";
 
@@ -172,6 +174,16 @@ public static class BookNaming
             : last.Success ? $"{first}-{last.Value}"
             : first;
         return PathSanitizer.SanitizeSegment(number);
+    }
+
+    /// <summary>
+    /// What version 3.1.4 and before made of a series sequence (see <see cref="ResolveSeriesSequence"/>): ".5" was book 5 to them, "1 - 3" and
+    /// "1,5" were book 1. For finding the books they filed, never for naming a folder.
+    /// </summary>
+    internal static string? EarlierSeriesSequence(string? rawSequence)
+    {
+        var match = EarlierSequenceValueRegex.Match(PathSanitizer.SanitizeSegment(rawSequence) ?? string.Empty);
+        return match.Success ? match.Value : null;
     }
 
     /// <summary>

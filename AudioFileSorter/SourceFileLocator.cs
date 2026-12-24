@@ -194,6 +194,19 @@ public static class SourceFileLocator
                 }
             }
         }
+
+        // Of a file named in full, "Foo.m4b", it is "Foo.pdf". Not when the book is "Foo.m4b.m4b": then that is the PDF of a book "Foo".
+        if (book.Filename?.Trim() is { } name && IsAudioFile(name) &&
+            string.Equals(Path.GetFileName(FindAudioFile(book, sourceRoot)), GetPortableFileName(name), StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var candidate in ExpandSourceCandidates(Path.ChangeExtension(name, ".pdf"), sourceRoot))
+            {
+                if (seen.Add(candidate))
+                {
+                    yield return candidate;
+                }
+            }
+        }
     }
 
     private static IEnumerable<string> EnumerateFilePaths(string? rawFilePaths)

@@ -158,6 +158,22 @@ public class RunHistoryTests
         Assert.Equal(250, history.Runs[0].ProblemCount);
     }
 
+    [Fact]
+    public void The_history_keeps_what_needs_someone_most()
+    {
+        var history = new RunHistory(new ServerConfig(), NullLogger<RunHistory>.Instance);
+        var problems = new[] { (SortProblemKind.NotFound, 150), (SortProblemKind.Warning, 150), (SortProblemKind.Failed, 30) }
+            .SelectMany(kind => Enumerable.Range(0, kind.Item2).Select(i => new SortProblem(kind.Item1, $"Book {i}", "Why")))
+            .ToList();
+
+        history.Add(Finished(RunTrigger.Manual, minute: 1) with { Problems = problems, ProblemCount = problems.Count });
+
+        var kept = Assert.Single(history.Runs).Problems;
+        Assert.Equal((30, 70, 0), (Count(SortProblemKind.Failed), Count(SortProblemKind.Warning), Count(SortProblemKind.NotFound)));
+
+        int Count(SortProblemKind kind) => kept.Count(problem => problem.Kind == kind);
+    }
+
     [Theory]
     [InlineData("{ not json")]
     [InlineData("[]")]

@@ -454,7 +454,7 @@ public class SortServiceTests
     public async Task A_destination_another_program_is_sorting_into_fails_the_run_with_a_code_of_its_own()
     {
         using var workspace = new TempWorkspace();
-        var csv = workspace.WriteLargeLibrary(100);
+        var csv = workspace.WriteEndlessLibrary();
         using var first = TestBackend.LockedTo(workspace, csv);
         using var second = TestBackend.LockedTo(workspace, csv);
         Assert.True(first.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default with { MaxParallelism = 1 }, out var running));

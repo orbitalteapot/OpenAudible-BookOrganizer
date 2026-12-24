@@ -7,7 +7,8 @@ namespace ManagerApi.Services;
 
 /// <summary>One finished run in the history.</summary>
 /// <param name="Problems">
-/// Up to <see cref="RunHistory.MaxProblems"/> of the run's <paramref name="ProblemCount"/> problems, the books that failed first.
+/// Up to <see cref="RunHistory.MaxProblems"/> of the run's <paramref name="ProblemCount"/> problems, the books that failed
+/// first and those not found last.
 /// </param>
 /// <param name="Repeats">How many more times in a row the schedule tried this and failed the same way. FinishedUtc is the last time.</param>
 public sealed record HistoryRun(
@@ -164,7 +165,7 @@ public sealed class RunHistory
         status.TotalBooks,
         status.Counts,
         status.ProblemCount,
-        status.Problems.OrderBy(problem => problem.Kind != SortProblemKind.Failed).Take(MaxProblems).ToList(),
+        status.Problems.OrderBy(problem => problem.Kind).Take(MaxProblems).ToList(),
         status.IsCanceled,
         status.Error,
         status.ErrorCode,

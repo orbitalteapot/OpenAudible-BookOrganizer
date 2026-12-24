@@ -109,12 +109,15 @@ internal sealed class SortReportPrinter(CliConsole console, bool isQuiet, bool i
     }
 
     /// <summary>
-    /// The problems that need someone. Books that are not in the source folder are most often ones never
-    /// downloaded, hundreds of them, so those are only listed when asked for.
+    /// The problems that need someone, the failed books first. Books that are not in the source folder are
+    /// most often ones never downloaded, hundreds of them, so those are only listed when asked for.
     /// </summary>
     private void PrintProblems(RunStatus run)
     {
-        var shown = run.Problems.Where(problem => isVerbose || problem.Kind != SortProblemKind.NotFound).ToList();
+        var shown = run.Problems
+            .Where(problem => isVerbose || problem.Kind != SortProblemKind.NotFound)
+            .OrderBy(problem => problem.Kind)
+            .ToList();
         if (shown.Count > 0)
         {
             StartPart();
@@ -132,12 +135,11 @@ internal sealed class SortReportPrinter(CliConsole console, bool isQuiet, bool i
             }
         }
 
-        // Counted from the total, as a run only keeps the first few hundred problems.
-        var listed = isVerbose ? shown.Count : Math.Min(shown.Count, MaxListed);
-        var unlisted = run.ProblemCount - (isVerbose ? 0 : run.Counts.NotFound) - listed;
-        if (unlisted > 0)
+        // Counted from the total, as only a verbose run keeps every problem.
+        var unlisted = run.ProblemCount - run.Counts.NotFound - Math.Min(shown.Count, MaxListed);
+        if (!isVerbose && unlisted > 0)
         {
-            PrintLine($"  … and {CliText.Number(unlisted)} more.{(isVerbose ? "" : " Add --verbose to list them.")}");
+            PrintLine($"  … and {CliText.Number(unlisted)} more. Add --verbose to list them.");
         }
     }
 

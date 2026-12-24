@@ -145,7 +145,7 @@ public sealed record RunStatus
 
     /// <summary>
     /// This status as sent to a page that polls it: only the latest problems while the run is going
-    /// (the capped <see cref="Problems"/> stop at the oldest 500), and all of them once it is finished.
+    /// (the capped <see cref="Problems"/> stop at the oldest few hundred), and all of them once it is finished.
     /// </summary>
     public RunStatus ForPolling()
     {

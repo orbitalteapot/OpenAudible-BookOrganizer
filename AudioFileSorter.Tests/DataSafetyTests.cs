@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using AudioFileSorter.Model;
 
 namespace AudioFileSorter.Tests;
@@ -156,7 +155,7 @@ public class DataSafetyTests
         var (original, _) = TempWorkspace.SameSizeEditedPair();
         workspace.WriteSourceFile("a.m4b", original);
         await Sort(workspace, BookA);
-        ForgetHashesAndTimes(workspace);
+        workspace.ForgetHashesAndTimes();
         workspace.WriteSourceFile("a.m4b", "new download");
 
         var summary = await Sort(workspace, new SortOptions { ComparisonMode = mode }, BookA);
@@ -173,7 +172,7 @@ public class DataSafetyTests
         var (original, edited) = TempWorkspace.SameSizeEditedPair();
         workspace.WriteSourceFile("a.m4b", original);
         await Sort(workspace, BookA);
-        ForgetHashesAndTimes(workspace);
+        workspace.ForgetHashesAndTimes();
         var file = InLibrary(workspace, "An Author", "A", "A.m4b");
         File.WriteAllText(file, edited);
 
@@ -181,6 +180,120 @@ public class DataSafetyTests
 
         Assert.Equal(SortCounts.Empty with { Failed = 1 }, summary.Counts);
         Assert.Equal(edited, File.ReadAllText(file));
+    }
+
+    public static TheoryData<string, string, FileComparisonMode> SortsThatFindAnEdit()
+    {
+        var data = new TheoryData<string, string, FileComparisonMode>();
+        foreach (var name in new[] { "A.m4b", "A.pdf", "A.jpg" })
+        {
+            // "3.1.4" kept a record with samples only, and "3.1.2" none at all.
+            foreach (var sorts in new[] { "3.1.4 full", "3.1.4 quick full", "3.1.4 full quick", "3.1.2 full", "3.1.2 quick full", "3.1.2 full quick" })
+            {
+                data.Add(name, sorts, FileComparisonMode.Quick);
+                data.Add(name, sorts, FileComparisonMode.Full);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(SortsThatFindAnEdit))]
+    public async Task An_edit_a_full_check_found_in_an_older_library_is_never_replaced(string name, string sorts, FileComparisonMode laterMode)
+    {
+        using var workspace = new TempWorkspace();
+        var (original, edited) = TempWorkspace.SameSizeEditedPair();
+        var download = "a" + Path.GetExtension(name);
+        foreach (var file in new[] { "a.m4b", "a.pdf", "a.jpg" })
+        {
+            workspace.WriteSourceFile(file, original);
+        }
+
+        var book = TempWorkspace.Book("A", filename: "a", asin: "1", pdf: "a.pdf", seriesName: "Saga", seriesSequence: "1");
+        await Sort(workspace, With(FileComparisonMode.Quick), book);
+        var inLibrary = InLibrary(workspace, "An Author", "Saga", "Book 1", name);
+        File.WriteAllText(inLibrary, edited);
+        if (sorts.StartsWith("3.1.4", StringComparison.Ordinal))
+        {
+            workspace.ForgetHashesAndTimes();
+        }
+        else
+        {
+            File.Delete(InLibrary(workspace, LibraryManifest.FileName));
+        }
+
+        foreach (var sort in sorts.Split(' ').Skip(1))
+        {
+            var summary = await Sort(workspace, With(sort == "full" ? FileComparisonMode.Full : FileComparisonMode.Quick), book);
+            if (sort == "full" && name != "A.jpg")
+            {
+                Assert.Contains(summary.Problems, problem => problem.Message.Contains($"{inLibrary} differs from the download"));
+            }
+        }
+
+        workspace.WriteSourceFile(download, "new download");
+        await Sort(workspace, With(laterMode), book);
+        await Sort(workspace, With(laterMode), book);
+
+        Assert.Equal(edited, File.ReadAllText(inLibrary));
+
+        SortOptions With(FileComparisonMode mode) => new() { ComparisonMode = mode, CopyCovers = true };
+    }
+
+    [Fact]
+    public async Task A_full_check_finds_the_edited_pdf_and_cover_of_a_book_whose_audio_was_edited_too()
+    {
+        using var workspace = new TempWorkspace();
+        var (original, edited) = TempWorkspace.SameSizeEditedPair();
+        string[] kinds = ["m4b", "pdf", "jpg"];
+        var book = TempWorkspace.Book("A", filename: "a", asin: "1", pdf: "a.pdf");
+        Array.ForEach(kinds, kind => workspace.WriteSourceFile($"a.{kind}", original));
+        var quick = new SortOptions { CopyCovers = true };
+        await Sort(workspace, quick, book);
+        Array.ForEach(kinds, kind => File.WriteAllText(InLibrary(workspace, "An Author", "A", $"A.{kind}"), edited));
+        workspace.ForgetHashesAndTimes();
+
+        var full = await Sort(workspace, quick with { ComparisonMode = FileComparisonMode.Full }, book);
+        Assert.Equal(SortCounts.Empty with { Failed = 1 }, full.Counts);
+        Assert.Contains(InLibrary(workspace, "An Author", "A", "A.pdf"), Assert.Single(full.Problems).Message);
+
+        // The person gives up their audio, as the message suggests, and OpenAudible downloads everything again.
+        File.Delete(InLibrary(workspace, "An Author", "A", "A.m4b"));
+        await Sort(workspace, quick, book);
+        Array.ForEach(kinds, kind => workspace.WriteSourceFile($"a.{kind}", $"new {kind}"));
+        await Sort(workspace, quick, book);
+
+        Assert.Equal("new m4b", File.ReadAllText(InLibrary(workspace, "An Author", "A", "A.m4b")));
+        Assert.Equal(edited, File.ReadAllText(InLibrary(workspace, "An Author", "A", "A.pdf")));
+        Assert.Equal(edited, File.ReadAllText(InLibrary(workspace, "An Author", "A", "A.jpg")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_reissue_the_samples_miss_is_refused_with_the_reason_until_the_copy_is_known_whole(bool isSortedInFullFirst)
+    {
+        // Untouched, but nothing an earlier version put on record tells that from an edit where the samples do not look.
+        using var workspace = new TempWorkspace();
+        var (original, reissue) = TempWorkspace.SameSizeEditedPair();
+        workspace.WriteSourceFile("a.m4b", original);
+        var full = new SortOptions { ComparisonMode = FileComparisonMode.Full };
+        await Sort(workspace, BookA);
+        workspace.ForgetHashesAndTimes();
+        await Sort(workspace, isSortedInFullFirst ? full : new SortOptions(), BookA);
+        workspace.WriteSourceFile("a.m4b", reissue);
+
+        var summary = await Sort(workspace, full, BookA);
+
+        Assert.Equal(isSortedInFullFirst ? SortCounts.Empty with { Updated = 1 } : SortCounts.Empty with { Failed = 1 }, summary.Counts);
+        Assert.Equal(isSortedInFullFirst ? reissue : original, File.ReadAllText(InLibrary(workspace, "An Author", "A", "A.m4b")));
+        if (!isSortedInFullFirst)
+        {
+            var message = Assert.Single(summary.Problems).Message;
+            Assert.Contains("may have been changed since it was put there", message);
+            Assert.Contains("an earlier version put on record", message);
+        }
     }
 
     [Theory]
@@ -199,7 +312,7 @@ public class DataSafetyTests
         var (original, _) = TempWorkspace.SameSizeEditedPair();
         workspace.WriteSourceFile("a.m4b", original);
         await Sort(workspace, BookA);
-        ForgetHashesAndTimes(workspace);
+        workspace.ForgetHashesAndTimes();
         await Sort(workspace, BookA);
 
         var file = InLibrary(workspace, "An Author", "A", "A.m4b");
@@ -262,6 +375,116 @@ public class DataSafetyTests
         Assert.Equal(SortCounts.Empty with { Updated = 1 }, (await Sort(workspace, corrected)).Counts);
 
         Assert.Equal(["Frank Herbert/Dune/Dune.m4b"], workspace.DestinationFiles());
+    }
+
+    [Theory]
+    [InlineData("herbert", 0, 1)]
+    [InlineData("herbert, remastered", 1, 0)]
+    public async Task A_book_set_aside_for_another_with_its_file_name_is_found_again_when_it_comes_back(string download, int updated, int upToDate)
+    {
+        using var workspace = new TempWorkspace();
+        var herbert = TempWorkspace.Book("Dune", "Frank Herbert", "Dune");
+        var other = TempWorkspace.Book("Dune", "Other Person", "Dune");
+        workspace.WriteSourceFile("Dune.m4b", "herbert");
+        await Sort(workspace, herbert);
+        workspace.WriteSourceFile("Dune.m4b", "somebody else");
+        await Sort(workspace, other);
+
+        workspace.WriteSourceFile("Dune.m4b", download);
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [herbert]);
+        var summary = await Sort(workspace, herbert);
+
+        Assert.Equal(["Frank Herbert/Dune/Dune.m4b", "Other Person/Dune/Dune.m4b"], workspace.DestinationFiles());
+        Assert.Equal(download, File.ReadAllText(InLibrary(workspace, "Frank Herbert", "Dune", "Dune.m4b")));
+        Assert.Equal(SortCounts.Empty with { Updated = updated, UpToDate = upToDate }, summary.Counts);
+        Assert.Equal(summary.Counts, preview.Counts);
+        Assert.Empty(summary.Problems);
+
+        // And the other one, set aside in turn, comes back as well.
+        workspace.WriteSourceFile("Dune.m4b", "somebody else");
+        Assert.Equal(SortCounts.Empty with { UpToDate = 1 }, (await Sort(workspace, other)).Counts);
+        Assert.Equal(2, workspace.DestinationFiles().Length);
+    }
+
+    // ----- Numbers and names an earlier version read otherwise -----------------------------------
+
+    [Theory]
+    [InlineData(".5", "5", "Book 0.5")]
+    [InlineData("1,5", "1", "Book 1.5")]
+    [InlineData("1 - 3", "1", "Book 1-3")]
+    [InlineData("1\u20133", "1", "Book 1-3")]
+    public async Task A_book_filed_by_the_number_an_earlier_version_read_is_moved_when_there_is_no_record(string sequence, string read, string expected)
+    {
+        using var workspace = new TempWorkspace();
+        var (special, real) = (SagaBook("Special", sequence, "s"), SagaBook("Real", read, "r"));
+        workspace.WriteSourceFile("s.m4b", "special");
+        workspace.WriteSourceFile("s.pdf", "special-pdf");
+        workspace.WriteSourceFile("r.m4b", "real");
+        foreach (var (name, content) in new[] { ("Special.m4b", "special"), ("Special.pdf", "special-pdf"), ("Real.m4b", "real") })
+        {
+            workspace.WriteDestinationFile(Path.Combine("An Author", "Saga", $"Book {read}", name), content);
+        }
+
+        var summary = await Sort(workspace, special, real);
+
+        Assert.Equal(
+            new[] { $"An Author/Saga/{expected}/Special.m4b", $"An Author/Saga/{expected}/Special.pdf", $"An Author/Saga/Book {read}/Real.m4b" }.Order(StringComparer.Ordinal),
+            workspace.DestinationFiles());
+        Assert.Equal(SortCounts.Empty with { Moved = 1, UpToDate = 1 }, summary.Counts);
+        Assert.Empty(summary.Problems);
+    }
+
+    [Fact]
+    public async Task An_older_copy_filed_by_the_number_an_earlier_version_read_is_named_in_the_problems()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("s.m4b", "special, remastered");
+        var old = workspace.WriteDestinationFile(Path.Combine("An Author", "Saga", "Book 5", "Special.m4b"), "special");
+
+        var summary = await Sort(workspace, SagaBook("Special", ".5", "s"));
+
+        Assert.Equal(SortCounts.Empty with { New = 1 }, summary.Counts);
+        Assert.Equal("special", File.ReadAllText(old));
+        Assert.Contains(Path.Combine("An Author", "Saga", "Book 5", "Special.m4b"), Assert.Single(summary.Problems).Message);
+    }
+
+    [Theory]
+    [InlineData("20", null, null, "An Author", "An Author/2.0 (2)/20.m4b", "An Author/20/20.m4b")]
+    [InlineData("20", null, null, "An Author", "An Author/2.0.m4b", "An Author/20/20.m4b")]
+    [InlineData("A", "Saga 15", "1", "An Author", "An Author/Saga 1.5/Book 1 (2)/A.m4b", "An Author/Saga 15/Book 1/A.m4b")]
+    [InlineData("A", null, null, "Studio 20", "Studio 2.0/A/A.m4b", "Studio 20/A/A.m4b")]
+    public async Task A_book_filed_under_a_name_an_earlier_version_took_for_its_own_is_moved_when_there_is_no_record(
+        string title, string? series, string? sequence, string author, string old, string expected)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", "a-book");
+        workspace.WriteDestinationFile(Path.Combine(old.Split('/')), "a-book");
+
+        // What made the earlier version take the name: it is there still, and no one's to touch.
+        var folder = old.Split('/')[..^1];
+        var another = workspace.WriteDestinationFile(Path.Combine([.. folder, "Another", "Another.m4b"]), "another");
+
+        var summary = await Sort(workspace, TempWorkspace.Book(title, author, "a", seriesName: series, seriesSequence: sequence));
+
+        Assert.Equal("a-book", File.ReadAllText(InLibrary(workspace, expected.Split('/'))));
+        Assert.Equal("another", File.ReadAllText(another));
+        Assert.Equal(2, workspace.DestinationFiles().Length);
+        Assert.Equal(SortCounts.Empty with { Moved = 1 }, summary.Counts);
+    }
+
+    [Fact]
+    public async Task A_recording_under_a_name_only_an_earlier_version_took_for_the_books_is_left_alone_without_a_word()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", "fifteen");
+        var other = workspace.WriteDestinationFile(Path.Combine("An Author", "Vol. 1.5", "Vol. 1.5.m4b"), "one and a half");
+
+        var summary = await Sort(workspace, TempWorkspace.Book("Vol. 15", filename: "a"));
+
+        Assert.Equal(["An Author/Vol. 1.5/Vol. 1.5.m4b", "An Author/Vol. 15/Vol. 15.m4b"], workspace.DestinationFiles());
+        Assert.Equal("one and a half", File.ReadAllText(other));
+        Assert.Equal(SortCounts.Empty with { New = 1 }, summary.Counts);
+        Assert.Empty(summary.Problems);
     }
 
     // ----- A source folder in the destination ----------------------------------------------------
@@ -451,7 +674,56 @@ public class DataSafetyTests
         }
     }
 
+    [Fact]
+    public async Task A_book_canceled_on_its_way_to_another_disk_takes_its_pdf_along()
+    {
+        const string otherDisk = "/dev/shm";
+        if (!Directory.Exists(otherDisk) || !TryFindDirectoryOn(otherDisk, out var folder))
+        {
+            return; // Only Linux has a second file system anyone can write to.
+        }
+
+        using var workspace = new TempWorkspace();
+        try
+        {
+            // The PDF is no longer in the source, and big enough that it is still being moved when the person cancels.
+            workspace.WriteSourceFile("a.m4b", "a-book");
+            using (var pdf = File.Create(Path.Combine(workspace.Source, "a.pdf")))
+            {
+                pdf.SetLength(64 << 20);
+            }
+
+            await Sort(workspace, TempWorkspace.Book("A", "One", "a", asin: "1"));
+            File.Delete(Path.Combine(workspace.Source, "a.pdf"));
+            Directory.CreateSymbolicLink(InLibrary(workspace, "Two"), folder);
+            var moved = TempWorkspace.Book("A", "Two", "a", asin: "1");
+
+            using var cancellation = new CancellationTokenSource();
+            var sort = Task.Run(() => new FileSorter().SortAudioFiles(
+                workspace.Source, workspace.Destination, [moved], cancellationToken: cancellation.Token));
+            while (!File.Exists(Path.Combine(folder, "A", "A.m4b")) && !sort.IsCompleted)
+            {
+            }
+
+            await cancellation.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sort);
+
+            Assert.Equal(["A.m4b", "A.pdf"], Directory.GetFiles(Path.Combine(folder, "A")).Select(Path.GetFileName).Order());
+            Assert.Equal(["A.m4b", "A.pdf"], Assert.Single(LibraryManifest.Load(workspace.Destination).Books).Value.Files.Order());
+            var summary = await Sort(workspace, moved);
+            Assert.Equal(SortCounts.Empty with { UpToDate = 1 }, summary.Counts);
+            Assert.Empty(summary.Problems);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
+
+    private static OpenAudible SagaBook(string title, string sequence, string filename) =>
+        TempWorkspace.Book(title, filename: filename, seriesName: "Saga", seriesSequence: sequence);
 
     private static bool TryFindDirectoryOn(string disk, out string folder)
     {
@@ -465,20 +737,6 @@ public class DataSafetyTests
         {
             return false;
         }
-    }
-
-    /// <summary>Makes the record what version 3.1.4 would have written.</summary>
-    private static void ForgetHashesAndTimes(TempWorkspace workspace)
-    {
-        var path = Path.Combine(workspace.Destination, LibraryManifest.FileName);
-        var record = JsonNode.Parse(File.ReadAllText(path))!;
-        foreach (var file in record["books"]!.AsObject().SelectMany(book => book.Value!["files"]!.AsArray()))
-        {
-            file!.AsObject().Remove("hash");
-            file.AsObject().Remove("written");
-        }
-
-        File.WriteAllText(path, record.ToJsonString());
     }
 
     private static Dictionary<string, string> Contents(string folder) =>

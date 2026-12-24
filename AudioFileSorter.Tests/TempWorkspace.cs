@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using AudioFileSorter.Model;
 
 namespace AudioFileSorter.Tests;
@@ -132,6 +133,20 @@ public sealed class TempWorkspace : IDisposable
             .Select(path => Path.GetRelativePath(Destination, path).Replace(Path.DirectorySeparatorChar, '/'))
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    /// <summary>Makes the record what version 3.1.4 would have written.</summary>
+    public void ForgetHashesAndTimes()
+    {
+        var path = Path.Combine(Destination, LibraryManifest.FileName);
+        var record = JsonNode.Parse(File.ReadAllText(path))!;
+        foreach (var file in record["books"]!.AsObject().SelectMany(book => book.Value!["files"]!.AsArray()))
+        {
+            file!.AsObject().Remove("hash");
+            file.AsObject().Remove("written");
+        }
+
+        File.WriteAllText(path, record.ToJsonString());
     }
 
     /// <summary>

@@ -154,6 +154,12 @@ public static class PathSanitizer
     }
 
     /// <summary>
+    /// What a <see cref="NormalizeComparisonKey"/> or <see cref="NormalizeSeriesKey"/> was to version 3.1.4 and before, which passed over
+    /// every dot and dash: "Vol. 1.5" may still be in the folder they gave "Vol. 15".
+    /// </summary>
+    internal static string EarlierKey(string key) => key.Replace(".", string.Empty).Replace("-", string.Empty);
+
+    /// <summary>
     /// Trims, lower-cases and composes accents, so "Café" typed in an export and "Café" read back
     /// from a disk that stores it decomposed ("e" + U+0301: HFS+, and files a Mac wrote to a NAS
     /// or ext4) give the same key. Otherwise the combining accent is dropped as "not a letter",

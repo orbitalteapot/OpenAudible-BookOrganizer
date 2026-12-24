@@ -107,6 +107,9 @@ public sealed record SortOptions
     /// </summary>
     public bool WriteDetails { get; init; }
 
+    /// <summary>How many problems the run keeps to tell of (see <see cref="SortSummary.Problems"/>). All are counted.</summary>
+    public int MaxProblems { get; init; } = SortSummary.MaxReportedProblems;
+
     /// <summary>
     /// Parses a mode from configuration or a request body. A missing or blank value means "use the
     /// default", so callers can treat null as valid; anything unrecognised is rejected rather than

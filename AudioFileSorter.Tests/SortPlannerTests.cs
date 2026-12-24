@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AudioFileSorter.Model;
 
 namespace AudioFileSorter.Tests;
@@ -1115,6 +1116,44 @@ public class SortPlannerTests
 
         Assert.Throws<OperationCanceledException>(() => new SortPlanner().Plan(
             [TempWorkspace.Book()], workspace.Source, workspace.Destination, LibraryManifest.Load(workspace.Destination), canceled.Token));
+    }
+
+    [Fact]
+    public void Plan_does_not_compare_every_file_of_the_persons_own_with_every_book()
+    {
+        // Chapters beside a book, and a file of the book's name in another format: 12 000 files to 2 000 books.
+        using var workspace = new TempWorkspace();
+        var manifest = LibraryManifest.Load(workspace.Destination);
+        var books = Enumerable.Range(0, 2000).Select(i => TempWorkspace.Book(title: $"Title number {i}", author: $"Author {i % 50}", filename: $"b{i}", asin: $"B{i}")).ToArray();
+        foreach (var book in books)
+        {
+            workspace.WriteSourceFile($"{book.Filename}.m4b", "x");
+            var file = workspace.WriteDestinationFile($"{book.Author}/{book.Title}/{book.Title}.m4b", "x");
+            Assert.True(manifest.Set(book.ASIN!.ToLowerInvariant(), new ManifestEntry(Path.GetDirectoryName(file)!, [Path.GetFileName(file)], book.Title!)));
+        }
+
+        TimeSpan PlanAll()
+        {
+            var stopwatch = Stopwatch.StartNew();
+            var plan = new SortPlanner().Plan(books, workspace.Source, workspace.Destination, manifest);
+            Assert.All(plan, item => Assert.Null(item.Warning));
+            return stopwatch.Elapsed;
+        }
+
+        PlanAll();
+        var without = PlanAll();
+        foreach (var book in books)
+        {
+            workspace.WriteDestinationFile($"{book.Author}/{book.Title}/{book.Title}.mp3", "own");
+        }
+
+        foreach (var i in Enumerable.Range(0, 10_000))
+        {
+            workspace.WriteDestinationFile($"Author 0/Title number 0/Chapter {i}.mp3", "own");
+        }
+
+        var with = PlanAll();
+        Assert.True(with < (without * 3) + TimeSpan.FromSeconds(3), $"{with} with the files, {without} without");
     }
 
     /// <summary>Records in the destination's manifest that <paramref name="bookId"/> is filed in <paramref name="folder"/>.</summary>
