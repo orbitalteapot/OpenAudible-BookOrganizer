@@ -201,12 +201,12 @@ function PreviewResult({ preview, onAgain, againBlocked, starting }) {
       )}
 
       <div>
-        {/* Each count in one piece, so a narrow page breaks the line between them and not inside one. */}
+        {/* Each count in one piece with the dot after it, so a narrow page breaks the line between them. */}
         <p className="title tabular text-xl">
-          {headline.split(' · ').map((part, index) => (
+          {headline.split(' · ').map((part, index, parts) => (
             <Fragment key={part}>
-              {index > 0 && ' · '}
-              <span className="inline-block">{part}</span>
+              {index > 0 && ' '}
+              <span className="inline-block">{index < parts.length - 1 ? `${part} ·` : part}</span>
             </Fragment>
           ))}
         </p>

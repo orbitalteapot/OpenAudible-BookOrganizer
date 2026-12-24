@@ -9,6 +9,12 @@ import IconButton from '../ui/IconButton';
 import Select from '../ui/Select';
 import { Banner } from '../ui/Surface';
 
+/** The root a folder is in: the innermost one, since on Linux "/" holds "/mnt" and everything else too. */
+function rootOf(path, roots) {
+  const holds = (root) => path === root || path.startsWith(/[\\/]$/.test(root) ? root : `${root}/`);
+  return roots.filter(holds).sort((a, b) => b.length - a.length)[0] ?? roots[0];
+}
+
 /** The folder a file is in, for "/books/export.csv" and "C:\Books\export.csv" alike. */
 function folderOf(path) {
   const end = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
@@ -141,7 +147,7 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
             <Select
               label="Drive"
               className="w-24 shrink-0"
-              value={roots.find((root) => listing.path.startsWith(root)) ?? roots[0]}
+              value={rootOf(listing.path, roots)}
               options={roots.map((root) => ({ value: root, label: root }))}
               onChange={(root) => open(root)}
             />

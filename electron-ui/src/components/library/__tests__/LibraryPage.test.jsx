@@ -192,6 +192,15 @@ describe('Library page', () => {
       ]);
     });
 
+    it('never takes a column that only says "Yes" for the name of the file', async () => {
+      renderApp({ library: libraryResponse([{ title: 'Emma', author: 'Jane Austen', m4B: 'Yes', filename: 'B00EMMA' }]) });
+      fireEvent.click(await screen.findByRole('button', { name: /^Emma/ }));
+
+      const details = within(screen.getByRole('dialog', { name: 'Details of Emma' }));
+      expect(details.getByText('B00EMMA')).toBeTruthy();
+      expect(details.queryByText('Yes')).toBeNull();
+    });
+
     it('goes through the books in the order on the page, and gives focus back to the last one', async () => {
       await openLibrary();
       fireEvent.click(screen.getByRole('button', { name: /^Abaddon's Gate/ }));

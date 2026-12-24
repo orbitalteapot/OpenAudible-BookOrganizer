@@ -72,6 +72,12 @@ describe('the folder picker in a browser', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Browse' }));
   });
 
+  it('names the innermost drive the folder is on, as "/" holds all the others', async () => {
+    vi.mocked(browseFolder).mockImplementation(async (request) => ({ ...(await browse(request)), roots: ['/', '/book', '/books'] }));
+    const { dialog } = await openPicker({ field: SOURCE_FIELD, currentPath: '/books/old' });
+    expect(dialog.getByRole('combobox', { name: 'Drive' }).value).toBe('/books');
+  });
+
   it('goes up to the folder above, and no further than the top', async () => {
     const { dialog } = await openPicker({ field: SOURCE_FIELD, currentPath: '/books/old' });
 

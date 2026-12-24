@@ -287,7 +287,7 @@ describe('ScheduleCard', () => {
     expect(radio(OFF).getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(radio(CHANGES));
     expect(changes).toEqual([]);
-    expect(screen.getByText('Choose the CSV export first.')).toBeTruthy();
+    expect(screen.getByText('Choose the library export first.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Go to Sort' }));
     expect(onNavigate).toHaveBeenCalledWith('sort');
   });

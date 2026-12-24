@@ -121,7 +121,7 @@ describe('Library', () => {
       ).toBeTruthy();
       // The dialog said what it was for and opened at the export in use.
       expect(window.electronAPI.openFile).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'Choose the CSV export', defaultPath: '/books/library.csv' })
+        expect.objectContaining({ title: 'Choose the library export', defaultPath: '/books/library.csv' })
       );
 
       // The drive is plugged back in: the refusal goes with the folder's own error, as on the Folders card.

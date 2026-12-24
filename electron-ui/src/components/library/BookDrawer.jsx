@@ -50,9 +50,17 @@ function Facts({ book }) {
   );
 }
 
+/**
+ * The book's audio file as the export names it. Some exports only say in the M4B and MP3 columns whether
+ * there is one ("Yes"), which is no name.
+ */
+function audioFileOf(book) {
+  return [book.m4B, book.mP3].find((value) => /\.\w{2,4}$/.test(String(value ?? '').trim())) ?? book.filename;
+}
+
 /** The folders a sort files the book in, one inside the other, down to its file. */
 function FilingPath({ book, layout, destination }) {
-  const extension = /\.\w{2,4}$/.exec([book.m4B, book.mP3, book.filename].find(Boolean)?.trim() ?? '')?.[0] ?? '';
+  const extension = /\.\w{2,4}$/.exec(audioFileOf(book)?.trim() ?? '')?.[0] ?? '';
   const steps = [
     { name: destination || 'Destination folder' },
     ...bookFolders(book, layout),
@@ -90,7 +98,7 @@ function SeriesLine({ book, ownedInSeries }) {
 
 function Details({ book, inSource, settings, ownedInSeries }) {
   const paragraphs = plainParagraphs(book.description || book.summary);
-  const file = [book.m4B, book.mP3, book.filename].find(Boolean);
+  const file = audioFileOf(book);
 
   return (
     <>
