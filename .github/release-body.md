@@ -59,9 +59,7 @@ over.
   `weekly sunday 03:00`. If both are set, `SORT_SCHEDULE` is used.
 - **Uninstalling keeps your settings.** The Windows desktop app used to delete them. Now they stay, in
   `%APPDATA%\openaudible-book-organizer`, until you delete them yourself.
-- **The service in `docker-compose.yml` has another name:** `book-organizer` instead of `book-organizer-web`. The file also
-  uses the ready-made image instead of building one. Your old file keeps working. If you take the new one, run
-  `docker compose down` in the old folder first, or the old container keeps the port.
+- **`docker-compose.yml` uses the ready-made image** instead of building one. Your old file keeps working.
 - **`PUID` and `PGID` decide who the sorted books belong to in Docker.** Without them, it works as root, as before. If you
   set them, first give the library to that user once: `sudo chown -R 1000:1000 /path/to/your/library`.
 - **Your folder layout stays the same.** It is now called **Book number**. If you sorted with version 3.1.2 or older, the next

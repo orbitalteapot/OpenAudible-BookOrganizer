@@ -1,10 +1,8 @@
 # Change the two /path/to/your/... folders, put your OpenAudible export in ./data as books.csv, run
 # "docker compose up -d" and open http://localhost:5123. Everything commented out is optional.
-#
-# In place of a file from version 3, start it once with "docker compose up -d --remove-orphans": the
-# service was called book-organizer-web there, and the old container would keep the port.
 services:
-  book-organizer:
+  # The name it had in version 3: under another one, the old container would stay and keep the port.
+  book-organizer-web:
     image: ghcr.io/orbitalteapot/openaudible-bookorganizer:latest
     # To build it from this repository instead, remove "image" and use:
     # build:

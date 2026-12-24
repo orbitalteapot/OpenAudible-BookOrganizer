@@ -660,7 +660,7 @@ install_for_system() {
         as_root systemctl try-restart book-organizer
     fi
     if [ "$service" = yes ]; then
-        # Only root can read it, as it is where a password goes.
+        # Only root can read it, as it is where a password goes. That one is not shown.
         as_root cat /etc/book-organizer/server.env > "$work/server.env" || die "Could not read /etc/book-organizer/server.env."
         read_port < "$work/server.env"
         if ! systemctl is-active --quiet book-organizer && ! port_is_free 5; then
@@ -670,6 +670,9 @@ install_for_system() {
         wait_for_answer /usr/bin/book-organizer "journalctl -u book-organizer"
         password=
         say_address /etc/book-organizer/server.env
+        if grep -q '^OABO_PASSWORD=.' "$work/server.env"; then
+            say "User name: admin. The password is the one in /etc/book-organizer/server.env."
+        fi
     fi
 }
 
@@ -970,6 +973,7 @@ wait_for_container() {
         if [ $((attempt % 10)) = 0 ] && docker exec openaudible-bookorganizer dotnet /app/ManagerApi.dll health > /dev/null 2>&1; then
             return 0
         fi
+        if [ "$attempt" = 5 ]; then say "Waiting for it to answer"; fi
         if [ "$attempt" -ge 90 ]; then
             die "The container was started but does not answer. To see why: docker logs openaudible-bookorganizer"
         fi

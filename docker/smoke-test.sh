@@ -61,6 +61,10 @@ docker run --rm "$image" version
 check "\"version\" runs"
 
 status=0
+docker run --rm "${paths[@]}" "$image" sort --new-library || status=$?
+expect "a library that is not mounted is not made up inside the container" "$status" 3
+
+status=0
 docker run --rm --env PUID=me "$image" version 2> /dev/null || status=$?
 expect "a PUID that is not a number is refused" "$status" 2
 

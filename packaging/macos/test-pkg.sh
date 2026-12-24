@@ -70,7 +70,7 @@ until_healthy "the background service after a second time"
 after=$(service_pid)
 if [ -z "$after" ] || [ "$after" = "$before" ]; then die "the service was not restarted (pid $before, then $after)"; fi
 check "a second time, it replaces the one that runs"
-sh -s -- --uninstall < "$root/install.sh"
+sh -s -- --uninstall --delete-settings < "$root/install.sh"
 if [ -e "$HOME/.local/bin/book-organizer" ] || [ -e "$agent" ]; then die "install.sh leaves the program behind"; fi
 if curl --silent --output /dev/null "$url/api/health"; then die "the service still runs"; fi
 check "and removes it"

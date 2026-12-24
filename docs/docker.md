@@ -300,15 +300,14 @@ before. Your library keeps its folder layout. These things are different:
   [Protect the page](#who-can-open-the-page) if others can reach it.
 - **An automatic sort waits for its time.** It no longer runs at once when you set the schedule or first start the
   container.
-- **The service has a new name in the example file:** `book-organizer` instead of `book-organizer-web`. You can keep the
-  old name. If you change it, start with `docker compose up -d --remove-orphans`, so that the old container goes away.
 
 To take the new example file:
 
-1. Run `docker compose down` in the old folder.
-2. Keep the folder `data`. It has your settings.
-3. Put the new `docker-compose.yml` beside it, and copy your own folders and variables into it.
-4. Run `docker compose up -d`, open the page and press **Preview** before you sort.
+1. Keep the folder `data`. It has your settings.
+2. Put the new `docker-compose.yml` beside it in place of the old one, and copy your own folders and variables into it.
+3. If you started the old version with `docker run` instead of Compose, remove that container first:
+   `docker rm -f openaudible-bookorganizer`.
+4. Run `docker compose up -d`, which replaces the old container. Open the page and press **Preview** before you sort.
 
 ## Remove
 
