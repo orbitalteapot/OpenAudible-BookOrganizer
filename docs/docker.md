@@ -118,6 +118,7 @@ All settings are environment variables. The first three are the only ones you ne
 | `OABO_MAX_PARALLELISM` | A quarter of the CPU cores, from 2 to 8 | Books copied at once at the **Normal** copy speed. **Gentle** always copies one. |
 | `OABO_PASSWORD` | None | The page asks for this password. |
 | `OABO_USERNAME` | `admin` | The name that goes with the password. |
+| `ALLOWED_HOSTS` | Any name | The names the page may be opened by, with commas between them, such as `nas.local, books.example.com`. IP addresses and `localhost` always work. |
 | `WEBHOOK_URL` | None | Address to send a message to after a sort. See [Automation](automation.md). |
 | `WEBHOOK_ON` | `changes` | Which sorts to tell about: `changes`, `problems` or `always`. |
 | `CHECK_FOR_UPDATES` | `true` | Looks on GitHub for new versions. When set, the page cannot change it. |
@@ -126,7 +127,8 @@ All settings are environment variables. The first three are the only ones you ne
 
 \* Only a starting point. Once you choose on the page, the saved choice wins.
 
-A value the organizer cannot read is ignored, with a warning in the log and on the page. Only a wrong `PUID`, `PGID` or
+A value the organizer cannot read is ignored, with a warning in the log and on the page. In `ALLOWED_HOSTS` only the
+name it cannot read is left out. Only a wrong `PUID`, `PGID` or
 `UMASK` stops the container, with a message in the log.
 
 ### Automatic sorting
@@ -243,6 +245,10 @@ and add this under `environment`:
 ```
 
 Then sign in as `admin`.
+
+Without a password, the web sites that anyone on your network opens can reach the organizer as well, by pointing a name
+of their own at it. If you do without one, list the names you open the page by in `ALLOWED_HOSTS`. If a reverse proxy
+passes on another name, list that one too.
 
 The password is sent without encryption (HTTP Basic). On a home network you trust, that is a fair choice. Anywhere else,
 and always when the page can be reached from the internet, put a reverse proxy with HTTPS in front of it.

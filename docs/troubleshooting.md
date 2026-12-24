@@ -35,8 +35,8 @@ other one, or use the page it already serves. Often it is the background service
    up.
 2. **From another device,** the organizer has to be [opened to your network](install.md#open-the-page-from-other-devices)
    first, and a firewall has to let TCP port 5123 through. Use the computer's own name or address, not `127.0.0.1`.
-3. **If you get "Bad Request - Invalid Hostname",** the organizer listens only on its own computer and was asked under
-   another name, for example through a reverse proxy. Have it listen on `0.0.0.0`, with a password.
+3. **If you get "This organizer does not answer to the name …",** add that name to `ALLOWED_HOSTS` and restart it, or
+   open the page by its IP address.
 4. **If another program uses port 5123,** choose another port: `--port` on the command line, [`ASPNETCORE_URLS`](install.md#open-the-page-from-other-devices) for a
    background service, or the first number in `"5123:5123"` in `docker-compose.yml`.
 

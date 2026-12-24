@@ -317,7 +317,7 @@ table work without Docker too, and it marks the few that do not.
 
 The server edition starts out closed: only the computer it runs on can open the page. To use it from a phone or another
 computer, let it listen on your network **and set a password**. Whoever opens the page can start sorts and look through
-that computer's folders.
+that computer's folders. Without a password, so can the web sites that anyone on your network opens.
 
 The user name is `admin`, unless you set another in `OABO_USERNAME`. In the password, use letters, digits and
 `. _ ~ @ % + = : , -`, which mean the same in every file below.
@@ -383,13 +383,15 @@ If the computer has a firewall, allow TCP port 5123 in it. Then open `http://<th
 The password is sent without encryption (HTTP Basic). On a home network you trust, that is a fair choice. Anywhere else,
 and always when the page can be reached from the internet, put a reverse proxy with HTTPS in front of it.
 
-Even when the proxy is on the same computer, the organizer has to listen on `0.0.0.0`. When it listens only on
-`127.0.0.1`, it answers only to that address and refuses requests for any other name. Keep others from going around the
-proxy by closing port 5123 in the firewall.
+**The proxy is on the same computer.** Let the organizer listen on `127.0.0.1` only, as it does at first, and set
+`ALLOWED_HOSTS` to the name you open the page by, such as `books.example.com`. Nobody can then go around the proxy.
+
+**The proxy is on another computer.** The organizer has to listen on `0.0.0.0`. Close port 5123 in the firewall to
+everyone but the proxy.
 
 ## Other settings of the background service
 
-Most things are chosen on the web page. A few are only set outside it, such as `WEBHOOK_URL`, and some can be fixed there,
+Most things are chosen on the web page. A few are only set outside it, such as `WEBHOOK_URL` and `ALLOWED_HOSTS`, and some can be fixed there,
 such as `SORT_SCHEDULE`. They go in the same place as the address and the password above. The Docker guide lists
 [every variable](docker.md#settings).
 

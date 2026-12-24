@@ -50,6 +50,9 @@ Without the password, every request but [`GET /api/health`](#health) gets status
 
 HTTP Basic does not hide the password. Use it on a home network you trust, or put HTTPS in front.
 
+A server that only answers to certain names refuses a request for any other name with status 400. That is a server with
+`ALLOWED_HOSTS` set, or one that only listens on its own computer. `GET /api/health` answers to any name.
+
 ### JSON
 
 Requests and answers are JSON. Every request that is not a `GET` needs this header, **also when it has no body**:
@@ -58,7 +61,8 @@ Requests and answers are JSON. Every request that is not a `GET` needs this head
 Content-Type: application/json
 ```
 
-Without it, the answer is status 415. This keeps other web sites from starting sorts through your browser.
+Without it, the answer is status 415. This keeps other web sites from starting sorts
+or looking at folders through your browser.
 
 Times are in UTC, such as `2026-12-24T12:49:37Z`. Later versions may add fields, so ignore those you do not know.
 
@@ -91,12 +95,13 @@ A request that is refused gets an error status and says why:
 | --- | --- |
 | 200 | Done |
 | 202 | Started. Ask for the progress to follow it. |
-| 400 | Something is wrong with the request or a setting. If the body is not valid JSON, the answer is empty. |
+| 400 | Something is wrong with the request or a setting. The answer says what. |
 | 401 | The user name or password is missing or wrong. |
-| 403 | Not allowed here. |
+| 403 | Not allowed here, or sent by the page of another web site. |
 | 404 | There is no such address, or no such cover. |
 | 409 | A sort is running already. |
-| 415 | The `Content-Type` header is missing or is not JSON. |
+| 413 | The request is too large. |
+| 415 | The `Content-Type` header is missing, is not JSON, or names an unknown encoding. |
 
 An address the API does not have gets status 404 too. If you get HTML, the address does not start with `/api/`.
 
@@ -181,6 +186,7 @@ curl http://127.0.0.1:5123/api/settings
 | `folderLayout` | `bookNumber`, `bookNumberTitle`, `seriesTitle` or `authorTitle` (see [Folder layouts](how-it-works.md#folder-layouts)) |
 | `comparisonMode` | `quick` or `full`. The page calls `full` **Verify contents**. |
 | `copySpeed` | `normal` or `gentle` |
+| `booksAtOnce` | How many books `normal` copies at once. It cannot be changed here. |
 | `schedule.mode` | `off`, `changes`, `interval`, `daily` or `weekly` |
 | `locks` | `true` for what the server's environment sets, which cannot be changed here |
 | `pathStatus` | `ok`, `notSet`, `notFound`, or `unmounted` for a destination that has lost the file earlier sorts left in it |
@@ -219,17 +225,20 @@ that the server fixes is refused too:
 
 ### Folders
 
-#### `GET /api/browse`
+#### `POST /api/browse`
 
-Lists a folder on the server, for choosing the paths. It gives names only, never what is in a file.
+Lists a folder on the server, for choosing the paths. It gives names only, never what is in a file. It is a
+`POST` although it changes nothing, so that no other web site can have your browser send it.
 
-| Parameter | Meaning |
+| Field | Meaning |
 | --- | --- |
 | `path` | The full path of the folder. Leave it out for the home folder. |
-| `files=export` | Also lists `.csv` and `.json` files. |
+| `files` | `export` also lists `.csv` and `.json` files. |
 
 ```sh
-curl 'http://127.0.0.1:5123/api/browse?path=/audiobooks/OpenAudible&files=export'
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"path": "/audiobooks/OpenAudible", "files": "export"}' \
+  http://127.0.0.1:5123/api/browse
 ```
 
 ```json
