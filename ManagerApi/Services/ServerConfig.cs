@@ -13,13 +13,17 @@ public sealed record ServerConfig
     public const string CsvPathVariable = "CSV_PATH";
     public const string SourcePathVariable = "SOURCE_PATH";
     public const string DestinationPathVariable = "DESTINATION_PATH";
-    public const string ScheduleVariable = "SORT_INTERVAL";
+    public const string IntervalVariable = "SORT_INTERVAL";
+    public const string PlanVariable = "SORT_SCHEDULE";
+    public const string UpdatesVariable = "CHECK_FOR_UPDATES";
 
     /// <summary>
     /// Loopback by default: the desktop app's backend is an unauthenticated file API and must not be
     /// reachable from the rest of the network. The container sets 0.0.0.0 explicitly.
     /// </summary>
     public const string DefaultBindUrl = "http://127.0.0.1:5123";
+
+    public const string DefaultUsername = "admin";
 
     /// <summary>CSV_PATH, or null when unset.</summary>
     public string? CsvPath { get; init; }
@@ -30,17 +34,60 @@ public sealed record ServerConfig
     /// <summary>DESTINATION_PATH, or null when unset.</summary>
     public string? DestinationPath { get; init; }
 
+    /// <summary>
+    /// The options of "serve" that gave the paths which did not come from the environment, so that messages
+    /// name what has to be changed (see <see cref="SettingFor"/>).
+    /// </summary>
+    public IReadOnlyDictionary<SortPathField, string> PathOptions { get; init; } = new Dictionary<SortPathField, string>();
+
     /// <summary>COMPARISON_MODE: the update check used until one is saved from the Sort page.</summary>
     public FileComparisonMode DefaultComparisonMode { get; init; } = SortOptions.Default.ComparisonMode;
+
+    /// <summary>FOLDER_LAYOUT: how folders are named until a layout is saved from the Sort page.</summary>
+    public FolderLayout DefaultFolderLayout { get; init; } = SortOptions.Default.Layout;
+
+    /// <summary>COPY_COVERS: whether covers are copied until the Sort page says.</summary>
+    public bool DefaultCopyCovers { get; init; } = SortOptions.Default.CopyCovers;
+
+    /// <summary>WRITE_DETAILS: whether details files are written until the Sort page says.</summary>
+    public bool DefaultWriteDetails { get; init; } = SortOptions.Default.WriteDetails;
 
     /// <summary>OABO_MAX_PARALLELISM: books copied at once when the copy speed is Normal.</summary>
     public int NormalParallelism { get; init; } = SortOptions.DefaultParallelism;
 
-    /// <summary>SORT_INTERVAL in minutes, or null when it is unset, "off" or unreadable.</summary>
-    public int? ScheduleIntervalMinutes { get; init; }
+    /// <summary>
+    /// When to sort, from SORT_SCHEDULE or SORT_INTERVAL. Null when neither sets it, or not readably:
+    /// the Automation page then decides, rather than a mistyped value silently fixing it to something.
+    /// </summary>
+    public SchedulePlan? Schedule { get; init; }
+
+    /// <summary>The variable <see cref="Schedule"/> came from, for messages about it.</summary>
+    public string ScheduleVariable { get; init; } = PlanVariable;
+
+    /// <summary>CHECK_FOR_UPDATES, or null to leave it to the page.</summary>
+    public bool? CheckForUpdates { get; init; }
+
+    /// <summary>OABO_EDITION, or what the build makes it.</summary>
+    public AppEdition Edition { get; init; } = AppInfo.BuiltAs;
+
+    /// <summary>OABO_USERNAME: who may sign in when a password is set.</summary>
+    public string Username { get; init; } = DefaultUsername;
+
+    /// <summary>OABO_PASSWORD, or null to answer everyone (see <see cref="PasswordGate"/>). Never logged.</summary>
+    public string? Password { get; init; }
+
+    /// <summary>WEBHOOK_URL: told about finished sorts (see <see cref="WebhookNotifier"/>). May hold a secret, so only its host is logged.</summary>
+    public Uri? WebhookUrl { get; init; }
+
+    /// <summary>WEBHOOK_ON: which sorts <see cref="WebhookUrl"/> is told about.</summary>
+    public WebhookTrigger WebhookOn { get; init; } = WebhookTrigger.Changes;
 
     /// <summary>OABO_SETTINGS_PATH, or null to keep settings in memory only.</summary>
     public string? SettingsPath { get; init; }
+
+    /// <summary>Where the history of finished sorts is kept: beside the settings, and like them in memory only when there is no file.</summary>
+    public string? HistoryPath =>
+        SettingsPath is null ? null : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(SettingsPath))!, "history.json");
 
     /// <summary>ASPNETCORE_URLS, or <see cref="DefaultBindUrl"/>.</summary>
     public string BindUrl { get; init; } = DefaultBindUrl;
@@ -67,11 +114,8 @@ public sealed record ServerConfig
     /// </summary>
     public bool PathsLocked => CsvPath is not null || SourcePath is not null || DestinationPath is not null;
 
-    /// <summary>
-    /// Only a readable interval fixes the schedule. "off" or a blank value leaves it to the Sort page,
-    /// as does a value that could not be read — the warning says so rather than silently locking it.
-    /// </summary>
-    public bool ScheduleLocked => ScheduleIntervalMinutes is not null;
+    /// <summary>The server's environment decides when to sort, so the page only shows it.</summary>
+    public bool ScheduleLocked => Schedule is not null;
 
     /// <summary>
     /// Every address it listens on is this computer's own: the desktop app's backend. Only that one
@@ -89,6 +133,7 @@ public sealed record ServerConfig
     /// when the fix is the variable or the volume mapping. The one wording for a server-set path that
     /// is missing, wherever the problem is shown: a refused start or save, a failed automatic run, why
     /// automatic sorting cannot run, or the path's own status on the page (<see cref="PathMessages"/>).
+    /// The standalone server has no container around it, so there the plain message is right.
     /// </summary>
     public SortPathProblem Explain(SortPathProblem problem)
     {
@@ -97,7 +142,12 @@ public sealed record ServerConfig
             return problem;
         }
 
-        var variable = VariableFor(problem.Field);
+        var variable = SettingFor(problem.Field);
+        if (Edition == AppEdition.Server && problem.Code != SortPathProblemCode.NotSet)
+        {
+            return problem with { Message = $"{problem.Message.TrimEnd('.')} (set by {variable})." };
+        }
+
         var message = (problem.Code, problem.Field) switch
         {
             (SortPathProblemCode.NotSet, _) => $"{variable} is not set.",
@@ -187,7 +237,8 @@ public sealed record ServerConfig
         _ => DestinationPathVariable
     };
 
-    public static ServerConfig FromEnvironment() => FromEnvironment(Environment.GetEnvironmentVariable);
+    /// <summary>What fixes <paramref name="field"/> on this server: an option it was started with, or the variable.</summary>
+    public string SettingFor(SortPathField field) => PathOptions.GetValueOrDefault(field) ?? VariableFor(field);
 
     /// <param name="read">Looks up one variable; tests pass a dictionary instead of the real environment.</param>
     public static ServerConfig FromEnvironment(Func<string, string?> read)
@@ -214,13 +265,35 @@ public sealed record ServerConfig
             }
         }
 
-        var intervalValue = read(ScheduleVariable);
-        if (!SortSchedule.TryParseInterval(intervalValue, out var intervalMinutes))
+        var layoutValue = read("FOLDER_LAYOUT");
+        if (!SortOptions.TryParseFolderLayout(layoutValue, out var layout))
         {
             warnings.Add(
-                $"{ScheduleVariable}=\"{intervalValue}\" was ignored — use a value like 6h, 12h or 1d " +
-                $"(at least {SortSchedule.MinimumIntervalMinutes} minutes), or \"off\".");
+                $"FOLDER_LAYOUT=\"{layoutValue}\" was ignored — use " +
+                $"{string.Join(", ", Enum.GetValues<FolderLayout>().Select(SortOptions.ToWireValue))}.");
         }
+
+        var (schedule, scheduleVariable) = ReadSchedule(read, warnings);
+
+        // Not trimmed: a space can be part of a password.
+        var password = read("OABO_PASSWORD") is { Length: > 0 } secret ? secret : null;
+        var username = SettingText.Normalize(read("OABO_USERNAME")) ?? DefaultUsername;
+        if (username.Contains(':'))
+        {
+            warnings.Add($"OABO_USERNAME was ignored — a user name cannot hold a colon. The name is \"{DefaultUsername}\".");
+            username = DefaultUsername;
+        }
+
+        if (password is null && SettingText.Normalize(read("OABO_USERNAME")) is not null)
+        {
+            warnings.Add("OABO_USERNAME does nothing without OABO_PASSWORD: no password is asked for.");
+        }
+
+        var editionValue = SettingText.Normalize(read("OABO_EDITION"));
+        var edition = Enum.GetValues<AppEdition>()
+            .Where(candidate => string.Equals(candidate.ToString(), editionValue, StringComparison.OrdinalIgnoreCase))
+            .Select(candidate => (AppEdition?)candidate)
+            .FirstOrDefault() ?? AppInfo.BuiltAs;
 
         return new ServerConfig
         {
@@ -229,7 +302,17 @@ public sealed record ServerConfig
             DestinationPath = SettingText.Normalize(read(DestinationPathVariable)),
             DefaultComparisonMode = comparisonMode,
             NormalParallelism = parallelism,
-            ScheduleIntervalMinutes = intervalMinutes,
+            DefaultFolderLayout = layout,
+            DefaultCopyCovers = ReadSwitch(read, "COPY_COVERS", warnings) ?? SortOptions.Default.CopyCovers,
+            DefaultWriteDetails = ReadSwitch(read, "WRITE_DETAILS", warnings) ?? SortOptions.Default.WriteDetails,
+            Schedule = schedule,
+            ScheduleVariable = scheduleVariable,
+            CheckForUpdates = ReadSwitch(read, UpdatesVariable, warnings),
+            Edition = edition,
+            Username = username,
+            Password = password,
+            WebhookUrl = ReadWebhookUrl(read, warnings),
+            WebhookOn = ReadWebhookTrigger(read, warnings),
             SettingsPath = SettingText.Normalize(read("OABO_SETTINGS_PATH")),
             BindUrl = SettingText.Normalize(read("ASPNETCORE_URLS")) ?? DefaultBindUrl,
             ParentProcessId = int.TryParse(read("OABO_PARENT_PID"), out var parentId) && parentId > 0 ? parentId : null,
@@ -237,24 +320,128 @@ public sealed record ServerConfig
         };
     }
 
+    /// <summary>The schedule the environment sets, and the variable that does. SORT_INTERVAL only knows intervals, and came first.</summary>
+    private static (SchedulePlan? Plan, string Variable) ReadSchedule(Func<string, string?> read, List<string> warnings)
+    {
+        var planValue = read(PlanVariable);
+        var intervalValue = read(IntervalVariable);
+        if (!SortSchedule.TryParsePlan(planValue, out var plan))
+        {
+            warnings.Add(
+                $"{PlanVariable}=\"{planValue}\" was ignored — use \"changes\", an interval like 6h or 1d " +
+                $"(at least {SortSchedule.MinimumIntervalMinutes} minutes), \"daily 03:00\", \"weekly sunday 03:00\" or \"off\".");
+        }
+        else if (plan is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(intervalValue))
+            {
+                warnings.Add($"{IntervalVariable} was ignored, because {PlanVariable} is set too. Remove one of them.");
+            }
+
+            return (plan, PlanVariable);
+        }
+
+        if (!SortSchedule.TryParseInterval(intervalValue, out var minutes))
+        {
+            warnings.Add(
+                $"{IntervalVariable}=\"{intervalValue}\" was ignored — use a value like 6h, 12h or 1d " +
+                $"(at least {SortSchedule.MinimumIntervalMinutes} minutes), or \"off\".");
+        }
+
+        // "off" here has always meant "leave it to the page".
+        return (minutes is null ? null : new SchedulePlan { Mode = ScheduleMode.Interval, IntervalMinutes = minutes.Value }, IntervalVariable);
+    }
+
+    /// <summary>A yes-or-no variable, or null when it is unset or unreadable (which is warned about).</summary>
+    private static bool? ReadSwitch(Func<string, string?> read, string variable, List<string> warnings)
+    {
+        var value = read(variable);
+        switch (value?.Trim().ToLowerInvariant())
+        {
+            case null or "":
+                return null;
+            case "true" or "1" or "yes" or "on":
+                return true;
+            case "false" or "0" or "no" or "off":
+                return false;
+            default:
+                warnings.Add($"{variable}=\"{value}\" was ignored — use \"true\" or \"false\".");
+                return null;
+        }
+    }
+
+    private static Uri? ReadWebhookUrl(Func<string, string?> read, List<string> warnings)
+    {
+        var value = SettingText.Normalize(read("WEBHOOK_URL"));
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (Uri.TryCreate(value, UriKind.Absolute, out var url) && (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp))
+        {
+            return url;
+        }
+
+        // Without the value, which may hold a secret even when it is mistyped.
+        warnings.Add("WEBHOOK_URL was ignored — use an address that starts with https:// or http://.");
+        return null;
+    }
+
+    private static WebhookTrigger ReadWebhookTrigger(Func<string, string?> read, List<string> warnings)
+    {
+        var value = SettingText.Normalize(read("WEBHOOK_ON"));
+        if (value is null)
+        {
+            return WebhookTrigger.Changes;
+        }
+
+        foreach (var trigger in Enum.GetValues<WebhookTrigger>())
+        {
+            if (string.Equals(trigger.ToString(), value, StringComparison.OrdinalIgnoreCase))
+            {
+                return trigger;
+            }
+        }
+
+        warnings.Add($"WEBHOOK_ON=\"{value}\" was ignored — use \"changes\", \"problems\" or \"always\".");
+        return WebhookTrigger.Changes;
+    }
+
+    /// <summary>Not the values: a record would list them all, the password and the webhook's secret included.</summary>
+    public override string ToString() => nameof(ServerConfig);
+
     /// <summary>
     /// One startup summary, so "which paths is it using, and can it see them?" is answered by the
     /// first lines of <c>docker logs</c>.
     /// </summary>
     public void Log(ILogger logger)
     {
-        logger.LogInformation("Listening on {BindUrl}", BindUrl);
-        LogPath(logger, CsvPathVariable, CsvPath, File.Exists);
-        LogPath(logger, SourcePathVariable, SourcePath, Directory.Exists);
-        LogPath(logger, DestinationPathVariable, DestinationPath, Directory.Exists);
+        logger.LogInformation("Book Organizer {Version}, listening on {BindUrl}", AppInfo.Version, BindUrl);
+        logger.LogInformation("Password required: {Required}", Password is null ? "no" : "yes");
+        if (Password is null && !IsLoopbackOnly)
+        {
+            logger.LogInformation("Anyone who can reach this address can use it. Set OABO_PASSWORD to ask for a password.");
+        }
+
+        LogPath(logger, SettingFor(SortPathField.Csv), CsvPath, File.Exists);
+        LogPath(logger, SettingFor(SortPathField.Source), SourcePath, Directory.Exists);
+        LogPath(logger, SettingFor(SortPathField.Destination), DestinationPath, Directory.Exists);
         logger.LogInformation(
-            "Update check default: {ComparisonMode}; normal copy speed: {Parallelism} books at once",
-            SortOptions.ToWireValue(DefaultComparisonMode), NormalParallelism);
+            "Defaults until chosen on the page: folder layout {Layout}, update check {ComparisonMode}, covers {Covers}, details files {Details}",
+            SortOptions.ToWireValue(DefaultFolderLayout), SortOptions.ToWireValue(DefaultComparisonMode),
+            DefaultCopyCovers ? "on" : "off", DefaultWriteDetails ? "on" : "off");
+        logger.LogInformation("Books copied at once at normal speed: {Parallelism}", NormalParallelism);
         logger.LogInformation(
             "Automatic sorting: {Schedule}",
-            ScheduleIntervalMinutes is { } minutes
-                ? $"every {minutes} minutes, set by {ScheduleVariable}"
-                : "set from the Sort page");
+            Schedule is null
+                ? "set from the Automation page"
+                : $"{Schedule.Condition}{(Schedule.Mode == ScheduleMode.Interval ? " minutes" : "")}, set by {ScheduleVariable}");
+        if (WebhookUrl is not null)
+        {
+            logger.LogInformation("Webhook: {Host}, on {Trigger}", WebhookUrl.Host, WebhookOn.ToString().ToLowerInvariant());
+        }
+
         logger.LogInformation("Settings file: {SettingsPath}", SettingsPath ?? "none (settings are kept in memory only)");
 
         foreach (var warning in Warnings)

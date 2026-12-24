@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using ManagerApi.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,12 +18,25 @@ public sealed class TestBackend : IDisposable
         Time = time ?? TimeProvider.System;
         Settings = new SettingsService(
             config, new SettingsStore(config.SettingsPath, NullLogger<SettingsStore>.Instance), Time);
-        Sort = new SortService(Settings, Time, Lifetime, NullLogger<SortService>.Instance);
+        Library = new LibraryService(Settings);
+        Scanner = new LibraryScanner(config);
+        Preview = new PreviewService(Settings, Library, Time, Lifetime, NullLogger<PreviewService>.Instance);
+        History = new RunHistory(config, NullLogger<RunHistory>.Instance);
+        Webhook = new WebhookNotifier(config, new StubHttpClients(WebhookCalls), Time, NullLogger<WebhookNotifier>.Instance);
+        Journal = new RunJournal(History, Webhook);
+        Sort = new SortService(Settings, Library, Scanner, Preview, Journal, Time, Lifetime, NullLogger<SortService>.Instance);
     }
 
     public TimeProvider Time { get; }
     public TestLifetime Lifetime { get; } = new();
     public SettingsService Settings { get; }
+    public LibraryService Library { get; }
+    public LibraryScanner Scanner { get; }
+    public PreviewService Preview { get; }
+    public RunHistory History { get; }
+    public StubHttpHandler WebhookCalls { get; } = new();
+    public WebhookNotifier Webhook { get; }
+    public RunJournal Journal { get; }
     public SortService Sort { get; }
 
     /// <summary>A backend whose three paths are fixed, as a container's would be.</summary>
@@ -35,17 +49,21 @@ public sealed class TestBackend : IDisposable
                 CsvPath = csvPath,
                 SourcePath = workspace.Source,
                 DestinationPath = destination ?? workspace.Destination,
-                ScheduleIntervalMinutes = intervalMinutes
+                Schedule = intervalMinutes is null ? null : Every(intervalMinutes.Value)
             },
             time);
     }
+
+    /// <summary>A schedule that sorts every so many minutes.</summary>
+    public static SchedulePlan Every(int minutes) => new() { Mode = ScheduleMode.Interval, IntervalMinutes = minutes };
 
     /// <summary>What the scheduler created by <see cref="CreateScheduler"/> has logged, so a test can see it join a run.</summary>
     public RecordingLogger<SortScheduler> SchedulerLog { get; } = new();
 
     public SortScheduler CreateScheduler()
     {
-        return new SortScheduler(Sort, Settings, Time, SchedulerLog);
+        return new SortScheduler(
+            Sort, Settings, new LibraryWatch(Settings, Scanner, Time, NullLogger<LibraryWatch>.Instance), Journal, Time, SchedulerLog);
     }
 
     public void Dispose()
@@ -69,6 +87,28 @@ public sealed class TestBackend : IDisposable
             await Task.Delay(10);
         }
     }
+}
+
+/// <summary>Answers HTTP requests in place of the internet, and keeps what was sent.</summary>
+public sealed class StubHttpHandler : HttpMessageHandler
+{
+    private readonly ConcurrentQueue<(HttpRequestMessage Request, string Body)> _requests = new();
+
+    public Func<HttpRequestMessage, HttpResponseMessage> Answer { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.OK);
+
+    public IReadOnlyList<(HttpRequestMessage Request, string Body)> Requests => [.. _requests];
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        _requests.Enqueue((request, request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken)));
+        return Answer(request);
+    }
+}
+
+/// <summary>Hands out clients that all go through one <see cref="StubHttpHandler"/>.</summary>
+public sealed class StubHttpClients(StubHttpHandler handler) : IHttpClientFactory
+{
+    public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
 }
 
 /// <summary>An app lifetime a test can stop, to see what the backend does when the app closes.</summary>

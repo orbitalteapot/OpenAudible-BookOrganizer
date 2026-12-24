@@ -93,10 +93,10 @@ public class ApiEndpointTests
         await using var app = new ApiFactory(new ServerConfig());
         using var client = app.CreateClient();
 
-        var response = await client.PutAsJsonAsync("/api/settings", new { scheduleIntervalMinutes = 5 });
+        var response = await client.PutAsJsonAsync("/api/settings", new { schedule = new { mode = "interval", intervalMinutes = 5 } });
 
         var body = await ExpectStatus(response, HttpStatusCode.BadRequest);
-        Assert.Equal("scheduleIntervalMinutes", body.GetProperty("field").GetString());
+        Assert.Equal("schedule", body.GetProperty("field").GetString());
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public class ApiEndpointTests
         await using var app = new ApiFactory(new ServerConfig());
         using var client = app.CreateClient();
 
-        var response = await client.PutAsJsonAsync("/api/settings", new { scheduleIntervalMinutes = 360 });
+        var response = await client.PutAsJsonAsync("/api/settings", new { schedule = new { mode = "interval", intervalMinutes = 360 } });
 
         var body = await ExpectStatus(response, HttpStatusCode.BadRequest);
         Assert.Equal("csvPath", body.GetProperty("field").GetString());
@@ -127,7 +127,7 @@ public class ApiEndpointTests
             csvPath = workspace.WriteCsv(),
             sourcePath = workspace.Source,
             destinationPath = workspace.Destination,
-            scheduleIntervalMinutes = 720
+            schedule = new { mode = "interval", intervalMinutes = 720 }
         });
         await ExpectStatus(response, HttpStatusCode.OK);
 
@@ -324,8 +324,9 @@ public class ApiEndpointTests
 
         var parsed = await ExpectStatus(await client.PostAsync("/api/books/parse", EmptyJson()), HttpStatusCode.OK);
         Assert.Equal(1, parsed.GetProperty("books").GetArrayLength());
-        var books = await client.GetFromJsonAsync<JsonElement>("/api/books");
-        Assert.Equal(1, books.GetArrayLength());
+        var library = await client.GetFromJsonAsync<JsonElement>("/api/books");
+        Assert.Equal(1, library.GetProperty("books").GetArrayLength());
+        Assert.Equal(parsed.GetProperty("coverToken").GetString(), library.GetProperty("coverToken").GetString());
     }
 
     [Fact]
@@ -354,18 +355,18 @@ public class ApiEndpointTests
         return text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone();
     }
 
-    private static async Task<JsonElement> WaitForFinish(HttpClient client)
+    private static async Task<JsonElement> WaitForFinish(HttpClient client, string path = "/api/sort/progress")
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true)
         {
-            var status = await client.GetFromJsonAsync<JsonElement>("/api/sort/progress");
+            var status = await client.GetFromJsonAsync<JsonElement>(path);
             if (status.GetProperty("state").GetString() == "finished")
             {
                 return status;
             }
 
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the sort to finish.");
+            Assert.True(DateTime.UtcNow < deadline, $"Timed out waiting for {path} to finish.");
             await Task.Delay(20);
         }
     }
@@ -445,6 +446,317 @@ public class ApiEndpointTests
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/settings");
         request.Headers.Host = "nas.local";
         await ExpectStatus(await client.SendAsync(request), HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Settings_say_everything_the_page_needs_and_a_part_of_the_schedule_can_be_changed()
+    {
+        using var workspace = new TempWorkspace();
+        await using var app = new ApiFactory(new ServerConfig { Edition = AppEdition.Server });
+        using var client = app.CreateClient();
+
+        var settings = await client.GetFromJsonAsync<JsonElement>("/api/settings");
+        Assert.True(settings.GetProperty("canBrowse").GetBoolean());
+        Assert.Equal(AppInfo.Version, settings.GetProperty("version").GetString());
+        Assert.Equal("""{"mode":"off","intervalMinutes":1440,"time":"03:00","day":"sunday"}""", settings.GetProperty("schedule").GetRawText());
+        Assert.Equal("bookNumber", settings.GetProperty("folderLayout").GetString());
+        Assert.False(settings.GetProperty("copyCovers").GetBoolean());
+        Assert.False(settings.GetProperty("writeDetails").GetBoolean());
+        Assert.True(settings.GetProperty("checkForUpdates").GetBoolean());
+
+        var response = await client.PutAsJsonAsync("/api/settings", new
+        {
+            csvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"),
+            sourcePath = workspace.Source,
+            destinationPath = workspace.Destination,
+            folderLayout = "seriesTitle",
+            copyCovers = true,
+            writeDetails = true,
+            checkForUpdates = false,
+            schedule = new { mode = "weekly", day = "fri" }
+        });
+
+        settings = await ExpectStatus(response, HttpStatusCode.OK);
+        Assert.Equal("""{"mode":"weekly","intervalMinutes":1440,"time":"03:00","day":"friday"}""", settings.GetProperty("schedule").GetRawText());
+        Assert.Equal("seriesTitle", settings.GetProperty("folderLayout").GetString());
+        Assert.True(settings.GetProperty("copyCovers").GetBoolean());
+
+        var schedule = await client.GetFromJsonAsync<JsonElement>("/api/schedule");
+        Assert.Equal("weekly", schedule.GetProperty("mode").GetString());
+        Assert.Equal("friday", schedule.GetProperty("day").GetString());
+        Assert.NotEqual(JsonValueKind.Null, schedule.GetProperty("nextRunUtc").ValueKind);
+        Assert.NotEmpty(schedule.GetProperty("timeZone").GetString()!);
+        Assert.Equal(JsonValueKind.Null, schedule.GetProperty("watch").ValueKind);
+
+        await ExpectStatus(await client.PutAsJsonAsync("/api/settings", new { schedule = new { mode = "changes" } }), HttpStatusCode.OK);
+        await TestBackend.WaitUntil(() =>
+        {
+            schedule = client.GetFromJsonAsync<JsonElement>("/api/schedule").GetAwaiter().GetResult();
+            return schedule.GetProperty("watch").GetProperty("lastCheckedUtc").ValueKind != JsonValueKind.Null;
+        }, "the first look");
+        Assert.Equal("waiting", schedule.GetProperty("watch").GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, schedule.GetProperty("nextRunUtc").ValueKind);
+
+        var body = await ExpectStatus(await client.PutAsJsonAsync("/api/settings", new { folderLayout = "flat" }), HttpStatusCode.BadRequest);
+        Assert.Equal("folderLayout", body.GetProperty("field").GetString());
+    }
+
+    [Fact]
+    public async Task A_preview_says_what_a_sort_would_do_until_one_has_done_it()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var destination = Path.Combine(workspace.Root, "not-yet");
+        await using var app = new ApiFactory(new ServerConfig());
+        using var client = app.CreateClient();
+        await ExpectStatus(await client.PutAsJsonAsync("/api/settings", new
+        {
+            csvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit", "Dune,Herbert,dune"),
+            sourcePath = workspace.Source,
+            destinationPath = destination
+        }), HttpStatusCode.OK);
+
+        Assert.Equal("idle", (await client.GetFromJsonAsync<JsonElement>("/api/sort/preview")).GetProperty("state").GetString());
+        await ExpectStatus(await client.PostAsync("/api/sort/preview/cancel", EmptyJson()), HttpStatusCode.BadRequest);
+
+        var started = await ExpectStatus(await client.PostAsync("/api/sort/preview", EmptyJson()), HttpStatusCode.Accepted);
+        Assert.NotEqual("idle", started.GetProperty("state").GetString());
+        var preview = await WaitForFinish(client, "/api/sort/preview");
+
+        Assert.Equal(1, preview.GetProperty("counts").GetProperty("new").GetInt32());
+        Assert.Equal(1, preview.GetProperty("counts").GetProperty("notFound").GetInt32());
+        Assert.Equal(5, preview.GetProperty("bytesToCopy").GetInt64());
+        Assert.Equal(2, preview.GetProperty("items").GetArrayLength());
+        Assert.Equal("new", preview.GetProperty("items")[0].GetProperty("action").GetString());
+        Assert.Equal(1, preview.GetProperty("problemCount").GetInt32());
+        Assert.False(preview.GetProperty("isStale").GetBoolean());
+        Assert.False(Directory.Exists(destination));
+        Assert.Empty((await client.GetFromJsonAsync<JsonElement>("/api/history")).GetProperty("runs").EnumerateArray());
+
+        await ExpectStatus(await client.PostAsJsonAsync("/api/sort/start", new { createDestination = true }), HttpStatusCode.Accepted);
+        await WaitForFinish(client);
+        preview = await client.GetFromJsonAsync<JsonElement>("/api/sort/preview");
+        Assert.True(preview.GetProperty("isStale").GetBoolean());
+
+        var run = (await client.GetFromJsonAsync<JsonElement>("/api/history")).GetProperty("runs")[0];
+        Assert.Equal("manual", run.GetProperty("trigger").GetString());
+        Assert.Equal(1, run.GetProperty("counts").GetProperty("new").GetInt32());
+        Assert.Equal("notFound", run.GetProperty("problems")[0].GetProperty("kind").GetString());
+        Assert.Equal(0, run.GetProperty("repeats").GetInt32());
+
+        using var clear = new HttpRequestMessage(HttpMethod.Delete, "/api/history") { Content = EmptyJson() };
+        Assert.Equal(0, (await ExpectStatus(await client.SendAsync(clear), HttpStatusCode.OK)).GetProperty("runs").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task A_preview_is_refused_during_a_sort_and_when_there_is_nothing_to_look_at()
+    {
+        using var workspace = new TempWorkspace();
+        await using (var app = new ApiFactory(new ServerConfig()))
+        {
+            using var client = app.CreateClient();
+            var body = await ExpectStatus(await client.PostAsync("/api/sort/preview", EmptyJson()), HttpStatusCode.BadRequest);
+            Assert.Equal("csvPath", body.GetProperty("field").GetString());
+            Assert.Equal("notSet", body.GetProperty("code").GetString());
+        }
+
+        await using (var app = new ApiFactory(Locked(workspace, workspace.WriteLargeLibrary(200))))
+        {
+            using var client = app.CreateClient();
+            await ExpectStatus(await client.PutAsJsonAsync("/api/settings", new { copySpeed = "gentle" }), HttpStatusCode.OK);
+            await ExpectStatus(await client.PostAsync("/api/sort/start", EmptyJson()), HttpStatusCode.Accepted);
+            var body = await ExpectStatus(await client.PostAsync("/api/sort/preview", EmptyJson()), HttpStatusCode.Conflict);
+            Assert.Equal("alreadyRunning", body.GetProperty("code").GetString());
+            await client.PostAsync("/api/sort/cancel", EmptyJson());
+        }
+    }
+
+    [Fact]
+    public async Task The_librarys_files_and_covers_come_from_the_source_folder()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        workspace.WriteSourceFile("the-hobbit.jpg", "picture");
+        workspace.WriteSourceFile("secret.txt", "not a picture");
+        var csv = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit", "Dune,Herbert,dune");
+        await using var app = new ApiFactory(Locked(workspace, csv));
+        using var client = app.CreateClient();
+
+        Assert.Equal(0, (await client.GetFromJsonAsync<JsonElement>("/api/books/files")).GetProperty("count").GetInt32());
+        var parsed = await ExpectStatus(await client.PostAsync("/api/books/parse", EmptyJson()), HttpStatusCode.OK);
+        var token = parsed.GetProperty("coverToken").GetString();
+
+        var files = await client.GetFromJsonAsync<JsonElement>("/api/books/files");
+        Assert.Equal([true, false], files.GetProperty("inSource").EnumerateArray().Select(found => found.GetBoolean()));
+        Assert.Equal(2, files.GetProperty("count").GetInt32());
+        Assert.Equal(token, files.GetProperty("coverToken").GetString());
+
+        var cover = await client.GetAsync($"/api/books/cover?index=0&v={token}");
+        Assert.Equal(HttpStatusCode.OK, cover.StatusCode);
+        Assert.Equal("picture", await cover.Content.ReadAsStringAsync());
+        Assert.Equal("image/jpeg", cover.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("nosniff", cover.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.Equal("max-age=3600, private", cover.Headers.CacheControl!.ToString());
+
+        foreach (var query in new[] { $"index=1&v={token}", $"index=9&v={token}", $"index=-1&v={token}", "index=0&v=old", "" })
+        {
+            await ExpectStatus(await client.GetAsync($"/api/books/cover?{query}"), HttpStatusCode.NotFound);
+        }
+
+        // Read again, the same place may hold another book, so its covers have another address.
+        parsed = await ExpectStatus(await client.PostAsync("/api/books/parse", EmptyJson()), HttpStatusCode.OK);
+        Assert.NotEqual(token, parsed.GetProperty("coverToken").GetString());
+    }
+
+    [Fact]
+    public async Task The_servers_folders_can_be_looked_through_by_name()
+    {
+        using var workspace = new TempWorkspace();
+        foreach (var name in new[] { "Disc 10", "disc 2", "Åse", ".hidden" })
+        {
+            Directory.CreateDirectory(Path.Combine(workspace.Source, name));
+        }
+
+        workspace.WriteSourceFile("books.CSV");
+        workspace.WriteSourceFile("books.json");
+        workspace.WriteSourceFile("private.txt");
+        await using var app = new ApiFactory(new ServerConfig());
+        using var client = app.CreateClient();
+        var at = "/api/browse?path=" + Uri.EscapeDataString(workspace.Source);
+
+        var folder = await client.GetFromJsonAsync<JsonElement>(at + "&files=export");
+        Assert.Equal(workspace.Source, folder.GetProperty("path").GetString());
+        Assert.Equal(workspace.Root, folder.GetProperty("parent").GetString());
+        Assert.False(folder.GetProperty("truncated").GetBoolean());
+        Assert.Equal(["Åse", "disc 2", "Disc 10", "books.CSV", "books.json"], Names(folder));
+        Assert.Equal("folder", folder.GetProperty("entries")[0].GetProperty("kind").GetString());
+        Assert.Equal("file", folder.GetProperty("entries")[4].GetProperty("kind").GetString());
+        Assert.Equal(Path.Combine(workspace.Source, "disc 2"), folder.GetProperty("entries")[1].GetProperty("path").GetString());
+
+        Assert.Equal(["Åse", "disc 2", "Disc 10"], Names(await client.GetFromJsonAsync<JsonElement>(at)));
+
+        var home = await client.GetFromJsonAsync<JsonElement>("/api/browse");
+        Assert.Contains(home.GetProperty("path").GetString(), home.GetProperty("roots").EnumerateArray().Select(root => root.GetString()));
+
+        foreach (var path in new[] { "relative/folder", Path.Combine(workspace.Root, "missing"), Path.Combine(workspace.Source, "books.json") })
+        {
+            var body = await ExpectStatus(await client.GetAsync("/api/browse?path=" + Uri.EscapeDataString(path)), HttpStatusCode.BadRequest);
+            Assert.Contains(path, body.GetProperty("error").GetString());
+        }
+
+        static string[] Names(JsonElement folder) =>
+            folder.GetProperty("entries").EnumerateArray().Select(entry => entry.GetProperty("name").GetString()!).ToArray();
+    }
+
+    [Fact]
+    public async Task A_folder_with_a_great_many_others_is_cut_short()
+    {
+        using var workspace = new TempWorkspace();
+        for (var i = 0; i < FolderBrowser.MaxEntries + 1; i++)
+        {
+            Directory.CreateDirectory(Path.Combine(workspace.Source, $"{i}"));
+        }
+
+        await using var app = new ApiFactory(new ServerConfig());
+        using var client = app.CreateClient();
+        var folder = await client.GetFromJsonAsync<JsonElement>("/api/browse?path=" + Uri.EscapeDataString(workspace.Source));
+
+        Assert.True(folder.GetProperty("truncated").GetBoolean());
+        Assert.Equal(FolderBrowser.MaxEntries, folder.GetProperty("entries").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Folders_cannot_be_looked_through_when_the_server_sets_them_or_for_another_site()
+    {
+        await using (var app = new ApiFactory(new ServerConfig { SourcePath = "/books" }))
+        {
+            using var client = app.CreateClient();
+            Assert.False((await client.GetFromJsonAsync<JsonElement>("/api/settings")).GetProperty("canBrowse").GetBoolean());
+            var body = await ExpectStatus(await client.GetAsync("/api/browse"), HttpStatusCode.Forbidden);
+            Assert.Equal("browseDisabled", body.GetProperty("code").GetString());
+        }
+
+        await using (var app = new ApiFactory(new ServerConfig()))
+        {
+            using var client = app.CreateClient();
+            using var image = new HttpRequestMessage(HttpMethod.Get, "/api/browse?path=%5C%5Cevil.example%5Cshare");
+            image.Headers.Add("Sec-Fetch-Site", "cross-site");
+            await ExpectStatus(await client.SendAsync(image), HttpStatusCode.Forbidden);
+
+            // The desktop window's page is from a file, which a browser calls another site as well.
+            using var window = new HttpRequestMessage(HttpMethod.Get, "/api/browse");
+            window.Headers.Add("Sec-Fetch-Site", "cross-site");
+            window.Headers.Add("Origin", "file://");
+            await ExpectStatus(await client.SendAsync(window), HttpStatusCode.OK);
+        }
+    }
+
+    [Fact]
+    public async Task With_a_password_set_nothing_but_the_health_check_answers_without_it()
+    {
+        await using var app = new ApiFactory(new ServerConfig { Username = "reader", Password = "pass:wörd", BindUrl = "http://0.0.0.0:5123" });
+        using var client = app.CreateClient();
+
+        Assert.Equal("ok", (await client.GetFromJsonAsync<JsonElement>("/api/health")).GetProperty("status").GetString());
+        foreach (var path in new[] { "/api/settings", "/api/openapi.json", "/api/healthy", "/", "/index.html" })
+        {
+            var refused = await client.GetAsync(path);
+            await ExpectStatus(refused, HttpStatusCode.Unauthorized);
+            Assert.Equal("Basic", Assert.Single(refused.Headers.WwwAuthenticate).Scheme);
+        }
+
+        await ExpectStatus(await client.PostAsync("/api/health", EmptyJson()), HttpStatusCode.Unauthorized);
+        foreach (var header in new[] { Basic("reader:wrong"), Basic("admin:pass:wörd"), Basic("reader"), "Basic ???", "Bearer abc" })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Get(header)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await Get(Basic("reader:pass:wörd"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Get(Basic("reader:pass:wörd").Replace("Basic", "basic"))).StatusCode);
+
+        Task<HttpResponseMessage> Get(string authorization)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, "/api/settings");
+            request.Headers.TryAddWithoutValidation("Authorization", authorization);
+            return client.SendAsync(request);
+        }
+
+        static string Basic(string credentials) => "Basic " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(credentials));
+    }
+
+    [Fact]
+    public async Task The_update_status_says_which_copy_this_is()
+    {
+        await using var app = new ApiFactory(new ServerConfig { Edition = AppEdition.Docker, CheckForUpdates = false });
+        using var client = app.CreateClient();
+
+        var status = await client.GetFromJsonAsync<JsonElement>("/api/update");
+
+        Assert.Equal("docker", status.GetProperty("edition").GetString());
+        Assert.Equal("docker compose pull && docker compose up -d", status.GetProperty("howTo").GetString());
+        Assert.False(status.GetProperty("enabled").GetBoolean());
+        Assert.False(status.GetProperty("updateAvailable").GetBoolean());
+        Assert.Equal(AppInfo.Version, status.GetProperty("currentVersion").GetString());
+
+        // This is a development build, which never asks anyone, so the check needs no internet.
+        var checkedNow = await ExpectStatus(await client.PostAsync("/api/update/check", EmptyJson()), HttpStatusCode.OK);
+        Assert.Contains("not built from a release", checkedNow.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task The_api_describes_itself()
+    {
+        await using var app = new ApiFactory(new ServerConfig());
+        using var client = app.CreateClient();
+
+        var description = await client.GetFromJsonAsync<JsonElement>("/api/openapi.json");
+
+        var operations = description.GetProperty("paths").EnumerateObject()
+            .SelectMany(path => path.Value.EnumerateObject().Select(operation => (Name: $"{operation.Name} {path.Name}", operation.Value)))
+            .ToList();
+        Assert.Equal(19, operations.Count);
+        Assert.All(operations, operation => Assert.False(string.IsNullOrWhiteSpace(operation.Value.GetProperty("summary").GetString()), operation.Name));
+        Assert.Equal("OpenAudible Book Organizer", description.GetProperty("info").GetProperty("title").GetString());
     }
 
     /// <summary>A POST with no body, sent as JSON the way the page sends it.</summary>

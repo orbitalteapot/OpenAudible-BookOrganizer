@@ -230,7 +230,7 @@ public class SortServiceTests
     }
 
     [Fact]
-    public async Task ParseBooks_reads_the_export_in_the_settings()
+    public async Task ReadAsync_reads_the_export_in_the_settings()
     {
         using var workspace = new TempWorkspace();
         var firstCsv = workspace.WriteCsv("Book One,Author,book-one");
@@ -238,27 +238,27 @@ public class SortServiceTests
         using var backend = new TestBackend(new ServerConfig());
 
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CsvPath = firstCsv }, out _));
-        await backend.Sort.ParseBooks();
-        Assert.Equal("Book One", backend.Sort.GetBooks()[0].Title);
+        await backend.Library.ReadAsync();
+        Assert.Equal("Book One", backend.Library.Shown.Books[0].Title);
 
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CsvPath = secondCsv }, out _));
-        await backend.Sort.ParseBooks();
-        Assert.Equal("Book Two", backend.Sort.GetBooks()[0].Title);
+        await backend.Library.ReadAsync();
+        Assert.Equal("Book Two", backend.Library.Shown.Books[0].Title);
     }
 
     [Fact]
-    public async Task ParseBooks_without_an_export_says_which_setting_is_missing()
+    public async Task ReadAsync_without_an_export_says_which_setting_is_missing()
     {
         using var backend = new TestBackend(new ServerConfig());
 
-        var ex = await Assert.ThrowsAsync<SortPathException>(() => backend.Sort.ParseBooks());
+        var ex = await Assert.ThrowsAsync<SortPathException>(() => backend.Library.ReadAsync());
 
         Assert.Equal(SortPathField.Csv, ex.Problem.Field);
         Assert.Equal(SortPathProblemCode.NotSet, ex.Problem.Code);
     }
 
     [Fact]
-    public async Task ParseBooks_is_allowed_while_a_sort_runs_and_the_run_keeps_its_own_list()
+    public async Task ReadAsync_is_allowed_while_a_sort_runs_and_the_run_keeps_its_own_list()
     {
         using var workspace = new TempWorkspace();
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(100));
@@ -266,9 +266,9 @@ public class SortServiceTests
         Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, new SortOptions { MaxParallelism = 1 }, out var run));
         await TestBackend.WaitUntil(() => backend.Sort.GetStatus().CurrentBook > 0, "the first book");
 
-        var parsed = await backend.Sort.ParseBooks();
+        var parsed = await backend.Library.ReadAsync();
 
-        Assert.Equal(100, parsed.Books.Count);
+        Assert.Equal(100, parsed.Library.Books.Count);
         Assert.Equal(100, (await run).TotalBooks);
     }
 
@@ -284,7 +284,7 @@ public class SortServiceTests
 
         Assert.True(backend.Settings.TryUpdate(
             new AppSettingsPatch { CsvPath = loadedCsv, SourcePath = workspace.Source, DestinationPath = workspace.Destination }, out _));
-        await backend.Sort.ParseBooks();
+        await backend.Library.ReadAsync();
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CsvPath = chosenCsv }, out _));
 
         Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var run));
@@ -304,7 +304,7 @@ public class SortServiceTests
         // changes at all, so "same path" cannot be taken to mean "same library".
         var csv = workspace.WriteCsv("Book One,Author,book-one");
         using var backend = TestBackend.LockedTo(workspace, csv);
-        await backend.Sort.ParseBooks();
+        await backend.Library.ReadAsync();
 
         await OverwriteCsv(csv, "Book One,Author,book-one", "Book Two,Author,book-two");
 
@@ -320,15 +320,15 @@ public class SortServiceTests
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("book-one.m4b");
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("Book One,Author,book-one"));
-        await backend.Sort.ParseBooks();
-        var loaded = backend.Sort.GetBooks();
+        await backend.Library.ReadAsync();
+        var loaded = backend.Library.Shown.Books;
 
         Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var run));
         await run;
 
         // Same instance, not merely equal: an untouched file must not be read again, and the
         // library on screen must not be swapped out underneath the person looking at it.
-        Assert.Same(loaded, backend.Sort.GetBooks());
+        Assert.Same(loaded, backend.Library.Shown.Books);
     }
 
     [Fact]
@@ -339,8 +339,8 @@ public class SortServiceTests
         workspace.WriteSourceFile("book-two.m4b");
         var csv = workspace.WriteCsv("Book One,Author,book-one", "Book Two,Author,book-two");
         using var backend = TestBackend.LockedTo(workspace, csv);
-        await backend.Sort.ParseBooks();
-        Assert.Equal(2, backend.Sort.GetBooks().Count);
+        await backend.Library.ReadAsync();
+        Assert.Equal(2, backend.Library.Shown.Books.Count);
 
         await OverwriteCsv(csv, "Book Two,Author,book-two");
 
@@ -376,5 +376,116 @@ public class SortServiceTests
         await Task.Delay(20);
         await File.WriteAllTextAsync(path, "Title,Author,File name\n" + string.Join("\n", rows) + "\n");
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+    }
+
+    [Fact]
+    public async Task Starting_a_sort_stops_a_preview_and_waits_for_it()
+    {
+        using var workspace = new TempWorkspace();
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200));
+
+        Assert.True(backend.Sort.TryStartPreview());
+        Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var run));
+        var finished = await run;
+
+        Assert.Null(finished.Error);
+        Assert.Equal(200, finished.Counts.New);
+        var preview = backend.Preview.GetStatus();
+        Assert.Equal(RunState.Finished, preview.State);
+        Assert.True(preview.IsCanceled || preview.IsStale);
+    }
+
+    [Fact]
+    public async Task A_new_preview_replaces_the_one_before_it_and_goes_stale_with_the_settings_and_the_export()
+    {
+        using var workspace = new TempWorkspace();
+        var csv = workspace.WriteLargeLibrary(50, bytesPerBook: 10);
+        using var backend = new TestBackend(new ServerConfig());
+        Assert.True(backend.Settings.TryUpdate(
+            new AppSettingsPatch { CsvPath = csv, SourcePath = workspace.Source, DestinationPath = workspace.Destination }, out _));
+
+        Assert.True(backend.Sort.TryStartPreview());
+        Assert.True(backend.Sort.TryStartPreview());
+        await Finished();
+        Assert.False(backend.Preview.GetStatus().IsCanceled);
+        Assert.Equal(50, backend.Preview.GetStatus().Items.Count);
+        Assert.False(backend.Preview.GetStatus().IsStale);
+
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
+        Assert.False(backend.Preview.GetStatus().IsStale);
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { FolderLayout = "authorTitle" }, out _));
+        Assert.True(backend.Preview.GetStatus().IsStale);
+
+        Assert.True(backend.Sort.TryStartPreview());
+        await Finished();
+        Assert.False(backend.Preview.GetStatus().IsStale);
+        Assert.Contains(backend.Preview.GetStatus().Items, item => item.To == "Author/Book 7");
+        File.AppendAllText(csv, "Book 50,Author,book-50\n");
+        Assert.True(backend.Preview.GetStatus().IsStale);
+        Assert.Empty(workspace.DestinationFiles());
+
+        Task Finished() => TestBackend.WaitUntil(() => backend.Preview.GetStatus().State == RunState.Finished, "the preview");
+    }
+
+    [Fact]
+    public async Task A_preview_can_be_stopped()
+    {
+        using var workspace = new TempWorkspace();
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(300, bytesPerBook: 10));
+
+        Assert.True(backend.Sort.TryStartPreview());
+        if (backend.Preview.Cancel())
+        {
+            await TestBackend.WaitUntil(() => backend.Preview.GetStatus().State == RunState.Finished, "the preview to stop");
+            Assert.True(backend.Preview.GetStatus().IsCanceled);
+            Assert.Empty(backend.Preview.GetStatus().Items);
+        }
+
+        Assert.False(backend.Preview.Cancel());
+        Assert.False(backend.Preview.GetStatus().IsStale);
+    }
+
+    [Fact]
+    public async Task A_destination_another_program_is_sorting_into_fails_the_run_with_a_code_of_its_own()
+    {
+        using var workspace = new TempWorkspace();
+        var csv = workspace.WriteLargeLibrary(100);
+        using var first = TestBackend.LockedTo(workspace, csv);
+        using var second = TestBackend.LockedTo(workspace, csv);
+        Assert.True(first.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default with { MaxParallelism = 1 }, out var running));
+        await TestBackend.WaitUntil(() => first.Sort.GetStatus().CurrentBook > 0, "the first sort to be under way");
+
+        Assert.True(second.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var refused));
+
+        Assert.Equal(RunErrors.DestinationBusy, (await refused).ErrorCode);
+        Assert.NotNull((await refused).Error);
+        first.Sort.CancelSort();
+        await running;
+    }
+
+    [Fact]
+    public async Task A_sort_does_what_the_settings_say_about_folders_covers_and_details()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        workspace.WriteSourceFile("the-hobbit.jpg", "picture");
+        using var backend = new TestBackend(new ServerConfig());
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch
+        {
+            CsvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"),
+            SourcePath = workspace.Source,
+            DestinationPath = workspace.Destination,
+            FolderLayout = "authorTitle",
+            CopyCovers = true,
+            WriteDetails = true
+        }, out _));
+
+        Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, backend.Settings.SortOptionsFor(createDestination: false), out var run));
+        await run;
+
+        var files = workspace.DestinationFiles();
+        Assert.Contains("Tolkien/The Hobbit/The Hobbit.m4b", files);
+        Assert.Contains("Tolkien/The Hobbit/The Hobbit.jpg", files);
+        Assert.Contains("Tolkien/The Hobbit/The Hobbit.opf", files);
     }
 }

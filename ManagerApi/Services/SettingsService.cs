@@ -33,7 +33,7 @@ public sealed class SettingsService
         _schedule = state.Schedule;
     }
 
-    /// <summary>Raised after a change is saved, so automatic sorting can pick up a new interval now.</summary>
+    /// <summary>Raised after a change is saved, so automatic sorting can pick up a new schedule now.</summary>
     public event EventHandler? Changed;
 
     public ServerConfig Config => _config;
@@ -66,8 +66,8 @@ public sealed class SettingsService
         [.. _config.Warnings, .. new[] { _store.LoadWarning, SaveWarning }.OfType<string>()];
 
     /// <summary>
-    /// The settings in force: the saved ones, with the paths and the interval replaced by the
-    /// environment's wherever it sets them, and the environment's update check until one is picked.
+    /// The settings in force: the saved ones, with the paths and the schedule replaced by the
+    /// environment's wherever it sets them, and the environment's defaults for what nobody has picked yet.
     /// </summary>
     public AppSettings Effective
     {
@@ -102,6 +102,9 @@ public sealed class SettingsService
         return new SortOptions
         {
             ComparisonMode = comparisonMode ?? settings.ComparisonMode!.Value,
+            Layout = settings.FolderLayout!.Value,
+            CopyCovers = settings.CopyCovers!.Value,
+            WriteDetails = settings.WriteDetails!.Value,
             MaxParallelism = SortOptions.ParallelismFor(settings.CopySpeed, _config.NormalParallelism),
 
             // Paths set by the server are container mounts: a missing destination is a mount that was
@@ -123,9 +126,8 @@ public sealed class SettingsService
                 return false;
             }
 
-            var schedule = Overlay(_saved).ScheduleIntervalMinutes is null && Overlay(next).ScheduleIntervalMinutes is not null
-                ? _schedule with { EnabledAtUtc = _time.GetUtcNow().UtcDateTime }
-                : _schedule;
+            var condition = Overlay(next).Schedule.Condition;
+            var schedule = Overlay(_saved).Schedule.Condition == condition ? _schedule : Armed(condition);
 
             // Kept only once it is on disk: a change that is reported as saved but gone after a
             // restart is worse than one that is refused with the reason.
@@ -141,6 +143,60 @@ public sealed class SettingsService
 
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
+    }
+
+    /// <summary>
+    /// Arms the schedule in force unless it already is: on the first start with one the environment sets,
+    /// or one it has changed since. The same one as before is left alone, so restarting a container does
+    /// not put off its next sort.
+    /// </summary>
+    public void EnsureArmed()
+    {
+        lock (_lock)
+        {
+            var condition = Overlay(_saved).Schedule.Condition;
+            if (_schedule.ArmedAtUtc is not null && _schedule.ArmedCondition == condition)
+            {
+                return;
+            }
+
+            // A version that did not note the condition has only ever been told by the page, where it
+            // recorded when: that is this schedule.
+            var isFromOlderVersion = _schedule is { ArmedAtUtc: not null, ArmedCondition: null } && !_config.ScheduleLocked;
+            _schedule = isFromOlderVersion ? _schedule with { ArmedCondition = condition } : Armed(condition);
+            TrySave(_saved, _schedule);
+        }
+    }
+
+    /// <summary>
+    /// The history with a new schedule set now. Attempts made under the one before are forgotten, or a
+    /// failed one would have the new schedule retry it, and so sort soon after being chosen.
+    /// </summary>
+    private ScheduleState Armed(string condition) => _schedule with
+    {
+        ArmedAtUtc = _time.GetUtcNow().UtcDateTime,
+        ArmedCondition = condition,
+        LastAttemptUtc = null,
+        Baseline = null
+    };
+
+    /// <summary>
+    /// Records a run that sorted the library, whoever started it: the next interval counts from it, and
+    /// what the folders held just before it is no longer new.
+    /// </summary>
+    /// <param name="startedUtc">When the run started.</param>
+    /// <param name="armedAtUtc">
+    /// <see cref="ScheduleState.ArmedAtUtc"/> as it was then. When the schedule was set anew during the
+    /// run, <paramref name="seen"/> is older than what it starts from, and is left out.
+    /// </param>
+    /// <param name="seen">What the folders held before the run, or null when that is not being watched.</param>
+    public void RecordSorted(DateTime startedUtc, DateTime? armedAtUtc, LibraryFingerprint? seen)
+    {
+        UpdateSchedule(state => state with
+        {
+            LastSuccessUtc = state.LastSuccessUtc > startedUtc ? state.LastSuccessUtc : startedUtc,
+            Baseline = seen is not null && state.ArmedAtUtc == armedAtUtc ? seen : state.Baseline
+        });
     }
 
     /// <summary>
@@ -170,20 +226,30 @@ public sealed class SettingsService
             return lockedPath;
         }
 
-        if (patch.HasScheduleIntervalMinutes && patch.ScheduleIntervalMinutes != current.ScheduleIntervalMinutes)
+        if (patch.CheckForUpdates is { } check && _config.CheckForUpdates is { } fixedCheck && check != fixedCheck)
         {
-            if (_config.ScheduleLocked)
+            return new SettingsError(
+                $"Looking for new releases is set by the server's {ServerConfig.UpdatesVariable} setting and cannot be changed here.",
+                "checkForUpdates");
+        }
+
+        if (CheckSchedule(patch.Schedule, current.Schedule, out var schedule) is { } scheduleError)
+        {
+            return scheduleError;
+        }
+
+        var layout = _saved.FolderLayout;
+        if (patch.FolderLayout is not null)
+        {
+            // Blank is refused here, where the environment takes it as "the default": a page that sends
+            // nothing readable must not quietly have the whole library moved.
+            if (string.IsNullOrWhiteSpace(patch.FolderLayout) || !SortOptions.TryParseFolderLayout(patch.FolderLayout, out var picked))
             {
-                return new SettingsError(
-                    $"Automatic sorting is set by the server's {ServerConfig.ScheduleVariable} setting and cannot be changed here.",
-                    "scheduleIntervalMinutes");
+                var known = string.Join(", ", Enum.GetValues<FolderLayout>().Select(value => $"\"{SortOptions.ToWireValue(value)}\""));
+                return new SettingsError($"Unknown folder layout \"{patch.FolderLayout}\". Use one of {known}.", "folderLayout");
             }
 
-            if (patch.ScheduleIntervalMinutes is { } minutes && !SortSchedule.IsValidInterval(minutes))
-            {
-                return new SettingsError(
-                    $"Sort at most every {SortSchedule.MinimumIntervalMinutes} minutes.", "scheduleIntervalMinutes");
-            }
+            layout = picked;
         }
 
         var comparisonMode = _saved.ComparisonMode;
@@ -209,16 +275,58 @@ public sealed class SettingsService
             CsvPath = _config.PathsLocked ? _saved.CsvPath : Cleared(patch.CsvPath, _saved.CsvPath),
             SourcePath = _config.PathsLocked ? _saved.SourcePath : Cleared(patch.SourcePath, _saved.SourcePath),
             DestinationPath = _config.PathsLocked ? _saved.DestinationPath : Cleared(patch.DestinationPath, _saved.DestinationPath),
+            FolderLayout = layout,
             ComparisonMode = comparisonMode,
             CopySpeed = copySpeed,
-            ScheduleIntervalMinutes = patch.HasScheduleIntervalMinutes && !_config.ScheduleLocked
-                ? patch.ScheduleIntervalMinutes
-                : _saved.ScheduleIntervalMinutes,
+            CopyCovers = patch.CopyCovers ?? _saved.CopyCovers,
+            WriteDetails = patch.WriteDetails ?? _saved.WriteDetails,
+            Schedule = _config.ScheduleLocked ? _saved.Schedule : schedule,
+            CheckForUpdates = _config.CheckForUpdates is null ? patch.CheckForUpdates ?? _saved.CheckForUpdates : _saved.CheckForUpdates,
             KeepRunningInBackground = patch.KeepRunningInBackground ?? _saved.KeepRunningInBackground,
             OpenAtLogin = patch.OpenAtLogin ?? _saved.OpenAtLogin
         };
 
         return CheckPaths(current, Overlay(next));
+    }
+
+    /// <summary>Reads a change to the schedule, or says why it is refused.</summary>
+    /// <param name="next">The schedule with the change made.</param>
+    private SettingsError? CheckSchedule(SchedulePatch? patch, SchedulePlan current, out SchedulePlan next)
+    {
+        next = current;
+        if (patch is null)
+        {
+            return null;
+        }
+
+        var (mode, time, day) = (current.Mode, current.Time, current.Day);
+        if (patch.Mode is not null && !SortSchedule.TryParseMode(patch.Mode, out mode))
+        {
+            var known = string.Join(", ", Enum.GetValues<ScheduleMode>().Select(value => $"\"{SortSchedule.Format(value)}\""));
+            return Refused($"Unknown schedule \"{patch.Mode}\". Use one of {known}.");
+        }
+
+        if (patch.IntervalMinutes is { } minutes && !SortSchedule.IsValidInterval(minutes))
+        {
+            return Refused($"Sort at most every {SortSchedule.MinimumIntervalMinutes} minutes.");
+        }
+
+        if (patch.Time is not null && !SortSchedule.TryParseTime(patch.Time, out time))
+        {
+            return Refused($"\"{patch.Time}\" is not a time of day. Use a 24-hour time such as \"03:00\".");
+        }
+
+        if (patch.Day is not null && !SortSchedule.TryParseDay(patch.Day, out day))
+        {
+            return Refused($"\"{patch.Day}\" is not a day of the week. Use a day such as \"sunday\".");
+        }
+
+        next = new SchedulePlan { Mode = mode, IntervalMinutes = patch.IntervalMinutes ?? current.IntervalMinutes, Time = time, Day = day };
+        return _config.ScheduleLocked && next != current
+            ? Refused($"Automatic sorting is set by the server's {_config.ScheduleVariable} setting and cannot be changed here.")
+            : null;
+
+        static SettingsError Refused(string message) => new(message, "schedule");
     }
 
     /// <summary>
@@ -230,7 +338,7 @@ public sealed class SettingsService
     ///
     /// While automatic sorting is on, the paths must also work right now — including a destination
     /// that exists and can be written, because an unattended run never creates it. That is only
-    /// checked when the paths or the interval change: an unplugged drive should not stop someone
+    /// checked when the paths or the schedule change: an unplugged drive should not stop someone
     /// changing the copy speed.
     /// </summary>
     private SettingsError? CheckPaths(AppSettings current, AppSettings next)
@@ -239,18 +347,18 @@ public sealed class SettingsService
         var destinationChanged = !SettingText.Same(current.DestinationPath, next.DestinationPath);
         if ((sourceChanged || destinationChanged) &&
             SortPathValidator.InspectDestination(next.SourcePath, next.DestinationPath) is
-                { Code: SortPathProblemCode.DestinationInsideSource } overlap)
+            { Code: SortPathProblemCode.DestinationInsideSource } overlap)
         {
             return OverlapError(overlap, sourceChanged, destinationChanged, next);
         }
 
-        var pathsOrIntervalChanged =
+        var pathsOrScheduleChanged =
             !SettingText.Same(current.CsvPath, next.CsvPath) ||
             sourceChanged ||
             destinationChanged ||
-            current.ScheduleIntervalMinutes != next.ScheduleIntervalMinutes;
+            current.Schedule.Condition != next.Schedule.Condition;
 
-        if (next.ScheduleIntervalMinutes is null || !pathsOrIntervalChanged)
+        if (!next.Schedule.IsOn || !pathsOrScheduleChanged)
         {
             return null;
         }
@@ -320,7 +428,7 @@ public sealed class SettingsService
         }
 
         return new SettingsError(
-            $"This path is set by the server's {ServerConfig.VariableFor(field)} setting and cannot be changed here.",
+            $"This path is set by the server's {_config.SettingFor(field)} setting and cannot be changed here.",
             RunErrors.Field(field));
     }
 
@@ -337,11 +445,15 @@ public sealed class SettingsService
             };
         }
 
-        settings = settings with { ComparisonMode = saved.ComparisonMode ?? _config.DefaultComparisonMode };
-
-        return _config.ScheduleLocked
-            ? settings with { ScheduleIntervalMinutes = _config.ScheduleIntervalMinutes }
-            : settings;
+        return settings with
+        {
+            FolderLayout = saved.FolderLayout ?? _config.DefaultFolderLayout,
+            ComparisonMode = saved.ComparisonMode ?? _config.DefaultComparisonMode,
+            CopyCovers = saved.CopyCovers ?? _config.DefaultCopyCovers,
+            WriteDetails = saved.WriteDetails ?? _config.DefaultWriteDetails,
+            Schedule = _config.Schedule is { } plan ? saved.Schedule.WithConditionOf(plan) : saved.Schedule,
+            CheckForUpdates = _config.CheckForUpdates ?? saved.CheckForUpdates
+        };
     }
 
     private bool TrySave(AppSettings settings, ScheduleState schedule)

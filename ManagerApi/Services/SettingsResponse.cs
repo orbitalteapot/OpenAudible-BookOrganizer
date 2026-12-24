@@ -3,22 +3,30 @@ using AudioFileSorter.Model;
 namespace ManagerApi.Services;
 
 /// <summary>Which settings the server's environment fixes, so the page shows them read-only.</summary>
-public sealed record SettingsLocks(bool Paths, bool Schedule);
+public sealed record SettingsLocks(bool Paths, bool Schedule, bool CheckForUpdates);
 
 /// <summary>What GET and PUT /api/settings return: the settings in force, and what the page needs to explain them.</summary>
+/// <param name="CanBrowse">Whether the page may look through the server's folders to choose the paths (see <see cref="FolderBrowser"/>).</param>
+/// <param name="Version">This program's version (see <see cref="AppInfo.Version"/>).</param>
 public sealed record SettingsResponse(
     string? CsvPath,
     string? SourcePath,
     string? DestinationPath,
+    string FolderLayout,
     string ComparisonMode,
     string CopySpeed,
-    int? ScheduleIntervalMinutes,
+    bool CopyCovers,
+    bool WriteDetails,
+    ScheduleSettings Schedule,
+    bool CheckForUpdates,
     bool KeepRunningInBackground,
     bool OpenAtLogin,
     SettingsLocks Locks,
     PathStatus PathStatus,
     PathMessages PathMessages,
-    IReadOnlyList<string> ServerWarnings)
+    IReadOnlyList<string> ServerWarnings,
+    bool CanBrowse,
+    string Version)
 {
     public static SettingsResponse From(SettingsService service)
     {
@@ -30,14 +38,20 @@ public sealed record SettingsResponse(
             settings.CsvPath,
             settings.SourcePath,
             settings.DestinationPath,
+            SortOptions.ToWireValue(settings.FolderLayout!.Value),
             SortOptions.ToWireValue(settings.ComparisonMode!.Value),
             SortOptions.ToWireValue(settings.CopySpeed),
-            settings.ScheduleIntervalMinutes,
+            settings.CopyCovers!.Value,
+            settings.WriteDetails!.Value,
+            ScheduleSettings.From(settings.Schedule),
+            settings.CheckForUpdates,
             settings.KeepRunningInBackground,
             settings.OpenAtLogin,
-            new SettingsLocks(config.PathsLocked, config.ScheduleLocked),
+            new SettingsLocks(config.PathsLocked, config.ScheduleLocked, config.CheckForUpdates is not null),
             PathStatus.From(pathProblems),
             PathMessages.From(pathProblems, config),
-            service.Warnings);
+            service.Warnings,
+            !config.PathsLocked,
+            AppInfo.Version);
     }
 }

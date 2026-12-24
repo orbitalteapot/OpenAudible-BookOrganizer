@@ -1,0 +1,185 @@
+# The server edition, from the portable archives to the installers made out of them. Called by both CI
+# and Release, so that what a release publishes has been built and tried out the same way before.
+#
+# Leaves the artifacts "portable-<rid>", "server-packages" and "server-pkg-<rid>".
+name: Server edition
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'X.Y.Z or X.Y.Z-<pre-release>'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  # ── Portable archives: the web page and command line without an installer ─────
+  #
+  # Each is built on a machine of its own kind, so that it can be unpacked and run before anyone
+  # downloads it.
+  portable:
+    name: Portable ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+          - rid: osx-x64
+            os: macos-15-intel
+          - rid: osx-arm64
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: electron-ui/package-lock.json
+
+      - name: Install npm dependencies
+        working-directory: electron-ui
+        run: npm ci
+
+      - name: Build the archive
+        shell: bash
+        run: node scripts/build-portable.js "${{ matrix.rid }}" --version "$VERSION" --output portable
+
+      - name: Unpack and run it
+        shell: bash
+        run: node scripts/smoke-test-portable.js portable/*
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: portable-${{ matrix.rid }}
+          path: portable/*
+          # Already compressed.
+          compression-level: 0
+
+      # Only a Mac can make its installer, so that happens here rather than below.
+      - name: Build the macOS installer
+        if: runner.os == 'macOS'
+        run: packaging/macos/build-pkg.sh portable/*.tar.gz packages
+
+      - name: Install it, start it and remove it
+        if: runner.os == 'macOS'
+        run: packaging/macos/test-pkg.sh packages/*.pkg portable/*.tar.gz
+
+      - name: Upload the macOS installer
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-pkg-${{ matrix.rid }}
+          path: packages/*.pkg
+          compression-level: 0
+
+  # ── Windows setup, .deb and .rpm ─────────────────────────────────────────────
+  packages:
+    name: Windows setup, deb and rpm
+    needs: portable
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download the archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: portable-*
+          path: archives
+          merge-multiple: true
+
+      # The version is fixed, and Go checks what it downloads against its public checksum database.
+      - name: Install the packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends nsis
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build the packages
+        run: packaging/build-server-packages.sh "$VERSION" archives packages
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-packages
+          path: packages/*
+          compression-level: 0
+          if-no-files-found: error
+
+  # ── Each installed, updated and removed on a machine that is thrown away ──────
+  try-deb:
+    name: Try the deb (${{ matrix.arch }})
+    needs: packages
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-packages
+          path: packages
+
+      - name: Install it, sort with it and remove it
+        run: sudo packaging/linux/test-package.sh "packages/book-organizer-$VERSION-linux-${{ matrix.arch }}.deb"
+
+  try-rpm:
+    name: Try the rpm
+    needs: packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-packages
+          path: packages
+
+      # GitHub has no machines of this family. This image runs systemd, as a real one would.
+      - name: Install it, sort with it and remove it
+        run: |
+          docker run --detach --name almalinux --privileged --tmpfs /run --volume "$PWD:/repo:ro" almalinux/9-init:9
+          docker exec almalinux systemctl is-system-running --wait || true
+          docker exec almalinux /repo/packaging/linux/test-package.sh "/repo/packages/book-organizer-$VERSION-linux-x64.rpm"
+
+  try-windows:
+    name: Try the Windows setup
+    needs: packages
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-packages
+          path: packages
+
+      # With the PowerShell that every Windows has, rather than the newer one.
+      - name: Install it, update it and remove it
+        shell: powershell
+        run: packaging\windows\test-setup.ps1 "packages\book-organizer-$env:VERSION-windows-x64-setup.exe"

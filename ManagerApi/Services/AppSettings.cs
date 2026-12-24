@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 using AudioFileSorter.Model;
 
 namespace ManagerApi.Services;
@@ -6,6 +5,10 @@ namespace ManagerApi.Services;
 /// <summary>
 /// The choices a person makes in the app. The one copy of them: manual and automatic runs both read
 /// these, so the Sort page and the schedule can never disagree about what a sort does.
+///
+/// A choice the server's environment has a default for is null until a person makes it, so that the
+/// environment keeps deciding (and can still be changed) until then;
+/// <see cref="SettingsService.Effective"/> always fills them in.
 /// </summary>
 public sealed record AppSettings
 {
@@ -13,17 +16,25 @@ public sealed record AppSettings
     public string? SourcePath { get; init; }
     public string? DestinationPath { get; init; }
 
-    /// <summary>
-    /// The update check a person picked. Null until they pick one, so the server's COMPARISON_MODE
-    /// keeps deciding (and can still be changed) until then; <see cref="SettingsService.Effective"/>
-    /// always fills it in.
-    /// </summary>
+    /// <summary>How folders are named. FOLDER_LAYOUT decides until one is picked.</summary>
+    public FolderLayout? FolderLayout { get; init; }
+
+    /// <summary>The update check. COMPARISON_MODE decides until one is picked.</summary>
     public FileComparisonMode? ComparisonMode { get; init; }
 
     public CopySpeed CopySpeed { get; init; } = CopySpeed.Normal;
 
-    /// <summary>Minutes between automatic sorts. Null means automatic sorting is off.</summary>
-    public int? ScheduleIntervalMinutes { get; init; }
+    /// <summary>Copy each book's cover beside it. COPY_COVERS decides until it is switched on the page.</summary>
+    public bool? CopyCovers { get; init; }
+
+    /// <summary>Write each book's details beside it. WRITE_DETAILS decides until it is switched on the page.</summary>
+    public bool? WriteDetails { get; init; }
+
+    /// <summary>When books are sorted on their own.</summary>
+    public SchedulePlan Schedule { get; init; } = new();
+
+    /// <summary>Look for new releases of the app (see <see cref="UpdateService"/>).</summary>
+    public bool CheckForUpdates { get; init; } = true;
 
     /// <summary>Desktop only: stay in the tray when the window is closed, so automatic sorts keep happening.</summary>
     public bool KeepRunningInBackground { get; init; }
@@ -38,11 +49,12 @@ public sealed record AppSettings
 /// </summary>
 public sealed record AppSettingsPatch
 {
-    private readonly int? _scheduleIntervalMinutes;
-
     public string? CsvPath { get; init; }
     public string? SourcePath { get; init; }
     public string? DestinationPath { get; init; }
+
+    /// <summary>"bookNumber", "bookNumberTitle", "seriesTitle" or "authorTitle".</summary>
+    public string? FolderLayout { get; init; }
 
     /// <summary>"quick" or "full".</summary>
     public string? ComparisonMode { get; init; }
@@ -50,23 +62,10 @@ public sealed record AppSettingsPatch
     /// <summary>"normal" or "gentle".</summary>
     public string? CopySpeed { get; init; }
 
-    /// <summary>
-    /// Null is a real value here (automatic sorting off), so whether the property was sent at all is
-    /// tracked separately: the serializer only calls this setter for properties present in the body.
-    /// </summary>
-    public int? ScheduleIntervalMinutes
-    {
-        get => _scheduleIntervalMinutes;
-        init
-        {
-            _scheduleIntervalMinutes = value;
-            HasScheduleIntervalMinutes = true;
-        }
-    }
-
-    [JsonIgnore]
-    public bool HasScheduleIntervalMinutes { get; private init; }
-
+    public bool? CopyCovers { get; init; }
+    public bool? WriteDetails { get; init; }
+    public SchedulePatch? Schedule { get; init; }
+    public bool? CheckForUpdates { get; init; }
     public bool? KeepRunningInBackground { get; init; }
     public bool? OpenAtLogin { get; init; }
 }
@@ -79,20 +78,38 @@ public sealed record AppSettingsPatch
 /// </param>
 public sealed record SettingsError(string Message, string? Field, string? Code = null);
 
-/// <summary>The history automatic sorting keeps. Its timing lives in <see cref="AppSettings"/>.</summary>
+/// <summary>The history automatic sorting keeps. Its condition lives in <see cref="AppSettings.Schedule"/>.</summary>
 public sealed record ScheduleState
 {
-    /// <summary>When automatic sorting was last turned on. A run is due at once if none was tried since.</summary>
-    public DateTime? EnabledAtUtc { get; init; }
+    /// <summary>
+    /// When the schedule in force was set. Only what happens after it counts, so choosing a schedule
+    /// never starts a sort by itself.
+    /// </summary>
+    public DateTime? ArmedAtUtc { get; init; }
 
-    /// <summary>When the last automatic run was tried, whether or not it worked.</summary>
+    /// <summary>
+    /// The schedule <see cref="ArmedAtUtc"/> is about (see <see cref="SchedulePlan.Condition"/>), so that
+    /// one the environment changed while the app was closed is told from one it did not.
+    /// </summary>
+    public string? ArmedCondition { get; init; }
+
+    /// <summary>When the last automatic run under this schedule was tried, whether or not it worked.</summary>
     public DateTime? LastAttemptUtc { get; init; }
 
-    /// <summary>When the last automatic run that sorted the library started.</summary>
+    /// <summary>
+    /// When the last run that sorted the library started, whoever started it. An automatic run a person
+    /// canceled counts as well: they chose to go without that one.
+    /// </summary>
     public DateTime? LastSuccessUtc { get; init; }
 
     /// <summary>How the last automatic run went.</summary>
     public RunRecord? LastRun { get; init; }
+
+    /// <summary>
+    /// What the export and the source folder held at the last such run, or when the schedule was set.
+    /// Only kept while books are sorted when new ones arrive (see <see cref="LibraryWatch"/>).
+    /// </summary>
+    public LibraryFingerprint? Baseline { get; init; }
 
     /// <summary>
     /// The destination a finished sort last left its manifest in. Automatic sorts refuse it once the

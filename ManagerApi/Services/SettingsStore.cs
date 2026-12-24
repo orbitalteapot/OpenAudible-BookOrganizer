@@ -17,7 +17,11 @@ public sealed record SavedState(AppSettings Settings, ScheduleState Schedule);
 /// newer version's value) does not throw away the rest. A file that cannot be read at all is moved
 /// aside before anything saves the defaults over it (see <see cref="SetAsideUnreadableFile"/>).
 /// </summary>
-public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger)
+/// <param name="readOnly">
+/// Only look at the file: neither save to it nor move it aside. For a one-off command that uses the
+/// settings of a server which may be running, and owns them.
+/// </param>
+public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, bool readOnly = false)
 {
     private const int FileVersion = 1;
 
@@ -25,6 +29,13 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger)
     {
         WriteIndented = true,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+    };
+
+    /// <summary>For the parts read as a whole: one with something missing counts as unreadable, not as half there.</summary>
+    private static readonly JsonSerializerOptions CompleteOnly = new(JsonOptions)
+    {
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true
     };
 
     private readonly string? _path = string.IsNullOrWhiteSpace(path) ? null : path;
@@ -86,6 +97,12 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger)
     /// </summary>
     private void SetAsideUnreadableFile()
     {
+        if (readOnly)
+        {
+            LoadWarning = $"The saved settings in {_path} could not be read, so the defaults are used.";
+            return;
+        }
+
         var keptPath = $"{_path}.unreadable-{DateTime.UtcNow:yyyyMMdd-HHmmss}";
         try
         {
@@ -108,7 +125,7 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger)
     public bool TrySave(SavedState state, out string? error)
     {
         error = null;
-        if (_path is null)
+        if (_path is null || readOnly)
         {
             return true;
         }
@@ -158,17 +175,24 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger)
             }
         }
 
+        FolderLayout? folderLayout = null;
+        var layoutText = ReadString(element, "folderLayout");
+        if (layoutText is not null)
+        {
+            if (SortOptions.TryParseFolderLayout(layoutText, out var parsed))
+            {
+                folderLayout = parsed;
+            }
+            else
+            {
+                Ignored("folderLayout", layoutText);
+            }
+        }
+
         var copySpeedText = ReadString(element, "copySpeed");
         if (!SortOptions.TryParseCopySpeed(copySpeedText, out var copySpeed))
         {
             Ignored("copySpeed", copySpeedText);
-        }
-
-        var interval = ReadInt(element, "scheduleIntervalMinutes");
-        if (interval is not null && !SortSchedule.IsValidInterval(interval.Value))
-        {
-            Ignored("scheduleIntervalMinutes", interval.ToString());
-            interval = null;
         }
 
         return new AppSettings
@@ -176,18 +200,82 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger)
             CsvPath = ReadString(element, "csvPath"),
             SourcePath = ReadString(element, "sourcePath"),
             DestinationPath = ReadString(element, "destinationPath"),
+            FolderLayout = folderLayout,
             ComparisonMode = comparisonMode,
             CopySpeed = copySpeed,
-            ScheduleIntervalMinutes = interval,
+            CopyCovers = ReadBool(element, "copyCovers"),
+            WriteDetails = ReadBool(element, "writeDetails"),
+            Schedule = ReadPlan(element),
+            CheckForUpdates = ReadBool(element, "checkForUpdates") ?? defaults.CheckForUpdates,
             KeepRunningInBackground = ReadBool(element, "keepRunningInBackground") ?? defaults.KeepRunningInBackground,
             OpenAtLogin = ReadBool(element, "openAtLogin") ?? defaults.OpenAtLogin
         };
     }
 
     /// <summary>
+    /// When to sort. Files written before there was more than an interval only hold that, under its own
+    /// name; one there means automatic sorting was on.
+    /// </summary>
+    private SchedulePlan ReadPlan(JsonElement settings)
+    {
+        var plan = new SchedulePlan();
+        if (!TryGetValue(settings, "schedule", out var saved))
+        {
+            return ReadInterval(settings, "scheduleIntervalMinutes") is { } minutes
+                ? plan with { Mode = ScheduleMode.Interval, IntervalMinutes = minutes }
+                : plan;
+        }
+
+        if (saved.ValueKind != JsonValueKind.Object)
+        {
+            Ignored("schedule", saved.GetRawText());
+            return plan;
+        }
+
+        return new SchedulePlan
+        {
+            Mode = ReadText(saved, "mode", SortSchedule.TryParseMode, plan.Mode),
+            IntervalMinutes = ReadInterval(saved, "intervalMinutes") ?? plan.IntervalMinutes,
+            Time = ReadText(saved, "time", SortSchedule.TryParseTime, plan.Time),
+            Day = ReadText(saved, "day", SortSchedule.TryParseDay, plan.Day)
+        };
+    }
+
+    private int? ReadInterval(JsonElement parent, string name)
+    {
+        var interval = ReadInt(parent, name);
+        if (interval is null || SortSchedule.IsValidInterval(interval.Value))
+        {
+            return interval;
+        }
+
+        Ignored(name, interval.ToString());
+        return null;
+    }
+
+    private delegate bool TryParse<T>(string? value, out T result);
+
+    private T ReadText<T>(JsonElement parent, string name, TryParse<T> parse, T fallback)
+    {
+        var text = ReadString(parent, name);
+        if (text is null)
+        {
+            return fallback;
+        }
+
+        if (parse(text, out var result))
+        {
+            return result;
+        }
+
+        Ignored(name, text);
+        return fallback;
+    }
+
+    /// <summary>
     /// Reads each part of the history on its own: a last run this version cannot read (a newer
-    /// version's trigger, say) is dropped, but the times are kept, since losing them would start an
-    /// automatic sort at once.
+    /// version's trigger, say) is dropped, but the times are kept, since losing them would put off the
+    /// next automatic sort by a whole interval.
     /// </summary>
     private ScheduleState ReadSchedule(JsonElement element)
     {
@@ -199,28 +287,31 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger)
 
         return new ScheduleState
         {
-            EnabledAtUtc = ReadTime(element, "enabledAtUtc"),
+            // What it was called when an interval was the only schedule there was.
+            ArmedAtUtc = ReadTime(element, "armedAtUtc") ?? ReadTime(element, "enabledAtUtc"),
+            ArmedCondition = ReadString(element, "armedCondition"),
             LastAttemptUtc = ReadTime(element, "lastAttemptUtc"),
             LastSuccessUtc = ReadTime(element, "lastSuccessUtc"),
-            LastRun = ReadLastRun(element),
+            LastRun = ReadObject<RunRecord>(element, "lastRun"),
+            Baseline = ReadObject<LibraryFingerprint>(element, "baseline"),
             MarkedDestinationPath = ReadString(element, "markedDestinationPath")
         };
     }
 
-    private RunRecord? ReadLastRun(JsonElement schedule)
+    private T? ReadObject<T>(JsonElement parent, string name) where T : class
     {
-        if (!TryGetValue(schedule, "lastRun", out var value))
+        if (!TryGetValue(parent, name, out var value))
         {
             return null;
         }
 
         try
         {
-            return value.Deserialize<RunRecord>(JsonOptions);
+            return value.Deserialize<T>(CompleteOnly);
         }
         catch (JsonException)
         {
-            Ignored("lastRun", value.GetRawText());
+            Ignored(name, value.GetRawText());
             return null;
         }
     }
@@ -300,9 +391,13 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger)
         string? CsvPath,
         string? SourcePath,
         string? DestinationPath,
+        string? FolderLayout,
         string? ComparisonMode,
         string? CopySpeed,
-        int? ScheduleIntervalMinutes,
+        bool? CopyCovers,
+        bool? WriteDetails,
+        ScheduleSettings Schedule,
+        bool CheckForUpdates,
         bool KeepRunningInBackground,
         bool OpenAtLogin)
     {
@@ -312,9 +407,13 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger)
                 settings.CsvPath,
                 settings.SourcePath,
                 settings.DestinationPath,
+                settings.FolderLayout is { } layout ? SortOptions.ToWireValue(layout) : null,
                 settings.ComparisonMode is { } mode ? SortOptions.ToWireValue(mode) : null,
                 SortOptions.ToWireValue(settings.CopySpeed),
-                settings.ScheduleIntervalMinutes,
+                settings.CopyCovers,
+                settings.WriteDetails,
+                ScheduleSettings.From(settings.Schedule),
+                settings.CheckForUpdates,
                 settings.KeepRunningInBackground,
                 settings.OpenAtLogin);
         }

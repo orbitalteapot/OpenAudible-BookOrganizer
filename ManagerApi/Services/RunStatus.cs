@@ -74,7 +74,7 @@ public sealed record RunStatus
     /// <summary>A run that was refused before it started, because of its paths.</summary>
     public static RunStatus Rejected(RunTrigger trigger, SortPathProblem problem, DateTime nowUtc)
     {
-        return Starting(trigger, nowUtc).Failed(problem.Message, RunErrors.Code(problem), RunErrors.Field(problem.Field), nowUtc);
+        return Starting(trigger, nowUtc).Failed(RunFailure.From(problem), nowUtc);
     }
 
     /// <summary>This run, updated with a progress report from the sorter.</summary>
@@ -117,16 +117,16 @@ public sealed record RunStatus
         return this with { State = RunState.Finished, FinishedUtc = nowUtc, IsCanceled = true, CurrentTitle = null, Error = reason };
     }
 
-    public RunStatus Failed(string error, string? errorCode, string? errorField, DateTime nowUtc)
+    public RunStatus Failed(RunFailure failure, DateTime nowUtc)
     {
         return this with
         {
             State = RunState.Finished,
             FinishedUtc = nowUtc,
             CurrentTitle = null,
-            Error = error,
-            ErrorCode = errorCode,
-            ErrorField = errorField
+            Error = failure.Error,
+            ErrorCode = failure.Code,
+            ErrorField = failure.Field
         };
     }
 
@@ -147,6 +147,8 @@ public static class RunErrors
     public const string CsvNotFound = "csvNotFound";
     public const string CsvInvalid = "csvInvalid";
     public const string InvalidComparisonMode = "invalidComparisonMode";
+    public const string DestinationBusy = "destinationBusy";
+    public const string BrowseDisabled = "browseDisabled";
 
     public const string CsvPathField = "csvPath";
     public const string SourcePathField = "sourcePath";
@@ -162,10 +164,23 @@ public static class RunErrors
         SortPathField.Source => SourcePathField,
         _ => DestinationPathField
     };
+}
 
-    /// <summary>The body of a 400 for a rejected path: { error, code, field }.</summary>
-    public static object Body(SortPathException ex)
+/// <summary>Why reading the library, a preview or a sort stopped, as the API reports it.</summary>
+/// <param name="Code">One of <see cref="RunErrors"/>, or null for a failure nobody foresaw.</param>
+/// <param name="Field">The setting at fault, or null when none is.</param>
+public sealed record RunFailure(string Error, string? Code, string? Field)
+{
+    public static RunFailure From(Exception exception, ServerConfig config) => exception switch
     {
-        return new { error = ex.Message, code = Code(ex.Problem), field = Field(ex.Problem.Field) };
-    }
+        // The paths passed when the run started, and something (a drive unplugged) changed since.
+        SortPathException path => From(config.Explain(path.Problem)),
+        SortBusyException => new RunFailure(exception.Message, RunErrors.DestinationBusy, null),
+        FileNotFoundException => new RunFailure(exception.Message, RunErrors.CsvNotFound, RunErrors.CsvPathField),
+        InvalidDataException => new RunFailure(exception.Message, RunErrors.CsvInvalid, RunErrors.CsvPathField),
+        _ => new RunFailure(exception.Message, null, null)
+    };
+
+    public static RunFailure From(SortPathProblem problem) =>
+        new(problem.Message, RunErrors.Code(problem), RunErrors.Field(problem.Field));
 }

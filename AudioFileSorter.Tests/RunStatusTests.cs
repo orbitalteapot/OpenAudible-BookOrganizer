@@ -17,7 +17,7 @@ public class RunStatusTests
         Assert.True(starting.Preparing);
         // An empty export plans to nothing at all, which is still a plan: 0 books is not "preparing".
         Assert.False(planned.Preparing);
-        Assert.False(starting.Failed("The export could not be read", RunErrors.CsvInvalid, RunErrors.CsvPathField, Now).Preparing);
+        Assert.False(starting.Failed(new RunFailure("The export could not be read", RunErrors.CsvInvalid, RunErrors.CsvPathField), Now).Preparing);
         Assert.False(starting.Canceled(null, Now).Preparing);
     }
 

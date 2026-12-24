@@ -1,0 +1,70 @@
+# The server edition's .deb and .rpm. Used by packaging/build-server-packages.sh, which runs nfpm in a
+# folder holding "app" (the unpacked portable archive) and the files of this folder.
+name: book-organizer
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+# 4.1.0-beta.1 becomes 4.1.0~beta.1, which both package managers place before 4.1.0.
+version_schema: semver
+release: "1"
+section: misc
+priority: optional
+maintainer: orbitalteapot <orbital@teapot.no>
+vendor: orbitalteapot
+homepage: https://github.com/orbitalteapot/OpenAudible-BookOrganizer
+license: GPL-3.0-only
+description: |
+  OpenAudible Book Organizer, server edition
+  Sorts the audiobooks OpenAudible has downloaded into Author / Series / Book folders, from a web
+  page, on a schedule or from the command line. Runs as a background service; needs no Docker and
+  no .NET.
+
+contents:
+  # Under libexec, where SELinux (Fedora, Red Hat) lets a service start a program from.
+  - src: app
+    dst: /usr/libexec/book-organizer
+    type: tree
+  - src: /usr/libexec/book-organizer/book-organizer
+    dst: /usr/bin/book-organizer
+    type: symlink
+  - src: book-organizer.service
+    dst: /usr/lib/systemd/system/book-organizer.service
+  - src: README
+    dst: /usr/share/doc/book-organizer/README
+  - src: LICENSE
+    dst: /usr/share/doc/book-organizer/copyright
+  # Readable by root only, as it is where a password goes. systemd reads it before it changes user.
+  - src: server.env
+    dst: /etc/book-organizer/server.env
+    type: config|noreplace
+    file_info:
+      mode: 0600
+
+scripts:
+  postinstall: postinstall.sh
+  preremove: preremove.sh
+  postremove: postremove.sh
+
+overrides:
+  deb:
+    depends:
+      - libc6
+      - libgcc-s1
+      - libstdc++6
+      - ca-certificates
+      - tzdata
+      # .NET takes any of them, but each release of Debian and Ubuntu has its own. The development
+      # package has the same name in all of them, so it stands in for the ones not made yet.
+      - libicu78 | libicu76 | libicu74 | libicu72 | libicu70 | libicu67 | libicu-dev
+  rpm:
+    depends:
+      - glibc
+      - libgcc
+      - libstdc++
+      - libicu
+      - ca-certificates
+      - tzdata
+
+rpm:
+  group: Applications/Multimedia
+  summary: Sorts an OpenAudible library into Author / Series / Book folders

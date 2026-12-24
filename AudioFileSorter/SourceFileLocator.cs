@@ -55,6 +55,29 @@ public static class SourceFileLocator
         return null;
     }
 
+    /// <summary>
+    /// The folders a book's files are looked for in: the source folder, and any other the export records
+    /// them in. For watching them for new files, so a watch and a sort can never look in different places.
+    /// </summary>
+    public static IEnumerable<string> FoldersFor(OpenAudible book, string sourceRoot)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+
+        return GetAudioCandidates(book, sourceRoot)
+            .Concat(GetPdfCandidates(book, sourceRoot))
+            .Select(candidate => Path.GetDirectoryName(candidate))
+            .Where(folder => !string.IsNullOrEmpty(folder))
+            .Select(folder => folder!)
+            .Distinct(StringComparer.Ordinal);
+    }
+
+    /// <summary>Whether <paramref name="path"/> is named like a file a sort copies for a book: its audio or its PDF.</summary>
+    public static bool IsBookFile(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return IsAudioExtension(extension) || string.Equals(extension, ".pdf", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static IEnumerable<string> GetAudioCandidates(OpenAudible book, string sourceRoot)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

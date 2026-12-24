@@ -32,6 +32,12 @@ public sealed class CoverLocator
         _folders = new Lazy<IReadOnlyList<string>>(() => CandidateFolders(sourceRoot));
     }
 
+    /// <summary>The folders every book's cover is looked for in, besides the one its audio is in.</summary>
+    public IReadOnlyList<string> Folders => _folders.Value;
+
+    /// <summary>Whether <paramref name="path"/> is named like an image that can be a cover.</summary>
+    public static bool IsImage(string path) => ImageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The full path of the book's cover, or null when it has none here.</summary>
     /// <param name="audioFile">
     /// The book's audio (see <see cref="SourceFileLocator.FindAudioFile"/>), or null when it is not known or
@@ -143,8 +149,6 @@ public sealed class CoverLocator
 
         return images;
     }
-
-    private static bool IsImage(string path) => ImageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
     private static string? FolderOf(string? file)
     {

@@ -55,6 +55,18 @@ public static class LocalRequestGuard
             : (StatusCodes.Status415UnsupportedMediaType, "Send the request as JSON (Content-Type: application/json).");
     }
 
+    /// <summary>
+    /// Whether a page of another web site is asking. Not needed for most of what is read here, as the
+    /// browser keeps the answer from that page; it is for reads that do something by being asked. Listing a
+    /// folder is one: on Windows, looking at "\\server\share" signs in to that server.
+    /// </summary>
+    public static bool IsFromAnotherSite(HttpRequest request)
+    {
+        var origin = request.Headers.Origin.ToString();
+        return request.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site" &&
+               (origin.Length == 0 || !IsAllowedOrigin(origin, request));
+    }
+
     private static bool IsAllowedOrigin(string origin, HttpRequest request)
     {
         return DevServerOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||

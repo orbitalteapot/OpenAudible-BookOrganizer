@@ -36,23 +36,34 @@ public class SortScheduleTests
     }
 
     [Fact]
-    public void Automatic_sorting_that_is_off_is_never_due()
+    public void A_schedule_that_is_off_or_waits_for_new_books_is_never_due_by_the_clock()
     {
-        Assert.Null(SortSchedule.NextRunUtc(null, new ScheduleState(), Now));
+        foreach (var mode in new[] { ScheduleMode.Off, ScheduleMode.Changes })
+        {
+            Assert.Null(SortSchedule.NextRunUtc(new SchedulePlan { Mode = mode }, Succeeded(Now.AddYears(-1)), Now, TimeZoneInfo.Utc));
+        }
     }
 
     [Fact]
-    public void A_schedule_that_has_never_run_is_due_now()
+    public void A_schedule_that_has_just_been_set_waits_a_whole_interval()
     {
-        Assert.Equal(Now, SortSchedule.NextRunUtc(360, new ScheduleState(), Now));
+        Assert.Equal(Now.AddHours(6), NextRunUtc(360, new ScheduleState { ArmedAtUtc = Now }));
+        // Also when the last sort was longer ago than that: it was not this schedule's to follow.
+        Assert.Equal(Now.AddHours(6), NextRunUtc(360, Succeeded(Now.AddDays(-9)) with { ArmedAtUtc = Now }));
     }
 
     [Fact]
-    public void A_schedule_turned_on_since_its_last_attempt_is_due_now()
+    public void A_schedule_that_has_just_been_set_follows_a_sort_less_than_an_interval_ago()
     {
-        var state = Succeeded(Now.AddHours(-1)) with { EnabledAtUtc = Now.AddMinutes(-1) };
+        Assert.Equal(Now.AddHours(2), NextRunUtc(360, Succeeded(Now.AddHours(-4)) with { ArmedAtUtc = Now }));
+    }
 
-        Assert.Equal(Now, SortSchedule.NextRunUtc(360, state, Now));
+    [Fact]
+    public void A_time_missed_while_the_app_was_closed_is_due_now()
+    {
+        Assert.True(NextRunUtc(360, new ScheduleState { ArmedAtUtc = Now.AddDays(-3) }) < Now);
+        Assert.True(NextRunUtc(360, Succeeded(Now.AddDays(-2))) < Now);
+        Assert.True(Daily("03:00", new ScheduleState { ArmedAtUtc = Now.AddDays(-3) }) < Now);
     }
 
     [Fact]
@@ -60,7 +71,7 @@ public class SortScheduleTests
     {
         var lastRun = Now.AddHours(-1);
 
-        Assert.Equal(lastRun.AddHours(6), SortSchedule.NextRunUtc(360, Succeeded(lastRun), Now));
+        Assert.Equal(lastRun.AddHours(6), NextRunUtc(360, Succeeded(lastRun)));
     }
 
     [Fact]
@@ -69,7 +80,7 @@ public class SortScheduleTests
         var state = Succeeded(Now.AddHours(-3)) with { LastAttemptUtc = Now.AddMinutes(-1) };
 
         Assert.True(SortSchedule.LastAttemptFailed(state));
-        Assert.Equal(Now.AddMinutes(14), SortSchedule.NextRunUtc(360, state, Now));
+        Assert.Equal(Now.AddMinutes(14), NextRunUtc(360, state));
     }
 
     [Fact]
@@ -77,7 +88,7 @@ public class SortScheduleTests
     {
         var state = Succeeded(Now.AddMinutes(-355)) with { LastAttemptUtc = Now };
 
-        Assert.Equal(Now.AddMinutes(5), SortSchedule.NextRunUtc(360, state, Now));
+        Assert.Equal(Now.AddMinutes(5), NextRunUtc(360, state));
     }
 
     [Theory]
@@ -87,7 +98,7 @@ public class SortScheduleTests
     {
         var state = Succeeded(Now.AddMinutes(-minutesSinceSuccess)) with { LastAttemptUtc = Now };
 
-        Assert.Equal(Now.AddMinutes(15), SortSchedule.NextRunUtc(1440, state, Now));
+        Assert.Equal(Now.AddMinutes(15), NextRunUtc(1440, state));
     }
 
     [Fact]
@@ -95,7 +106,7 @@ public class SortScheduleTests
     {
         var state = Succeeded(Now.AddDays(2));
 
-        Assert.Equal(Now.AddHours(6), SortSchedule.NextRunUtc(360, state, Now));
+        Assert.Equal(Now.AddHours(6), NextRunUtc(360, state));
     }
 
     [Fact]
@@ -108,21 +119,264 @@ public class SortScheduleTests
         // Both clamped to now, the two times matched and the failure read as a success a day away.
         Assert.True(SortSchedule.LastAttemptFailed(clamped));
         Assert.Equal(Now, clamped.LastAttemptUtc);
-        Assert.Equal(Now.AddMinutes(15), SortSchedule.NextRunUtc(1440, state, Now));
+        Assert.Equal(Now.AddMinutes(15), NextRunUtc(1440, state));
         Assert.Equal(clamped, SortSchedule.ClampToNow(clamped, Now));
     }
 
     [Fact]
-    public async Task The_first_run_starts_as_soon_as_the_scheduler_does()
+    public void A_sort_started_by_hand_after_a_failed_attempt_makes_a_retry_unnecessary()
+    {
+        var state = new ScheduleState { ArmedAtUtc = Now.AddDays(-1), LastAttemptUtc = Now.AddMinutes(-10), LastSuccessUtc = Now.AddMinutes(-5) };
+
+        Assert.False(SortSchedule.LastAttemptFailed(state));
+        Assert.Equal(Now.AddMinutes(355), NextRunUtc(360, state));
+        Assert.Equal(new DateTime(2026, 3, 2, 3, 0, 0, DateTimeKind.Utc), Daily("03:00", state));
+    }
+
+    [Fact]
+    public void A_daily_time_comes_once_a_day_whatever_was_sorted_by_hand()
+    {
+        var armed = new ScheduleState { ArmedAtUtc = Now };
+        var tomorrow = new DateTime(2026, 3, 2, 3, 0, 0, DateTimeKind.Utc);
+
+        Assert.Equal(tomorrow, Daily("03:00", armed));
+        Assert.Equal(Now.AddHours(1), Daily("13:00", armed));
+        // Set at that very minute, it waits for the next one.
+        Assert.Equal(Now.AddDays(1), Daily("12:00", armed));
+        Assert.Equal(tomorrow, Daily("03:00", armed with { LastSuccessUtc = Now.AddHours(1) }));
+
+        // Done at, or late in, the morning: not again the same day.
+        Assert.Equal(tomorrow.AddDays(1), Daily("03:00", Succeeded(tomorrow) with { ArmedAtUtc = Now }, tomorrow));
+        Assert.Equal(tomorrow.AddDays(1), Daily("03:00", Succeeded(tomorrow.AddHours(6)) with { ArmedAtUtc = Now }, tomorrow.AddHours(6)));
+    }
+
+    [Fact]
+    public void A_weekly_time_comes_on_its_day()
+    {
+        // Now is Sunday noon.
+        var plan = new SchedulePlan { Mode = ScheduleMode.Weekly, Day = DayOfWeek.Sunday, Time = new TimeOnly(11, 0) };
+        var armed = new ScheduleState { ArmedAtUtc = Now };
+
+        Assert.Equal(Now.AddDays(7).AddHours(-1), SortSchedule.NextRunUtc(plan, armed, Now, TimeZoneInfo.Utc));
+        Assert.Equal(Now.AddHours(1), SortSchedule.NextRunUtc(plan with { Time = new TimeOnly(13, 0) }, armed, Now, TimeZoneInfo.Utc));
+        Assert.Equal(Now.AddDays(6).AddHours(-1), SortSchedule.NextRunUtc(plan with { Day = DayOfWeek.Saturday }, armed, Now, TimeZoneInfo.Utc));
+    }
+
+    [Fact]
+    public void A_daily_time_is_the_local_one_and_the_clocks_change_around_it()
+    {
+        var oslo = TimeZoneInfo.FindSystemTimeZoneById("Europe/Oslo");
+
+        // 29 March 2026: 02:00 becomes 03:00, so 02:30 never comes, and is taken as 03:00.
+        Assert.Equal(Utc(2026, 3, 28, 1, 30), NextLocal("02:30", Utc(2026, 3, 27, 12, 0)));
+        Assert.Equal(Utc(2026, 3, 29, 1, 0), NextLocal("02:30", Utc(2026, 3, 28, 12, 0)));
+        Assert.Equal(Utc(2026, 3, 30, 0, 30), NextLocal("02:30", Utc(2026, 3, 29, 1, 0)));
+
+        // 25 October 2026: 03:00 becomes 02:00, so 02:30 comes twice, and only the first counts.
+        Assert.Equal(Utc(2026, 10, 25, 0, 30), NextLocal("02:30", Utc(2026, 10, 24, 12, 0)));
+        Assert.Equal(Utc(2026, 10, 26, 1, 30), NextLocal("02:30", Utc(2026, 10, 25, 0, 30)));
+
+        // Behind UTC: still today there when it is tomorrow in UTC.
+        var losAngeles = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+        Assert.Equal(
+            Utc(2026, 3, 3, 7, 0),
+            SortSchedule.NextRunUtc(DailyAt("23:00"), new ScheduleState { ArmedAtUtc = Utc(2026, 3, 3, 2, 0) }, Utc(2026, 3, 3, 2, 0), losAngeles));
+
+        DateTime? NextLocal(string timeOfDay, DateTime after) =>
+            SortSchedule.NextRunUtc(DailyAt(timeOfDay), Succeeded(after), after, oslo);
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangesOfSchedule))]
+    public async Task No_change_of_schedule_ever_starts_a_sort(string from, string to, bool hasOldHistory)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var time = new FakeTimeProvider(Now);
+        using var backend = Unlocked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), time);
+        SetSchedule(backend, from);
+        if (hasOldHistory)
+        {
+            // Long overdue by any interval, and the last attempt failed.
+            backend.Settings.UpdateSchedule(state => state with { LastSuccessUtc = Now.AddYears(-1), LastAttemptUtc = Now.AddTicks(-1) });
+        }
+
+        SetSchedule(backend, to);
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        // And once more while the scheduler is running, which it wakes up for.
+        await Task.Delay(15);
+        SetSchedule(backend, from);
+        await Task.Delay(15);
+        SetSchedule(backend, to);
+        await Task.Delay(15);
+        for (var look = 0; look < 4; look++)
+        {
+            time.Advance(TimeSpan.FromMinutes(3));
+            await Task.Delay(15);
+        }
+
+        await scheduler.StopAsync(CancellationToken.None);
+
+        Assert.Null(backend.Settings.Schedule.LastRun);
+        Assert.Equal(RunState.Idle, backend.Sort.GetStatus().State);
+        Assert.Empty(workspace.DestinationFiles());
+    }
+
+    public static TheoryData<string, string, bool> ChangesOfSchedule()
+    {
+        string[] schedules = ["off", "changes", "15m", "1d", "daily 11:59", "daily 03:00", "weekly sunday 12:00"];
+        var data = new TheoryData<string, string, bool>();
+        foreach (var from in schedules)
+        {
+            foreach (var to in schedules)
+            {
+                data.Add(from, to, false);
+                data.Add(from, to, true);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [InlineData("15m", 15)]
+    [InlineData("1d", 1440)]
+    [InlineData("daily 13:30", 90)]
+    [InlineData("daily 12:00", 1440)]
+    [InlineData("weekly monday 12:00", 1440)]
+    public async Task A_schedule_set_on_the_page_sorts_once_when_its_time_comes(string schedule, int minutes)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var time = new FakeTimeProvider(Now);
+        using var backend = Unlocked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), time);
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        SetSchedule(backend, schedule);
+        await Task.Delay(100);
+        Assert.Equal(Now.AddMinutes(minutes), scheduler.GetStatus().NextRunUtc);
+
+        await AdvanceAndSettle(time, TimeSpan.FromMinutes(minutes - 1));
+        Assert.Null(backend.Settings.Schedule.LastRun);
+
+        await AdvanceUntil(time, () => backend.Settings.Schedule.LastRun is not null, "the sort");
+        for (var minute = 0; minute < 5; minute++)
+        {
+            await AdvanceAndSettle(time, TimeSpan.FromMinutes(1));
+        }
+
+        await scheduler.StopAsync(CancellationToken.None);
+        var run = Assert.Single(backend.History.Runs);
+        Assert.Equal(RunTrigger.Scheduled, run.Trigger);
+        Assert.Equal(1, run.Counts.New);
+        Assert.InRange(backend.Settings.Schedule.LastAttemptUtc!.Value, Now.AddMinutes(minutes), Now.AddMinutes(minutes + 2));
+    }
+
+    [Fact]
+    public async Task A_schedule_the_environment_sets_waits_for_its_time_on_the_first_start_and_goes_on_after_a_restart()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var time = new FakeTimeProvider(Now);
+        var config = new ServerConfig
+        {
+            CsvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"),
+            SourcePath = workspace.Source,
+            DestinationPath = workspace.Destination,
+            Schedule = TestBackend.Every(360),
+            SettingsPath = Path.Combine(workspace.Root, "settings.json")
+        };
+
+        using (var first = new TestBackend(config, time))
+        {
+            await RunFor(first, time, minutes: 3);
+            Assert.Null(first.Settings.Schedule.LastRun);
+            Assert.Equal(Now, first.Settings.Schedule.ArmedAtUtc);
+        }
+
+        // Restarted after hours, but before its time: that is still when it was.
+        time.Advance(TimeSpan.FromHours(5));
+        using (var restarted = new TestBackend(config, time))
+        {
+            await RunFor(restarted, time, minutes: 3);
+            Assert.Null(restarted.Settings.Schedule.LastRun);
+            Assert.Equal(Now, restarted.Settings.Schedule.ArmedAtUtc);
+        }
+
+        // The variable was changed, which is choosing a schedule: it starts from now.
+        using (var changed = new TestBackend(config with { Schedule = TestBackend.Every(120) }, time))
+        {
+            var before = time.GetUtcNow().UtcDateTime;
+            await RunFor(changed, time, minutes: 3);
+            Assert.Null(changed.Settings.Schedule.LastRun);
+            Assert.Equal(before, changed.Settings.Schedule.ArmedAtUtc);
+        }
+
+        // Closed over several of its times, it sorts once.
+        time.Advance(TimeSpan.FromDays(2));
+        using (var late = new TestBackend(config with { Schedule = TestBackend.Every(120) }, time))
+        {
+            await RunFor(late, time, minutes: 3);
+            Assert.Single(late.History.Runs);
+        }
+    }
+
+    [Fact]
+    public async Task A_schedule_set_while_the_one_before_it_was_failing_does_not_retry_that()
+    {
+        using var workspace = new TempWorkspace();
+        var time = new FakeTimeProvider(Now);
+        using var backend = Unlocked(workspace, workspace.WriteLargeLibrary(200), time);
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
+        SetSchedule(backend, "1d");
+        MakeOverdue(backend);
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await TestBackend.WaitUntil(() => backend.Sort.GetStatus().CurrentBook > 0, "the run to start");
+
+        // Changed during the run, which then ends badly.
+        SetSchedule(backend, "daily 03:00");
+        Assert.True(backend.Sort.CancelSort(appClosing: true));
+        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastRun is not null, "the run to be recorded");
+        await scheduler.StopAsync(CancellationToken.None);
+
+        Assert.Null(backend.Settings.Schedule.LastAttemptUtc);
+        Assert.False(scheduler.GetStatus().Retrying);
+        Assert.Equal(new DateTime(2026, 3, 2, 3, 0, 0, DateTimeKind.Utc), scheduler.GetStatus().NextRunUtc);
+    }
+
+    [Fact]
+    public async Task A_sort_started_by_hand_puts_off_the_next_interval()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var time = new FakeTimeProvider(Now);
+        using var backend = Unlocked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), time);
+        SetSchedule(backend, "1d");
+        using var scheduler = backend.CreateScheduler();
+        time.Advance(TimeSpan.FromHours(20));
+
+        Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var run));
+        await run;
+
+        Assert.Equal(Now.AddHours(44), scheduler.GetStatus().NextRunUtc);
+        SetSchedule(backend, "daily 03:00");
+        Assert.Equal(new DateTime(2026, 3, 3, 3, 0, 0, DateTimeKind.Utc), scheduler.GetStatus().NextRunUtc);
+    }
+
+    [Fact]
+    public async Task A_run_missed_while_the_app_was_closed_starts_as_soon_as_it_opens()
     {
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("the-hobbit.m4b");
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), 60, time: time);
+        MakeOverdue(backend);
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
-        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastRun is not null, "the first run");
+        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastRun is not null, "the missed run");
         await scheduler.StopAsync(CancellationToken.None);
 
         var state = backend.Settings.Schedule;
@@ -142,7 +396,7 @@ public class SortScheduleTests
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(20), 1440, time: time);
-        backend.Settings.UpdateSchedule(_ => Succeeded(Now.AddDays(-1)) with { MarkedDestinationPath = workspace.Destination });
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, Now.AddDays(-1)) with { MarkedDestinationPath = workspace.Destination });
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
@@ -172,7 +426,7 @@ public class SortScheduleTests
         workspace.WriteSourceFile("the-hobbit.m4b");
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), 1440, time: time);
-        backend.Settings.UpdateSchedule(_ => Succeeded(Now.AddDays(-1)) with { MarkedDestinationPath = workspace.Root });
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, Now.AddDays(-1)) with { MarkedDestinationPath = workspace.Root });
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
@@ -191,6 +445,7 @@ public class SortScheduleTests
         workspace.WriteSourceFile("the-hobbit.m4b");
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), 60, time: time);
+        MakeOverdue(backend);
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
@@ -214,6 +469,7 @@ public class SortScheduleTests
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(
             workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), 360, destination: unplugged, time: time);
+        MakeOverdue(backend);
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
@@ -223,7 +479,7 @@ public class SortScheduleTests
         Assert.Equal("destinationMissing", status.LastRun!.ErrorCode);
         Assert.True(status.Retrying);
         Assert.Equal(Now.AddMinutes(15), status.NextRunUtc);
-        Assert.Null(backend.Settings.Schedule.LastSuccessUtc);
+        Assert.True(backend.Settings.Schedule.LastSuccessUtc < Now);
         Assert.False(Directory.Exists(unplugged));
 
         await AdvanceAndSettle(time, TimeSpan.FromMinutes(14));
@@ -244,7 +500,7 @@ public class SortScheduleTests
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(
             workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), 1440, destination: unplugged, time: time);
-        backend.Settings.UpdateSchedule(_ => Succeeded(Now.AddDays(-1)));
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, Now.AddDays(-1)));
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
@@ -267,39 +523,12 @@ public class SortScheduleTests
     }
 
     [Fact]
-    public async Task Turning_automatic_sorting_on_wakes_the_scheduler_and_sorts_at_once()
-    {
-        using var workspace = new TempWorkspace();
-        workspace.WriteSourceFile("the-hobbit.m4b");
-        var time = new FakeTimeProvider(Now);
-        using var backend = new TestBackend(new ServerConfig(), time);
-        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch
-        {
-            CsvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"),
-            SourcePath = workspace.Source,
-            DestinationPath = workspace.Destination
-        }, out _));
-        using var scheduler = backend.CreateScheduler();
-
-        await scheduler.StartAsync(CancellationToken.None);
-        await Task.Delay(100);
-        Assert.Null(backend.Settings.Schedule.LastAttemptUtc);
-
-        // No time passes on the fake clock: only the change can end the scheduler's wait.
-        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { ScheduleIntervalMinutes = 1440 }, out var error), error?.Message);
-        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastRun is not null, "the run the change starts");
-        await scheduler.StopAsync(CancellationToken.None);
-
-        Assert.Equal(Now, backend.Settings.Schedule.EnabledAtUtc);
-        Assert.Equal(["Tolkien/The Hobbit/The Hobbit.m4b"], workspace.DestinationFiles());
-    }
-
-    [Fact]
     public async Task Closing_the_app_cancels_a_scheduled_run_and_it_is_tried_again()
     {
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200), 1440, time: time);
+        MakeOverdue(backend);
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         using var scheduler = backend.CreateScheduler();
 
@@ -322,6 +551,7 @@ public class SortScheduleTests
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200), 1440, time: time);
+        MakeOverdue(backend);
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         using var scheduler = backend.CreateScheduler();
 
@@ -337,7 +567,7 @@ public class SortScheduleTests
         var state = backend.Settings.Schedule;
         Assert.Equal("Canceled because the app closed.", state.LastRun!.Error);
         Assert.True(SortSchedule.LastAttemptFailed(state));
-        Assert.Null(state.LastSuccessUtc);
+        Assert.True(state.LastSuccessUtc < Now);
     }
 
     [Fact]
@@ -346,6 +576,7 @@ public class SortScheduleTests
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(20), 1440, time: time);
+        MakeOverdue(backend);
         Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var manual));
         using var scheduler = backend.CreateScheduler();
 
@@ -369,6 +600,7 @@ public class SortScheduleTests
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200), 1440, time: time);
+        MakeOverdue(backend);
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out _));
         using var scheduler = backend.CreateScheduler();
@@ -383,7 +615,7 @@ public class SortScheduleTests
         var state = backend.Settings.Schedule;
         Assert.True(state.LastRun!.IsCanceled);
         Assert.True(SortSchedule.LastAttemptFailed(state));
-        Assert.Null(state.LastSuccessUtc);
+        Assert.True(state.LastSuccessUtc < Now);
         Assert.Equal(Now.AddMinutes(15), scheduler.GetStatus().NextRunUtc);
     }
 
@@ -393,6 +625,7 @@ public class SortScheduleTests
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200), 1440, time: time);
+        MakeOverdue(backend);
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var manual));
         using var scheduler = backend.CreateScheduler();
@@ -422,32 +655,27 @@ public class SortScheduleTests
     }
 
     [Fact]
-    public async Task A_schedule_turned_on_at_a_time_the_clock_has_since_gone_back_past_runs_once()
+    public async Task A_schedule_set_at_a_time_the_clock_has_since_gone_back_past_counts_from_now_once()
     {
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("the-hobbit.m4b");
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), 1440, time: time);
-        backend.Settings.UpdateSchedule(_ => new ScheduleState
-        {
-            EnabledAtUtc = Now.AddHours(1),
-            LastAttemptUtc = Now.AddHours(-1),
-            LastSuccessUtc = Now.AddHours(-1)
-        });
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, Now.AddDays(-2)) with { ArmedAtUtc = Now.AddHours(1) });
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
-        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastAttemptUtc == Now, "the first run");
+        await TestBackend.WaitUntil(() => backend.Settings.Schedule.ArmedAtUtc == Now, "the future time to be brought back");
 
-        // Clamped afresh on every look, "turned on" stayed ahead of every run and started one sort after another.
+        // Clamped afresh on every look, the time it was set slid along with the clock, and so did its due time.
         for (var minute = 0; minute < 4; minute++)
         {
             await AdvanceAndSettle(time, TimeSpan.FromMinutes(1));
         }
 
         await scheduler.StopAsync(CancellationToken.None);
-        Assert.Equal(Now, backend.Settings.Schedule.LastAttemptUtc);
-        Assert.Equal(Now, backend.Settings.Schedule.EnabledAtUtc);
+        Assert.Null(backend.Settings.Schedule.LastRun);
+        Assert.Equal(Now, backend.Settings.Schedule.ArmedAtUtc);
         Assert.Equal(Now.AddDays(1), scheduler.GetStatus().NextRunUtc);
     }
 
@@ -458,7 +686,7 @@ public class SortScheduleTests
         workspace.WriteSourceFile("the-hobbit.m4b");
         var time = new FakeTimeProvider(Now);
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), 60, time: time);
-        backend.Settings.UpdateSchedule(_ => Succeeded(Now.AddDays(2)));
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, Now.AddDays(2)));
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
@@ -478,11 +706,11 @@ public class SortScheduleTests
     [Fact]
     public void Clamping_brings_only_the_times_in_the_future_back_to_now()
     {
-        var state = new ScheduleState { EnabledAtUtc = Now.AddDays(-1), LastAttemptUtc = Now.AddHours(3), LastSuccessUtc = null };
+        var state = new ScheduleState { ArmedAtUtc = Now.AddDays(-1), LastAttemptUtc = Now.AddHours(3), LastSuccessUtc = null };
 
         var clamped = SortSchedule.ClampToNow(state, Now);
 
-        Assert.Equal(Now.AddDays(-1), clamped.EnabledAtUtc);
+        Assert.Equal(Now.AddDays(-1), clamped.ArmedAtUtc);
         Assert.Equal(Now, clamped.LastAttemptUtc);
         Assert.Null(clamped.LastSuccessUtc);
     }
@@ -491,7 +719,7 @@ public class SortScheduleTests
     public void The_schedule_says_why_it_cannot_run_naming_the_server_setting()
     {
         using var workspace = new TempWorkspace();
-        var config = new ServerConfig { SourcePath = workspace.Source, DestinationPath = workspace.Destination, ScheduleIntervalMinutes = 360 };
+        var config = new ServerConfig { SourcePath = workspace.Source, DestinationPath = workspace.Destination, Schedule = TestBackend.Every(360) };
         using var backend = new TestBackend(config);
         using var scheduler = backend.CreateScheduler();
 
@@ -512,7 +740,7 @@ public class SortScheduleTests
             CsvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"),
             SourcePath = workspace.Source,
             DestinationPath = destination,
-            ScheduleIntervalMinutes = 360
+            Schedule = TestBackend.Every(360)
         };
         using var backend = new TestBackend(config);
         using var scheduler = backend.CreateScheduler();
@@ -532,7 +760,7 @@ public class SortScheduleTests
             CsvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"),
             SourcePath = workspace.Source,
             DestinationPath = destination,
-            ScheduleIntervalMinutes = 360,
+            Schedule = TestBackend.Every(360),
             MountPointOf = folder => folder == workspace.Destination ? workspace.Destination : null
         };
         using var backend = new TestBackend(config);
@@ -599,11 +827,70 @@ public class SortScheduleTests
             config.Explain(new SortPathProblem(SortPathField.Source, SortPathProblemCode.NotFound, "")).Message);
     }
 
+    /// <summary>A schedule set long ago whose last run started then.</summary>
     private static ScheduleState Succeeded(DateTime startedUtc) => new()
     {
+        ArmedAtUtc = startedUtc.AddYears(-1),
         LastAttemptUtc = startedUtc,
         LastSuccessUtc = startedUtc
     };
+
+    /// <summary>The same, for the schedule <paramref name="backend"/> has.</summary>
+    private static ScheduleState WithHistory(ScheduleState state, TestBackend backend, DateTime startedUtc) => state with
+    {
+        ArmedAtUtc = startedUtc.AddYears(-1),
+        ArmedCondition = backend.Settings.Effective.Schedule.Condition,
+        LastAttemptUtc = startedUtc,
+        LastSuccessUtc = startedUtc
+    };
+
+    /// <summary>Has the backend's schedule due, as after a few days with the app closed.</summary>
+    private static void MakeOverdue(TestBackend backend)
+    {
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, Now.AddDays(-3)));
+    }
+
+    private static DateTime Utc(int year, int month, int day, int hour, int minute) => new(year, month, day, hour, minute, 0, DateTimeKind.Utc);
+
+    private static SchedulePlan DailyAt(string timeOfDay) => new() { Mode = ScheduleMode.Daily, Time = TimeOnly.Parse(timeOfDay) };
+
+    private static DateTime? NextRunUtc(int intervalMinutes, ScheduleState state) =>
+        SortSchedule.NextRunUtc(TestBackend.Every(intervalMinutes), state, Now, TimeZoneInfo.Utc);
+
+    private static DateTime? Daily(string timeOfDay, ScheduleState state, DateTime? now = null) =>
+        SortSchedule.NextRunUtc(DailyAt(timeOfDay), state, now ?? Now, TimeZoneInfo.Utc);
+
+    /// <summary>A backend with its paths chosen on the page, whose schedule can be changed.</summary>
+    private static TestBackend Unlocked(TempWorkspace workspace, string csvPath, TimeProvider time)
+    {
+        var backend = new TestBackend(new ServerConfig(), time);
+        Assert.True(backend.Settings.TryUpdate(
+            new AppSettingsPatch { CsvPath = csvPath, SourcePath = workspace.Source, DestinationPath = workspace.Destination }, out var error), error?.Message);
+        return backend;
+    }
+
+    private static void SetSchedule(TestBackend backend, string schedule)
+    {
+        Assert.True(SortSchedule.TryParsePlan(schedule, out var plan));
+        var patch = new SchedulePatch(
+            SortSchedule.Format(plan!.Mode), plan.IntervalMinutes, SortSchedule.Format(plan.Time), SortSchedule.Format(plan.Day));
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = patch }, out var error), error?.Message);
+    }
+
+    /// <summary>Runs the backend's scheduler while so many minutes pass.</summary>
+    private static async Task RunFor(TestBackend backend, FakeTimeProvider time, int minutes)
+    {
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await TestBackend.WaitUntil(
+            () => backend.Settings.Schedule.ArmedCondition == backend.Settings.Effective.Schedule.Condition, "the scheduler to start");
+        for (var minute = 0; minute < minutes; minute++)
+        {
+            await AdvanceAndSettle(time, TimeSpan.FromMinutes(1));
+        }
+
+        await scheduler.StopAsync(CancellationToken.None);
+    }
 
     /// <summary>Moves the fake clock on and gives the scheduler a moment to react to it.</summary>
     private static async Task AdvanceAndSettle(FakeTimeProvider time, TimeSpan by)

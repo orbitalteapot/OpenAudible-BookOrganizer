@@ -1,8 +1,12 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace ManagerApi.Services;
 
-/// <summary>The rules for when automatic sorting runs. Pure functions of the settings and the run history.</summary>
+/// <summary>
+/// The rules for when a sort is due by the clock. Pure functions of the schedule and the history.
+/// Sorting when new books arrive goes by the folders instead; see <see cref="LibraryWatch"/>.
+/// </summary>
 public static partial class SortSchedule
 {
     /// <summary>
@@ -20,40 +24,86 @@ public static partial class SortSchedule
     public static bool IsValidInterval(int minutes) => minutes >= MinimumIntervalMinutes;
 
     /// <summary>
-    /// When the next automatic run is due, or null when automatic sorting is off.
+    /// When the next sort is due by the clock, or null when none is: the schedule is off, or waits for
+    /// new books.
     ///
-    /// Due straight away when it has not been tried since it was turned on, so turning it on and
-    /// opening the app after a missed run both sort now. After a success, one interval after that
-    /// run started. After a failure, <see cref="RetryDelay"/> after it, but never later than a regular
-    /// run still due after that failure.
+    /// Always later than the moment the schedule was set (<see cref="ScheduleState.ArmedAtUtc"/>), so
+    /// choosing one never starts a sort. A time that has passed since then is due now: the app was
+    /// closed when it came. That is one sort, however many times passed.
     ///
-    /// A time in the future counts as now (see <see cref="ClampToNow"/>).
+    /// After a failed attempt it is <see cref="RetryDelay"/> after it, but never later than a regular
+    /// time still to come. A time in the future counts as now (see <see cref="ClampToNow"/>).
     /// </summary>
-    public static DateTime? NextRunUtc(int? intervalMinutes, ScheduleState state, DateTime nowUtc)
+    /// <param name="zone">The time zone daily and weekly times are in.</param>
+    public static DateTime? NextRunUtc(SchedulePlan plan, ScheduleState state, DateTime nowUtc, TimeZoneInfo zone)
     {
-        if (intervalMinutes is null)
+        if (plan.Mode is ScheduleMode.Off or ScheduleMode.Changes)
         {
             return null;
         }
 
         state = ClampToNow(state, nowUtc);
-        var lastAttempt = state.LastAttemptUtc;
-        if (lastAttempt is null || lastAttempt < state.EnabledAtUtc)
-        {
-            return nowUtc;
-        }
-
-        var normalDue = (state.LastSuccessUtc ?? lastAttempt.Value).AddMinutes(intervalMinutes.Value);
+        var armedAt = state.ArmedAtUtc ?? nowUtc;
+        var regular = plan.Mode == ScheduleMode.Interval
+            ? IntervalDueUtc(plan.IntervalMinutes, state.LastSuccessUtc, armedAt)
+            : NextSlotUtc(plan, state.LastAttemptUtc > armedAt ? state.LastAttemptUtc.Value : armedAt, zone);
         if (!LastAttemptFailed(state))
         {
-            return normalDue;
+            return regular;
         }
 
-        // The regular slot only brings a retry forward while it is still ahead of the failed attempt.
-        // Once that attempt was the regular run (or came later), the slot is used up; taking it would
+        // The regular time only brings a retry forward while it is still ahead of the failed attempt.
+        // Once that attempt was the regular one (or came later), the time is used up; taking it would
         // make the retry due at once, again and again, for as long as the drive stays unplugged.
-        var retryDue = lastAttempt.Value + RetryDelay;
-        return normalDue > lastAttempt.Value && normalDue < retryDue ? normalDue : retryDue;
+        var lastAttempt = state.LastAttemptUtc!.Value;
+        var retry = lastAttempt + RetryDelay;
+        return regular > lastAttempt && regular < retry ? regular : retry;
+    }
+
+    /// <summary>
+    /// One interval after the last sort, whoever started it. When that had passed before the schedule was
+    /// set, or nothing was ever sorted, one interval after it was set.
+    /// </summary>
+    private static DateTime IntervalDueUtc(int intervalMinutes, DateTime? lastSuccessUtc, DateTime armedAtUtc)
+    {
+        return lastSuccessUtc?.AddMinutes(intervalMinutes) is { } due && due > armedAtUtc
+            ? due
+            : armedAtUtc.AddMinutes(intervalMinutes);
+    }
+
+    /// <summary>The first daily or weekly time after <paramref name="afterUtc"/>.</summary>
+    private static DateTime NextSlotUtc(SchedulePlan plan, DateTime afterUtc, TimeZoneInfo zone)
+    {
+        // From the day before, for a time that a change of the clocks moves past midnight.
+        var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(afterUtc, zone)).AddDays(-1);
+        while (true)
+        {
+            if (plan.Mode == ScheduleMode.Daily || date.DayOfWeek == plan.Day)
+            {
+                var slot = ToUtc(date.ToDateTime(plan.Time), zone);
+                if (slot > afterUtc)
+                {
+                    return slot;
+                }
+            }
+
+            date = date.AddDays(1);
+        }
+    }
+
+    /// <summary>
+    /// The one moment a local time stands for. A time the clocks skip in spring becomes the first minute
+    /// after the gap; of a time they repeat in autumn it is the first, so a sort then runs once.
+    /// </summary>
+    private static DateTime ToUtc(DateTime local, TimeZoneInfo zone)
+    {
+        while (zone.IsInvalidTime(local))
+        {
+            local = local.AddMinutes(1);
+        }
+
+        var offset = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
+        return DateTime.SpecifyKind(local - offset, DateTimeKind.Utc);
     }
 
     /// <summary>
@@ -61,9 +111,8 @@ public static partial class SortSchedule
     ///
     /// A time in the future can only come from a clock that has since been set back. Taken at face
     /// value it would hold the schedule off until then. Counted as "now" afresh on every look it is
-    /// no better: the due time slides along with the clock, and an EnabledAtUtc that stays ahead of
-    /// every run starts one sort after another. So the scheduler saves the clamped times once, and
-    /// the next run is worked out from a fixed point.
+    /// no better: the due time slides along with the clock and never comes. So the scheduler saves the
+    /// clamped times once, and the next run is worked out from a fixed point.
     ///
     /// A failed attempt stays failed. When the clock has gone back past both the last success and
     /// the failed attempt after it, both would become "now", and equal times read as a success
@@ -80,16 +129,19 @@ public static partial class SortSchedule
 
         return state with
         {
-            EnabledAtUtc = NotAfter(state.EnabledAtUtc, nowUtc),
+            ArmedAtUtc = NotAfter(state.ArmedAtUtc, nowUtc),
             LastAttemptUtc = lastAttempt,
             LastSuccessUtc = lastSuccess
         };
     }
 
-    /// <summary>The last automatic attempt did not sort the library, so the next one is a retry.</summary>
+    /// <summary>
+    /// The last automatic attempt did not sort the library, and nothing has since, so the next one is a
+    /// retry. A sort started by hand after it did what it was for.
+    /// </summary>
     public static bool LastAttemptFailed(ScheduleState state)
     {
-        return state.LastAttemptUtc is not null && state.LastAttemptUtc != state.LastSuccessUtc;
+        return state.LastAttemptUtc is not null && (state.LastSuccessUtc is null || state.LastSuccessUtc < state.LastAttemptUtc);
     }
 
     /// <summary>
@@ -127,6 +179,86 @@ public static partial class SortSchedule
 
         minutes = (int)total;
         return true;
+    }
+
+    /// <summary>
+    /// Parses a whole schedule: "off", "changes", an interval as in <see cref="TryParseInterval"/>,
+    /// "daily 03:00" or "weekly sunday 03:00". Blank is null, nothing set. Unlike a blank one, "off" is a
+    /// choice.
+    /// </summary>
+    public static bool TryParsePlan(string? value, out SchedulePlan? plan)
+    {
+        plan = null;
+        var words = (value ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+        {
+            return true;
+        }
+
+        if (words.Length == 1 && TryParseMode(words[0], out var mode) && mode is ScheduleMode.Off or ScheduleMode.Changes)
+        {
+            plan = new SchedulePlan { Mode = mode };
+        }
+        else if (words.Length == 2 && Is(words[0], ScheduleMode.Daily) && TryParseTime(words[1], out var time))
+        {
+            plan = new SchedulePlan { Mode = ScheduleMode.Daily, Time = time };
+        }
+        else if (words.Length == 3 && Is(words[0], ScheduleMode.Weekly) && TryParseDay(words[1], out var day) && TryParseTime(words[2], out time))
+        {
+            plan = new SchedulePlan { Mode = ScheduleMode.Weekly, Day = day, Time = time };
+        }
+        else if (TryParseInterval(value, out var minutes))
+        {
+            plan = minutes is null
+                ? new SchedulePlan()
+                : new SchedulePlan { Mode = ScheduleMode.Interval, IntervalMinutes = minutes.Value };
+        }
+
+        return plan is not null;
+
+        static bool Is(string word, ScheduleMode mode) => string.Equals(word, mode.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool TryParseMode(string? value, out ScheduleMode mode) => TryParseName(value, out mode);
+
+    /// <summary>A day of the week by its English name or the first three letters of it.</summary>
+    public static bool TryParseDay(string? value, out DayOfWeek day)
+    {
+        var name = value?.Trim() ?? "";
+        day = Enum.GetValues<DayOfWeek>().FirstOrDefault(candidate => Matches(candidate));
+        return Matches(day);
+
+        bool Matches(DayOfWeek candidate) =>
+            string.Equals(candidate.ToString(), name, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(candidate.ToString()[..3], name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A 24-hour time, "03:00".</summary>
+    public static bool TryParseTime(string? value, out TimeOnly time)
+    {
+        return TimeOnly.TryParseExact(value?.Trim(), ["HH:mm", "H:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
+    }
+
+    public static string Format(TimeOnly time) => time.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+    public static string Format(DayOfWeek day) => day.ToString().ToLowerInvariant();
+
+    public static string Format(ScheduleMode mode) => mode.ToString().ToLowerInvariant();
+
+    /// <summary>By name only: <see cref="Enum.TryParse{T}(string, bool, out T)"/> would take "7" as well.</summary>
+    private static bool TryParseName<T>(string? value, out T result) where T : struct, Enum
+    {
+        foreach (var candidate in Enum.GetValues<T>())
+        {
+            if (string.Equals(candidate.ToString(), value?.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                result = candidate;
+                return true;
+            }
+        }
+
+        result = default;
+        return false;
     }
 
     private static DateTime? NotAfter(DateTime? value, DateTime nowUtc) => value > nowUtc ? nowUtc : value;

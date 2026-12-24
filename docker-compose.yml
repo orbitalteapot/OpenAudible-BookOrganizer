@@ -1,62 +1,82 @@
+# Change the two /path/to/your/... folders, put your OpenAudible export in ./data as books.csv, run
+# "docker compose up -d" and open http://localhost:5123. Everything commented out is optional.
 services:
-  book-organizer-web:
-    build:
-      context: .
-      dockerfile: ManagerApi/Dockerfile
-    environment:
-      # The three paths are fixed by these variables: the Sort page shows them, with whether each
-      # was found, but cannot change them. The startup log (docker logs) lists them too.
-      # Path inside the container where the OpenAudible CSV export is mounted
-      CSV_PATH: /data/books.csv
-      # Path inside the container where source audiobook files are mounted
-      SOURCE_PATH: /source
-      # Path inside the container where sorted books are written: the library folder, inside the
-      # folder mounted at /destination below (here, "Audiobooks" on a share mounted at /mnt/nas on the
-      # host). It must already exist: sorts never create it here, so a forgotten mount or an
-      # unmounted drive is reported instead of the library being copied into the container.
-      DESTINATION_PATH: /destination/nas/Audiobooks
-      # Update check used until one is chosen on the Sort page: "quick" (size and sampled contents)
-      # or "full" (every byte). The page's choice is saved in /data/settings.json and wins after that.
-      COMPARISON_MODE: quick
-      # Sort automatically: "6h", "12h", "1d", ... (at least 15 minutes). This fixes the schedule;
-      # the Sort page shows it but cannot change it. Leave it out, or use "off", to choose automatic
-      # sorting on the Sort page instead. A value that cannot be read is ignored, with a warning on
-      # the Sort page.
-      # SORT_INTERVAL: 6h
-      # Books copied at once at the "Normal" copy speed (the default depends on the CPU). The Sort
-      # page's "Gentle" copy speed always copies one book at a time.
-      # OABO_MAX_PARALLELISM: 2
-    # The container runs as root unless told otherwise, so the sorted books would belong to root on
-    # the host and could not be renamed or deleted over SMB or by another app running as you. Set
-    # this to your own user and group ids (run `id` on the host) to have them owned by you instead.
-    # That user must be able to read the source, write the destination and write ./data.
-    # user: "1000:1000"
+  book-organizer:
+    image: ghcr.io/orbitalteapot/openaudible-bookorganizer:latest
+    # To build it from this repository instead, remove "image" and use:
+    # build:
+    #   context: .
+    #   dockerfile: ManagerApi/Dockerfile
+    container_name: openaudible-bookorganizer
+    restart: unless-stopped
     ports:
       - "5123:5123"
+
+    environment:
+      # Who the sorted books belong to: your own user and group ids (run `id` on the host). Without
+      # them the container works as root, and you could not rename or delete the books yourself.
+      PUID: 1000
+      PGID: 1000
+
+      # Where the export and the two folders are inside the container. The Sort page shows them, with
+      # whether each was found, but cannot change them.
+      CSV_PATH: /data/books.csv
+      SOURCE_PATH: /source
+      DESTINATION_PATH: /destination
+
+      # Ask for a name ("admin") and this password. Set it if anyone else can reach this port.
+      # OABO_PASSWORD: change-me
+
+      # Sort on its own: "6h", "12h", "1d", ... (at least 15 minutes). This fixes the schedule; leave
+      # it out to choose one on the Automation page instead.
+      # SORT_INTERVAL: 6h
+
+      # What the page starts out with. A choice made on the page is saved in ./data and wins.
+      # FOLDER_LAYOUT: bookNumber      # or bookNumberTitle, seriesTitle, authorTitle
+      # COPY_COVERS: "true"            # the cover image beside each book
+      # WRITE_DETAILS: "true"          # an .opf file with author, narrator, series, ...
+      # COMPARISON_MODE: quick         # or "full", which reads every byte of every book
+
+      # Tell another service when a sort is done; Slack and Discord webhook addresses work as they are.
+      # WEBHOOK_URL: https://example.com/hook
+      # WEBHOOK_ON: changes            # or "problems", or "always"
+
+      # Books copied at once at the "Normal" copy speed (the default depends on the CPU).
+      # OABO_MAX_PARALLELISM: 2
+      # "002" lets everyone in your group change the sorted books, not only you.
+      # UMASK: "002"
+
     volumes:
-      # Place your OpenAudible CSV export (books.csv) in a local ./data folder. The choices made on
-      # the Sort page, and when automatic sorting last ran, are kept here too (settings.json), so
-      # they survive a restart or a new image.
+      # Your export goes here. The settings and the history of earlier sorts are kept here too, so
+      # they survive a new image.
       - ./data:/data
-      # Replace the left-hand side with your actual audiobook source directory. It is only read.
-      # Without this line the Sort page shows the source folder as not found inside the container.
-      - /path/to/your/audiobooks:/source
-      # Replace the source path with the host folder the drive or NAS share holding your library is
-      # mounted in (/mnt for a share mounted at /mnt/nas, /media/you for a USB disk), not the mount
-      # point itself, and point DESTINATION_PATH at the library folder inside it. Without this entry
-      # nothing is sorted: the Sort page shows the destination folder as not found, rather than
-      # copying the library somewhere inside the container where it would be lost.
-      # A folder that is always there, because Docker starts a container once: had the bind named
-      # the library folder, a share mounted after Docker at boot (or a disk unplugged when the
-      # container restarts) would fail that start, and "restart" never tries a failed start again,
-      # so the organizer would stay stopped. "rslave" passes the drive in once the host mounts it;
-      # until then the library folder is missing, and automatic sorts retry every 15 minutes.
-      # Written out in full because the short "host:container" form creates a host folder that is
-      # missing as an empty one on the system disk.
+      # The folder OpenAudible saves its books in. It is only ever read, and "ro" makes sure of it.
+      - /path/to/your/audiobooks:/source:ro
+      # The library to sort into. The folder must exist: written the short way, like the two above,
+      # Docker would create a missing one, and a mistyped path or an unplugged drive would have the
+      # library copied somewhere you never look.
       - type: bind
-        source: /mnt
+        source: /path/to/your/library
         target: /destination
         bind:
-          propagation: rslave
           create_host_path: false
-    restart: unless-stopped
+
+      # For a library on a USB disk or a NAS share, use this in place of the entry above. Bind the
+      # folder the drive is mounted IN (/mnt for a share mounted at /mnt/nas, /media/you for a USB
+      # disk), and set DESTINATION_PATH to the library inside it, such as /destination/nas/Audiobooks.
+      # Docker starts a container once: bound directly, a share that is mounted after Docker at boot
+      # fails that start, and "restart" never tries a failed start again. The folder around it is
+      # always there, and "rslave" passes the drive in whenever the host mounts it. Until then the
+      # page says the library is missing, and automatic sorts try again every 15 minutes.
+      # - type: bind
+      #   source: /mnt
+      #   target: /destination
+      #   bind:
+      #     propagation: rslave
+      #     create_host_path: false
+
+    # Give the container no more than it needs. The three capabilities are what PUID and PGID take.
+    # read_only: true
+    # security_opt: ["no-new-privileges:true"]
+    # cap_drop: [ALL]
+    # cap_add: [CHOWN, SETUID, SETGID]

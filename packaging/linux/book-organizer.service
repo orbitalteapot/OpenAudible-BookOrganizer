@@ -1,0 +1,53 @@
+[Unit]
+Description=OpenAudible Book Organizer
+Documentation=file:/usr/share/doc/book-organizer/README https://github.com/orbitalteapot/OpenAudible-BookOrganizer
+Wants=network-online.target
+# After the drives and shares in /etc/fstab, so that a library on one of them is there.
+After=network-online.target remote-fs.target
+
+[Service]
+Type=exec
+# Which books it can read and where it can write is up to the ordinary permissions of this user. To
+# run it as yourself instead: sudo systemctl edit book-organizer
+User=book-organizer
+Group=book-organizer
+# /var/lib/book-organizer: the settings and the history of earlier sorts. systemd makes the folder
+# and gives it to whichever user is set above.
+StateDirectory=book-organizer
+StateDirectoryMode=0750
+EnvironmentFile=-/etc/book-organizer/server.env
+ExecStart=/usr/bin/book-organizer serve --data /var/lib/book-organizer
+Restart=on-failure
+RestartSec=5
+# 2 is an option it does not know; starting it again changes nothing.
+RestartPreventExitStatus=2
+TimeoutStopSec=30
+
+# The system itself is out of reach. ProtectSystem=strict and ProtectHome are left out on purpose:
+# they would hide or lock the library, wherever it is, until its folder was listed here as well as
+# chosen on the page.
+ProtectSystem=full
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# MemoryDenyWriteExecute would stop .NET, which compiles its code while it runs.
+
+[Install]
+WantedBy=multi-user.target
