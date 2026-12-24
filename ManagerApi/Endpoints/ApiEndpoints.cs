@@ -147,9 +147,9 @@ public static class ApiEndpoints
             .WithSummary("Which books have their audio in the source folder, in the order of the books.")
             .Produces<BookFilesResponse>();
 
-        app.MapGet("/api/books/cover", (int? index, string? v, LibraryService library, HttpResponse response) =>
+        app.MapGet("/api/books/cover", async (int? index, string? v, LibraryService library, HttpResponse response, CancellationToken cancellationToken) =>
             {
-                if (index is null || library.FindCover(index.Value, v) is not { } cover)
+                if (index is null || await library.FindCoverAsync(index.Value, v, cancellationToken) is not { } cover)
                 {
                     return Results.NotFound(new ErrorResponse("There is no cover for this book."));
                 }

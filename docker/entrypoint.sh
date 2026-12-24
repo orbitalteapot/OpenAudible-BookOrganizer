@@ -85,7 +85,7 @@ fi
 # organizer writes there: never the export beside them, and never anything in the library, which may
 # be shared and is far too large to walk at every start. -h, so a link changes and not its target.
 settings=${OABO_SETTINGS_PATH:-/data/settings.json}
-for path in /data "$settings" "$settings.lock" "$(dirname "$settings")/history.json"; do
+for path in /data "$settings" "$settings.lock" "$settings.watched" "$(dirname "$settings")/history.json"; do
     if [ -e "$path" ] && [ "$(stat -c %u:%g "$path")" != "$puid:$pgid" ]; then
         chown -h "$puid:$pgid" "$path" 2> /dev/null ||
             warn "Could not make $puid:$pgid the owner of $path, so settings may not be saved."

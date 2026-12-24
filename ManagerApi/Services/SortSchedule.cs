@@ -21,7 +21,20 @@ public static partial class SortSchedule
     /// </summary>
     public static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(15);
 
+    /// <summary>How soon books that keep failing are tried again: after the first time, the second, and so on.</summary>
+    private static readonly TimeSpan[] RetryDelays = [RetryDelay, TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromDays(1)];
+
+    /// <summary>
+    /// How far ahead of the clock a time in the history may be without the clock having been set back: it is
+    /// put right by seconds all the time, and a sort that had just started at 03:00 must not start again when
+    /// 03:00 comes a second time.
+    /// </summary>
+    private static readonly TimeSpan ClockTolerance = TimeSpan.FromMinutes(5);
+
     public static bool IsValidInterval(int minutes) => minutes >= MinimumIntervalMinutes;
+
+    /// <summary>How soon the same books are tried again when they have failed so many times in a row.</summary>
+    public static TimeSpan RetryDelayAfter(int tries) => RetryDelays[Math.Clamp(tries, 1, RetryDelays.Length) - 1];
 
     /// <summary>
     /// When the next sort is due by the clock, or null when none is: the schedule is off, or waits for
@@ -107,32 +120,47 @@ public static partial class SortSchedule
     }
 
     /// <summary>
-    /// <paramref name="state"/> with every time later than <paramref name="nowUtc"/> brought back to it.
-    ///
-    /// A time in the future can only come from a clock that has since been set back. Taken at face
-    /// value it would hold the schedule off until then. Counted as "now" afresh on every look it is
-    /// no better: the due time slides along with the clock and never comes. So the scheduler saves the
-    /// clamped times once, and the next run is worked out from a fixed point.
-    ///
-    /// A failed attempt stays failed. When the clock has gone back past both the last success and
-    /// the failed attempt after it, both would become "now", and equal times read as a success
-    /// (see <see cref="LastAttemptFailed"/>); so the success is put one tick before the attempt.
+    /// Whether <paramref name="state"/> holds a time later than <paramref name="nowUtc"/>. That can only come
+    /// from a clock that has since been set back.
     /// </summary>
-    public static ScheduleState ClampToNow(ScheduleState state, DateTime nowUtc)
+    public static bool IsAheadOf(ScheduleState state, DateTime nowUtc)
     {
-        var lastAttempt = NotAfter(state.LastAttemptUtc, nowUtc);
-        var lastSuccess = NotAfter(state.LastSuccessUtc, nowUtc);
-        if (LastAttemptFailed(state) && lastSuccess == lastAttempt)
+        var latest = nowUtc + ClockTolerance;
+        return state.ArmedAtUtc > latest || state.LastAttemptUtc > latest || state.LastSuccessUtc > latest;
+    }
+
+    /// <summary>
+    /// <paramref name="state"/> with every time later than <paramref name="nowUtc"/> brought back, when the
+    /// clock has been set back (see <see cref="IsAheadOf"/>).
+    ///
+    /// Taken at face value such a time would hold the schedule off until then. Counted as "now" afresh on
+    /// every look it is no better: the due time slides along with the clock and never comes. So whoever
+    /// looks more than once gives a fixed moment for them to count as (see <see cref="SetBackClock"/>).
+    ///
+    /// A failed attempt stays failed, and one that worked stays that. When both the last success and the
+    /// last attempt become the same time, they read as a success (see <see cref="LastAttemptFailed"/>), and
+    /// when only the success is brought back, as a failure; so the success is then put where it belongs.
+    /// </summary>
+    /// <param name="countAsUtc">What such a time is brought back to, no later than now. Now when not given.</param>
+    public static ScheduleState ClampToNow(ScheduleState state, DateTime nowUtc, DateTime? countAsUtc = null)
+    {
+        if (!IsAheadOf(state, nowUtc))
         {
-            lastSuccess = lastAttempt!.Value.AddTicks(-1);
+            return state;
         }
 
-        return state with
+        var clamped = state with
         {
-            ArmedAtUtc = NotAfter(state.ArmedAtUtc, nowUtc),
-            LastAttemptUtc = lastAttempt,
-            LastSuccessUtc = lastSuccess
+            ArmedAtUtc = NotAhead(state.ArmedAtUtc),
+            LastAttemptUtc = NotAhead(state.LastAttemptUtc),
+            LastSuccessUtc = NotAhead(state.LastSuccessUtc)
         };
+        var failed = LastAttemptFailed(state);
+        return LastAttemptFailed(clamped) == failed
+            ? clamped
+            : clamped with { LastSuccessUtc = failed ? clamped.LastAttemptUtc!.Value.AddTicks(-1) : clamped.LastAttemptUtc };
+
+        DateTime? NotAhead(DateTime? time) => time > nowUtc ? countAsUtc ?? nowUtc : time;
     }
 
     /// <summary>
@@ -260,8 +288,6 @@ public static partial class SortSchedule
         result = default;
         return false;
     }
-
-    private static DateTime? NotAfter(DateTime? value, DateTime nowUtc) => value > nowUtc ? nowUtc : value;
 
     [GeneratedRegex(@"^(?<amount>\d+)\s*(?<unit>[mhd]?)$")]
     private static partial Regex IntervalPattern();

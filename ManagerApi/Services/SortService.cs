@@ -25,7 +25,7 @@ public sealed class SortService : IHostedService
     private readonly ILogger<SortService> _logger;
     private readonly object _lock = new();
 
-    private RunStatus _status = RunStatus.Idle;
+    private RunStatus _status;
     private ActiveRun? _active;
 
     public SortService(
@@ -46,6 +46,7 @@ public sealed class SortService : IHostedService
         _time = time;
         _appStopping = lifetime.ApplicationStopping;
         _logger = logger;
+        _status = journal.Interrupted ?? RunStatus.Idle;
     }
 
     public bool IsSorting
@@ -213,6 +214,7 @@ public sealed class SortService : IHostedService
     {
         var token = run.Cancellation.Token;
         var startedUtc = UtcNow();
+        _journal.Begin(GetStatus());
         var armedAtUtc = _settings.Schedule.ArmedAtUtc;
         var destinationPath = settings.DestinationPath!;
         LibraryFingerprint? seen = null;
@@ -253,15 +255,22 @@ public sealed class SortService : IHostedService
 
         return Finish(run, finish, final =>
         {
-            // A person who cancels an automatic sort has said they can do without it, so what set it off
-            // must not set it off again at once. Canceling one they started themselves says no such thing.
-            if (final.Error is null && (!final.IsCanceled || trigger == RunTrigger.Scheduled))
+            _logger.LogInformation("{Summary}", RunSummary.Describe(final));
+            var isRepeat = !_journal.Record(final);
+
+            var record = RunRecord.From(final);
+            if (settings.Schedule.Mode == ScheduleMode.Changes && record.LeftBooksUnsorted)
             {
+                // By the clock, the next sort sees to a book that could not be sorted. When new books are what
+                // sets a sort off, that book has to go on counting as one, or it would never be sorted.
+                _settings.RecordUnsorted(record, armedAtUtc, seen, isRepeat);
+            }
+            else if (final.Error is null && (!final.IsCanceled || trigger == RunTrigger.Scheduled))
+            {
+                // A person who cancels an automatic sort has said they can do without it, so what set it off
+                // must not set it off again at once. Canceling one they started themselves says no such thing.
                 _settings.RecordSorted(startedUtc, armedAtUtc, seen);
             }
-
-            _logger.LogInformation("{Summary}", RunSummary.Describe(final));
-            _journal.Record(final);
         });
     }
 

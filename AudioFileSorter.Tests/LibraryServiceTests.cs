@@ -19,24 +19,54 @@ public class LibraryServiceTests
             await Read(backend);
 
             // Scrolling on the PC all the while, which keeps its reading among the last used.
-            Assert.NotNull(backend.Library.FindCover(0, onThePc));
+            Assert.NotNull(await backend.Library.FindCoverAsync(0, onThePc));
         }
     }
 
     [Fact]
-    public async Task Readings_nobody_uses_any_more_are_let_go()
+    public async Task Readings_of_an_older_export_are_let_go_when_nobody_uses_them()
     {
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("the-hobbit.jpg", "picture");
-        using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"));
+        var csv = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit");
+        using var backend = TestBackend.LockedTo(workspace, csv);
         var tokens = new List<string>();
         for (var opened = 0; opened < LibraryService.KeptReadings + 1; opened++)
         {
             tokens.Add(await Read(backend));
         }
 
-        Assert.Null(backend.Library.FindCover(0, tokens[0]));
-        Assert.All(tokens.Skip(1), token => Assert.NotNull(backend.Library.FindCover(0, token)));
+        File.AppendAllText(csv, "\n");
+
+        Assert.Null(await backend.Library.FindCoverAsync(0, tokens[0]));
+        foreach (var token in tokens.Skip(1))
+        {
+            Assert.NotNull(await backend.Library.FindCoverAsync(0, token));
+        }
+    }
+
+    [Fact]
+    public async Task A_page_that_was_open_during_a_restart_keeps_its_covers_as_long_as_the_export_is_the_same()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.jpg", "picture");
+        var csv = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit");
+        string token;
+        using (var before = TestBackend.LockedTo(workspace, csv))
+        {
+            token = await Read(before);
+        }
+
+        using (var restarted = TestBackend.LockedTo(workspace, csv))
+        {
+            var covers = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => restarted.Library.FindCoverAsync(0, token)));
+            Assert.All(covers, Assert.NotNull);
+            Assert.Null(await restarted.Library.FindCoverAsync(0, "0123456789abcdef"));
+        }
+
+        File.AppendAllText(csv, "\n");
+        using var afterAnotherExport = TestBackend.LockedTo(workspace, csv);
+        Assert.Null(await afterAnotherExport.Library.FindCoverAsync(0, token));
     }
 
     [Fact]
@@ -45,7 +75,7 @@ public class LibraryServiceTests
         using var workspace = new TempWorkspace();
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"));
         var first = await Read(backend);
-        Assert.Null(backend.Library.FindCover(0, first));
+        Assert.Null(await backend.Library.FindCoverAsync(0, first));
 
         workspace.WriteSourceFile("the-hobbit.jpg", "picture");
         var second = await Read(backend);
@@ -53,8 +83,8 @@ public class LibraryServiceTests
         // Two devices taking turns: were either's list of the folders dropped, the first would now find the cover.
         for (var turn = 0; turn < 3; turn++)
         {
-            Assert.NotNull(backend.Library.FindCover(0, second));
-            Assert.Null(backend.Library.FindCover(0, first));
+            Assert.NotNull(await backend.Library.FindCoverAsync(0, second));
+            Assert.Null(await backend.Library.FindCoverAsync(0, first));
         }
     }
 
@@ -73,7 +103,7 @@ public class LibraryServiceTests
 
         Assert.False(firstBooks.IsAlive);
         workspace.WriteSourceFile("the-hobbit.jpg", "picture");
-        Assert.NotNull(backend.Library.FindCover(0, firstToken));
+        Assert.NotNull(await backend.Library.FindCoverAsync(0, firstToken));
     }
 
     [Fact]

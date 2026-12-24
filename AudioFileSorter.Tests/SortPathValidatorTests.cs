@@ -153,6 +153,25 @@ public class SortPathValidatorTests
         }
     }
 
+    [Fact]
+    public void A_destination_that_cannot_be_written_is_reported_in_the_same_words_every_time()
+    {
+        // Not even root can write there.
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var workspace = new TempWorkspace();
+
+        var first = SortPathValidator.Validate(null, workspace.Source, "/proc", createDestination: false);
+        var second = SortPathValidator.Validate(null, workspace.Source, "/proc", createDestination: false);
+
+        AssertProblem(SortPathField.Destination, SortPathProblemCode.NotWritable, first);
+        Assert.Equal(first!.Message, second!.Message);
+        Assert.Contains("'/proc'", first.Message);
+    }
+
     private static void AssertProblem(SortPathField field, SortPathProblemCode code, SortPathProblem? problem)
     {
         Assert.NotNull(problem);

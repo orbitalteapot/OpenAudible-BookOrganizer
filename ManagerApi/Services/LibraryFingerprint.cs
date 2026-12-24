@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ManagerApi.Services;
 
 /// <summary>
@@ -21,9 +23,36 @@ public sealed record LibraryFingerprint(
     string? Images,
     IReadOnlyList<string> EmptyFiles)
 {
+    /// <summary>
+    /// The files one by one. They would make the settings file, which is written often, a hundred times as
+    /// large, so they are kept beside it (see <see cref="SettingsStore"/>). Null when that has been lost, or
+    /// has never been: until the files are next found unchanged, any that are gone then count as a change.
+    /// </summary>
+    [JsonIgnore]
+    public FileMarks? Marks { get; init; }
+
+    /// <summary>Whether there are books in the source folder itself, as far as that is known.</summary>
+    [JsonIgnore]
+    public bool HasBooksInSource => Marks?.Files.ContainsKey(SourcePath) ?? Files.Length > 0;
+
     /// <summary>Whether both hold the same export and files.</summary>
     public bool HoldsSameAs(LibraryFingerprint other) =>
         Export == other.Export && Files == other.Files && Images == other.Images;
+
+    /// <summary>Whether nothing was added or changed since <paramref name="earlier"/>. Files that are gone are nothing to sort.</summary>
+    public bool HasNothingNewSince(LibraryFingerprint earlier) =>
+        HoldsSameAs(earlier) ||
+        (Export == earlier.Export && Marks is not null && earlier.Marks is not null && Marks.AreAllIn(earlier.Marks));
+
+    /// <summary>
+    /// This one, still knowing what <paramref name="earlier"/> had in the folders besides the source in which
+    /// nothing is found now. That is where the export says a book once was, often on another drive. While that
+    /// is away its books are not gone, and when it is back they are not new.
+    /// </summary>
+    public LibraryFingerprint Remembering(LibraryFingerprint? earlier) =>
+        Marks is not null && earlier?.Marks is not null && SourcePath == earlier.SourcePath
+            ? this with { Marks = Marks.FilledFrom(earlier.Marks, SourcePath) }
+            : this;
 
     /// <summary>
     /// This one, with the parts that <paramref name="current"/> is not about the same thing for taken from it.
@@ -36,14 +65,29 @@ public sealed record LibraryFingerprint(
         var next = this;
         if (ExportPath != current.ExportPath)
         {
-            next = next with { ExportPath = current.ExportPath, Export = current.Export };
+            // The other export may name books in other folders, which are then looked in from now on.
+            next = next with
+            {
+                ExportPath = current.ExportPath,
+                Export = current.Export,
+                Marks = Marks is null || current.Marks is null ? Marks : Marks.FilledFrom(current.Marks, SourcePath)
+            };
         }
 
         if (SourcePath != current.SourcePath)
         {
-            return next with { SourcePath = current.SourcePath, Files = current.Files, Images = current.Images, EmptyFiles = current.EmptyFiles };
+            return next with
+            {
+                SourcePath = current.SourcePath,
+                Files = current.Files,
+                Images = current.Images,
+                EmptyFiles = current.EmptyFiles,
+                Marks = current.Marks
+            };
         }
 
-        return Images is null != current.Images is null ? next with { Images = current.Images } : next;
+        return Images is null != current.Images is null
+            ? next with { Images = current.Images, Marks = next.Marks is null || current.Marks is null ? null : next.Marks with { Images = current.Marks.Images } }
+            : next;
     }
 }

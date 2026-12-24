@@ -314,6 +314,14 @@ describe('summariseSchedule', () => {
     expect(summarise({ mode: 'daily' }, { retrying: true, nextRunUtc: inMinutes(-1), lastRun }).text).toBe('Retrying now.');
   });
 
+  it('says a sort is retried because some books could not be sorted, and where to read why', () => {
+    const lastRun = { counts: noCounts({ new: 3, failed: 1 }), isCanceled: false, error: null };
+
+    expect(summarise({ mode: 'changes' }, { retrying: true, nextRunUtc: inMinutes(15), lastRun }).detail).toBe(
+      '1 book could not be sorted. History says why.'
+    );
+  });
+
   it('says a sort is retried because the one started by hand that it waited for was canceled', () => {
     const lastRun = { trigger: 'manual', counts: noCounts({ new: 88 }), isCanceled: true, error: null };
 

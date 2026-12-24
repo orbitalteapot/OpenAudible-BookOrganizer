@@ -10,7 +10,9 @@ public sealed record SavedState(AppSettings Settings, ScheduleState Schedule);
 
 /// <summary>
 /// Keeps the settings and the schedule history in one JSON file, so they survive a restart:
-/// <c>{ "version": 1, "settings": {...}, "schedule": {...} }</c>. With no path it keeps nothing.
+/// <c>{ "version": 1, "settings": {...}, "schedule": {...} }</c>. With no path it keeps nothing. What is
+/// remembered of each file in the source folder (see <see cref="FileMarks"/>) is in one beside it, which is
+/// only written when that changes, and can be lost without harm.
 ///
 /// A file that cannot be read or written is logged rather than allowed to stop the app, and a value
 /// in it that makes no sense falls back to its default on its own, so one bad entry (a hand edit, a
@@ -39,6 +41,12 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
     };
 
     private readonly string? _path = string.IsNullOrWhiteSpace(path) ? null : path;
+
+    /// <summary>Named after the settings file, so that whoever removes that and what goes with it finds this one.</summary>
+    private string MarksPath => _path + ".watched";
+
+    /// <summary>What <see cref="MarksPath"/> holds.</summary>
+    private FileMarks? _savedMarks;
 
     /// <summary>The file could not be read and could not be moved aside, so it must not be saved over.</summary>
     private bool _keepUnreadableFile;
@@ -142,7 +150,6 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
 
             var file = new { version = FileVersion, settings = StoredSettings.From(state.Settings), schedule = state.Schedule };
             AtomicFile.Write(_path, stream => JsonSerializer.Serialize(stream, file, JsonOptions));
-            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -151,6 +158,57 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
             // The system's reason names the file; the person also needs to know which folder to fix.
             error = $"{ex.Message.TrimEnd('.')}. Check that the folder {Path.GetDirectoryName(Path.GetFullPath(_path))} can be written.";
             return false;
+        }
+
+        SaveMarks(state.Schedule.Baseline);
+        return true;
+    }
+
+    /// <summary>The marks, with the digests of the fingerprint they are about, so they are never taken for another one's.</summary>
+    private sealed record StoredMarks(string Files, string? Images, FileMarks Marks);
+
+    private void SaveMarks(LibraryFingerprint? baseline)
+    {
+        if (baseline?.Marks is not { } marks || ReferenceEquals(marks, _savedMarks))
+        {
+            return;
+        }
+
+        try
+        {
+            AtomicFile.Write(
+                MarksPath, stream => JsonSerializer.Serialize(stream, new StoredMarks(baseline.Files, baseline.Images, marks), JsonSerializerOptions.Web));
+            _savedMarks = marks;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not save which files were seen to {Path}", MarksPath);
+        }
+    }
+
+    private LibraryFingerprint? WithMarks(LibraryFingerprint? baseline)
+    {
+        if (baseline is null || !File.Exists(MarksPath))
+        {
+            return baseline;
+        }
+
+        try
+        {
+            using var stream = File.OpenRead(MarksPath);
+            var stored = JsonSerializer.Deserialize<StoredMarks>(stream, CompleteOnly);
+            if (stored is null || stored.Files != baseline.Files || stored.Images != baseline.Images)
+            {
+                return baseline;
+            }
+
+            _savedMarks = stored.Marks;
+            return baseline with { Marks = stored.Marks };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            logger.LogWarning(ex, "Could not read which files were seen from {Path}", MarksPath);
+            return baseline;
         }
     }
 
@@ -293,7 +351,8 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
             LastAttemptUtc = ReadTime(element, "lastAttemptUtc"),
             LastSuccessUtc = ReadTime(element, "lastSuccessUtc"),
             LastRun = ReadObject<RunRecord>(element, "lastRun"),
-            Baseline = ReadObject<LibraryFingerprint>(element, "baseline"),
+            Baseline = WithMarks(ReadObject<LibraryFingerprint>(element, "baseline")),
+            Unsorted = ReadObject<UnsortedBooks>(element, "unsorted"),
             MarkedDestinationPath = ReadString(element, "markedDestinationPath")
         };
     }
@@ -333,7 +392,20 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
 
     private DateTime? ReadTime(JsonElement parent, string name)
     {
-        return Read(parent, name, value => value.ValueKind == JsonValueKind.String && value.TryGetDateTime(out var time) ? time : (DateTime?)null);
+        return Read(parent, name, value => value.ValueKind == JsonValueKind.String ? ToUtc(value) : null);
+
+        // Written in UTC. One without an offset is taken to be that too, and one no clock has shown since this
+        // app was made is not worked with: a year 1 or 9999 has no day before or after it.
+        static DateTime? ToUtc(JsonElement value)
+        {
+            if (!value.TryGetDateTime(out var written) || !value.TryGetDateTimeOffset(out var moment))
+            {
+                return null;
+            }
+
+            var time = written.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(written, DateTimeKind.Utc) : moment.UtcDateTime;
+            return time.Year is >= 2000 and < 9999 ? time : null;
+        }
     }
 
     /// <summary>

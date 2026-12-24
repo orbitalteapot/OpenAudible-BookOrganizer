@@ -1,10 +1,15 @@
+using System.Security.Cryptography;
+using System.Text;
 using AudioFileSorter;
 using AudioFileSorter.Model;
 
 namespace ManagerApi.Services;
 
 /// <summary>The library as read from the export at one moment.</summary>
-/// <param name="Token">Different for every reading, so a cover's address is never one a browser kept for another book.</param>
+/// <param name="Token">
+/// Different for every reading, so a cover's address is never one a browser kept for another book. It begins
+/// with what the export looked like (see <see cref="LibraryService.MarkOf"/>).
+/// </param>
 /// <param name="ExportPath">The export it was read from.</param>
 /// <param name="ExportStamp">What the export looked like then (see <see cref="LibraryService.Stamp"/>).</param>
 public sealed record LoadedLibrary(
@@ -35,6 +40,7 @@ public sealed class LibraryService(SettingsService settings)
     internal const int KeptReadings = 8;
 
     private readonly object _lock = new();
+    private readonly SemaphoreSlim _readingAgain = new(1);
 
     /// <summary>
     /// What was read for a page, the last used first. Each device that opens the page has the export read
@@ -130,6 +136,69 @@ public sealed class LibraryService(SettingsService settings)
     }
 
     /// <summary>
+    /// The reading <paramref name="token"/> stands for, made again when it is no longer in memory, as after a
+    /// restart. Only when the export is still what it was, or the places in the list could be other books'.
+    /// </summary>
+    private async Task<LoadedLibrary?> ReadingOfAsync(string token, CancellationToken cancellationToken)
+    {
+        if (InMemory() is { } library || !IsOfCurrentExport())
+        {
+            return InMemory();
+        }
+
+        // A page asks for a screenful of covers at once, and one reading serves them all.
+        await _readingAgain.WaitAsync(cancellationToken);
+        try
+        {
+            if (InMemory() is { } readMeanwhile)
+            {
+                return readMeanwhile;
+            }
+
+            var current = await LoadCurrentAsync(settings.Effective.CsvPath!, cancellationToken);
+            if (!token.StartsWith(MarkOf(current.ExportPath, current.ExportStamp), StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            library = current with { Token = token };
+            lock (_lock)
+            {
+                UseFirst(library);
+            }
+
+            return library;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+        finally
+        {
+            _readingAgain.Release();
+        }
+
+        LoadedLibrary? InMemory()
+        {
+            lock (_lock)
+            {
+                return ReadingOf(token);
+            }
+        }
+
+        bool IsOfCurrentExport() =>
+            settings.Effective.CsvPath is { } csvPath && Stamp(csvPath) is { } stamp &&
+            token.StartsWith(MarkOf(csvPath, stamp), StringComparison.Ordinal);
+    }
+
+    /// <summary>A short mark for the export at a path as it looked at one moment. The same in every run of the program.</summary>
+    private static string MarkOf(string csvPath, (DateTime LastWriteUtc, long Length)? stamp)
+    {
+        var look = $"{Path.GetFullPath(csvPath)}\n{stamp?.LastWriteUtc.Ticks}\n{stamp?.Length}";
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(look)))[..12];
+    }
+
+    /// <summary>
     /// The library a sort or a preview works from: what is in memory, or the export read again when
     /// nothing is, when it is for another file, or when that file has changed on disk since.
     /// </summary>
@@ -156,7 +225,8 @@ public sealed class LibraryService(SettingsService settings)
     {
         var stamp = Stamp(csvPath);
         var result = await LibraryReader.ParseAsync(csvPath, cancellationToken);
-        var library = new LoadedLibrary(result.Books, Guid.NewGuid().ToString("N")[..12], Path.GetFullPath(csvPath), stamp);
+        var token = MarkOf(csvPath, stamp) + Guid.NewGuid().ToString("N")[..12];
+        var library = new LoadedLibrary(result.Books, token, Path.GetFullPath(csvPath), stamp);
 
         lock (_lock)
         {
@@ -193,17 +263,12 @@ public sealed class LibraryService(SettingsService settings)
     /// path to open.
     /// </summary>
     /// <param name="token">
-    /// The reading of the library <paramref name="index"/> is a place in. One that is no longer in memory
-    /// has no covers, rather than whichever book is in that place now. Null means the one on the page.
+    /// The reading of the library <paramref name="index"/> is a place in. One of an export that has changed
+    /// since, and is no longer in memory, has no covers, rather than whichever book is in that place now. Null means the one on the page.
     /// </param>
-    public CoverFile? FindCover(int index, string? token)
+    public async Task<CoverFile?> FindCoverAsync(int index, string? token, CancellationToken cancellationToken = default)
     {
-        LoadedLibrary? library;
-        lock (_lock)
-        {
-            library = token is null ? _shown ?? _latest : ReadingOf(token);
-        }
-
+        var library = token is null ? Shown : await ReadingOfAsync(token, cancellationToken);
         if (library is null || index < 0 || index >= library.Books.Count)
         {
             return null;

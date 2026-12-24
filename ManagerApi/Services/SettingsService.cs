@@ -12,6 +12,7 @@ public sealed class SettingsService
     private readonly ServerConfig _config;
     private readonly SettingsStore _store;
     private readonly TimeProvider _time;
+    private readonly SetBackClock _clock;
     private readonly object _lock = new();
 
     /// <summary>What the user chose. Never holds a value that came from the environment.</summary>
@@ -27,6 +28,7 @@ public sealed class SettingsService
         _config = config;
         _store = store;
         _time = time;
+        _clock = new SetBackClock(time);
 
         var state = store.Load();
         _saved = state.Settings;
@@ -80,6 +82,7 @@ public sealed class SettingsService
         }
     }
 
+    /// <summary>The schedule's history as it was recorded.</summary>
     public ScheduleState Schedule
     {
         get
@@ -87,6 +90,18 @@ public sealed class SettingsService
             lock (_lock)
             {
                 return _schedule;
+            }
+        }
+    }
+
+    /// <summary>The same as the clock has it now, to work out the next sort from (see <see cref="SetBackClock"/>).</summary>
+    public ScheduleState ScheduleByClock
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _clock.Read(_schedule);
             }
         }
     }
@@ -177,8 +192,24 @@ public sealed class SettingsService
         ArmedAtUtc = _time.GetUtcNow().UtcDateTime,
         ArmedCondition = condition,
         LastAttemptUtc = null,
-        Baseline = null
+        Baseline = null,
+        Unsorted = null
     };
+
+    /// <summary>
+    /// Settles for the clock's time once it has been behind the history for long enough. Not during a sort,
+    /// which is recorded under the schedule there was when it started.
+    /// </summary>
+    public void AcceptSetBackClock()
+    {
+        lock (_lock)
+        {
+            if (_clock.IsRight(_schedule))
+            {
+                UpdateSchedule(_clock.Read);
+            }
+        }
+    }
 
     /// <summary>
     /// Records a run that sorted the library, whoever started it: the next interval counts from it, and
@@ -192,15 +223,93 @@ public sealed class SettingsService
     /// <param name="seen">What the folders held before the run, or null when that is not being watched.</param>
     public void RecordSorted(DateTime startedUtc, DateTime? armedAtUtc, LibraryFingerprint? seen)
     {
-        UpdateSchedule(state => state with
+        lock (_lock)
         {
-            LastSuccessUtc = state.LastSuccessUtc > startedUtc ? state.LastSuccessUtc : startedUtc,
-            Baseline = seen is not null && state.ArmedAtUtc == armedAtUtc ? seen : state.Baseline
-        });
+            _clock.CountFrom(startedUtc);
+            UpdateSchedule(state => state with
+            {
+                LastSuccessUtc = Latest(startedUtc, state.LastSuccessUtc, state.LastAttemptUtc),
+                Baseline = seen is not null && state.ArmedAtUtc == armedAtUtc ? AsBaseline(seen, state.Baseline) : state.Baseline,
+                Unsorted = null
+            });
+        }
     }
 
     /// <summary>
-    /// Records how an automatic run went. Kept in memory even when it cannot be saved, or the
+    /// Records a run that left some of the books that had arrived unsorted, whoever started it. They stay new,
+    /// and are tried again after a while rather than at once.
+    /// </summary>
+    /// <param name="armedAtUtc">As for <see cref="RecordSorted"/>. Under another schedule they are not its to try again.</param>
+    /// <param name="seen">What the folders held before the run, or null when that could not be seen.</param>
+    /// <param name="isRepeat">The run ended just like the automatic one before it.</param>
+    public void RecordUnsorted(RunRecord run, DateTime? armedAtUtc, LibraryFingerprint? seen, bool isRepeat)
+    {
+        lock (_lock)
+        {
+            if (_schedule.ArmedAtUtc != armedAtUtc)
+            {
+                return;
+            }
+
+            RecordAttempt(run, armedAtUtc, _time.GetUtcNow().UtcDateTime, succeeded: false);
+            var before = _schedule.Unsorted;
+            var tries = isRepeat && seen is not null && before?.Seen.HoldsSameAs(seen) == true ? before.Tries + 1 : 1;
+            UpdateSchedule(state => state with { Unsorted = seen is null ? null : new UnsortedBooks(seen, tries) });
+        }
+    }
+
+    /// <summary>
+    /// Records how an automatic run went, or one started by hand that did its job.
+    ///
+    /// What is recorded last stays the last, also when the clock has been set back since what was there: the
+    /// times then stay as they are, and count from this run (see <see cref="SetBackClock"/>).
+    /// </summary>
+    /// <param name="armedAtUtc">
+    /// As for <see cref="RecordSorted"/>. An attempt under another schedule is not recorded as one: retrying a
+    /// failure of the schedule before would have choosing one start a sort.
+    /// </param>
+    /// <param name="atUtc">What the next one is timed from.</param>
+    public void RecordAttempt(RunRecord run, DateTime? armedAtUtc, DateTime atUtc, bool succeeded)
+    {
+        lock (_lock)
+        {
+            _clock.CountFrom(atUtc);
+            UpdateSchedule(state =>
+            {
+                var attempt = state.ArmedAtUtc != armedAtUtc
+                    ? state.LastAttemptUtc
+                    : succeeded ? Latest(atUtc, state.LastAttemptUtc) : Latest(atUtc, state.LastAttemptUtc, state.LastSuccessUtc?.AddTicks(1));
+                return state with
+                {
+                    LastAttemptUtc = attempt,
+                    LastSuccessUtc = succeeded ? Latest(atUtc, state.LastSuccessUtc, attempt) : state.LastSuccessUtc,
+                    LastRun = run,
+                    // A run that stopped altogether says nothing about single books.
+                    Unsorted = run.Error is null ? state.Unsorted : null
+                };
+            });
+        }
+    }
+
+    private static DateTime Latest(DateTime time, params ReadOnlySpan<DateTime?> others)
+    {
+        foreach (var other in others)
+        {
+            time = other > time ? other.Value : time;
+        }
+
+        return time;
+    }
+
+    /// <summary>
+    /// <paramref name="seen"/> as what the next look is compared with. Another export or source folder may have
+    /// been chosen during the run, and then what was there at that moment is where watching starts from.
+    /// </summary>
+    private static LibraryFingerprint AsBaseline(LibraryFingerprint seen, LibraryFingerprint? current) =>
+        current is null ? seen : seen.Remembering(current).StartingOver(current);
+
+    /// <summary>
+    /// Changes the schedule's history. Kept in memory even when it cannot be saved, or the
     /// schedule would run the same slot again; <see cref="SaveWarning"/> tells the user.
     /// </summary>
     public void UpdateSchedule(Func<ScheduleState, ScheduleState> update)

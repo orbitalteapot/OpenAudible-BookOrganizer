@@ -6,7 +6,9 @@ using AudioFileSorter.Model;
 namespace ManagerApi.Services;
 
 /// <summary>One finished run in the history.</summary>
-/// <param name="Problems">The first <see cref="RunHistory.MaxProblems"/> of the run's <paramref name="ProblemCount"/> problems.</param>
+/// <param name="Problems">
+/// Up to <see cref="RunHistory.MaxProblems"/> of the run's <paramref name="ProblemCount"/> problems, the books that failed first.
+/// </param>
 /// <param name="Repeats">How many more times in a row the schedule tried this and failed the same way. FinishedUtc is the last time.</param>
 public sealed record HistoryRun(
     string Id,
@@ -50,6 +52,9 @@ public sealed class RunHistory
 
     private IReadOnlyList<HistoryRun> _runs;
 
+    /// <summary>The run that is going. Saved, so that it leaves a trace even if nothing is there to finish it.</summary>
+    private RunningSort? _running;
+
     /// <summary>The file could not be read and could not be moved aside, so it must not be saved over.</summary>
     private bool _keepUnreadableFile;
 
@@ -57,8 +62,19 @@ public sealed class RunHistory
     {
         _path = config.HistoryPath;
         _logger = logger;
-        _runs = Load();
+        _runs = Load(out var cutOff);
+        if (cutOff is { StartedUtc: { } startedUtc, Trigger: { } trigger })
+        {
+            Interrupted = RunStatus.Interrupted(trigger, startedUtc);
+            Add(Interrupted);
+        }
     }
+
+    /// <summary>
+    /// The run that was going when the organizer last stopped without ending it: it crashed, or the power went.
+    /// Null when there was none.
+    /// </summary>
+    public RunStatus? Interrupted { get; }
 
     public IReadOnlyList<HistoryRun> Runs
     {
@@ -71,19 +87,29 @@ public sealed class RunHistory
         }
     }
 
+    /// <summary>Notes that a run has started, until <see cref="Add"/> is told how it ended.</summary>
+    public void Begin(RunStatus status)
+    {
+        lock (_lock)
+        {
+            _running = new RunningSort(status.StartedUtc, status.Trigger);
+            Save();
+        }
+    }
+
     /// <summary>
     /// Adds a finished run. An automatic one that failed just like the run before it is only counted
-    /// there: a drive that stays unplugged over a weekend would otherwise push everything else out.
+    /// there: a drive that stays unplugged over a weekend, or a book that can never be copied, would
+    /// otherwise push everything else out.
     /// </summary>
     /// <returns>False when it was such a repeat.</returns>
     public bool Add(RunStatus status)
     {
         lock (_lock)
         {
+            _running = null;
             var last = _runs.Count == 0 ? null : _runs[0];
-            var isRepeat = last is { Trigger: RunTrigger.Scheduled, IsCanceled: false, Error: not null } &&
-                           status is { Trigger: RunTrigger.Scheduled, IsCanceled: false } &&
-                           last.Error == status.Error && last.ErrorCode == status.ErrorCode;
+            var isRepeat = last is not null && IsRepeat(last, status);
 
             _runs = isRepeat
                 ? [last! with { FinishedUtc = status.FinishedUtc, Repeats = last.Repeats + 1 }, .. _runs.Skip(1)]
@@ -102,6 +128,34 @@ public sealed class RunHistory
         }
     }
 
+    private static bool IsRepeat(HistoryRun last, RunStatus status)
+    {
+        return last is { Trigger: RunTrigger.Scheduled, IsCanceled: false } &&
+               status is { Trigger: RunTrigger.Scheduled, IsCanceled: false } &&
+               last.Error == status.Error && last.ErrorCode == status.ErrorCode && status.ErrorCode != RunErrors.Interrupted &&
+               (status.Error is not null || OnlyFailedTheSameBooks(last, status));
+    }
+
+    /// <summary>
+    /// The run did nothing but fail to sort the books the one before it failed to sort. Neither may have
+    /// kept all of them, and books finish in any order, so past that only how many there were can be compared.
+    /// </summary>
+    private static bool OnlyFailedTheSameBooks(HistoryRun last, RunStatus status)
+    {
+        if (status.Counts is not { New: 0, Updated: 0, Moved: 0, Failed: > 0 } ||
+            status.Counts.Failed != last.Counts.Failed || status.ProblemCount != last.ProblemCount)
+        {
+            return false;
+        }
+
+        var before = FailedBooks(last.Problems);
+        var now = FailedBooks(status.Problems);
+        return before.Count < last.Counts.Failed || now.Count < status.Counts.Failed || before.ToHashSet().SetEquals(now);
+
+        static List<SortProblem> FailedBooks(IEnumerable<SortProblem> problems) =>
+            problems.Where(problem => problem.Kind == SortProblemKind.Failed).ToList();
+    }
+
     private static HistoryRun ToRun(RunStatus status) => new(
         Guid.NewGuid().ToString("N"),
         status.StartedUtc,
@@ -110,14 +164,15 @@ public sealed class RunHistory
         status.TotalBooks,
         status.Counts,
         status.ProblemCount,
-        status.Problems.Take(MaxProblems).ToList(),
+        status.Problems.OrderBy(problem => problem.Kind != SortProblemKind.Failed).Take(MaxProblems).ToList(),
         status.IsCanceled,
         status.Error,
         status.ErrorCode,
         0);
 
-    private IReadOnlyList<HistoryRun> Load()
+    private IReadOnlyList<HistoryRun> Load(out RunningSort? cutOff)
     {
+        cutOff = null;
         if (_path is null || !File.Exists(_path))
         {
             return [];
@@ -129,7 +184,8 @@ public sealed class RunHistory
             if (document.RootElement.ValueKind == JsonValueKind.Object &&
                 document.RootElement.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array)
             {
-                return runs.EnumerateArray().Select(ReadRun).OfType<HistoryRun>().Take(MaxRuns).ToList();
+                cutOff = document.RootElement.TryGetProperty("running", out var running) ? Read<RunningSort>(running) : null;
+                return runs.EnumerateArray().Select(Read<HistoryRun>).OfType<HistoryRun>().Take(MaxRuns).ToList();
             }
 
             _logger.LogWarning("The history file at {Path} does not hold a history; starting with an empty one", _path);
@@ -144,11 +200,11 @@ public sealed class RunHistory
     }
 
     /// <summary>Each run on its own, so one this version cannot read does not take the others with it.</summary>
-    private HistoryRun? ReadRun(JsonElement element)
+    private T? Read<T>(JsonElement element) where T : class
     {
         try
         {
-            return element.Deserialize<HistoryRun>(JsonOptions);
+            return element.Deserialize<T>(JsonOptions);
         }
         catch (JsonException ex)
         {
@@ -182,11 +238,13 @@ public sealed class RunHistory
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            AtomicFile.Write(_path, stream => JsonSerializer.Serialize(stream, new { version = FileVersion, runs = _runs }, JsonOptions));
+            AtomicFile.Write(_path, stream => JsonSerializer.Serialize(stream, new { version = FileVersion, running = _running, runs = _runs }, JsonOptions));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _logger.LogWarning(ex, "Could not save the history to {Path}", _path);
         }
     }
+
+    private sealed record RunningSort(DateTime? StartedUtc, RunTrigger? Trigger);
 }

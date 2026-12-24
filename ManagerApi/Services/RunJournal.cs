@@ -6,11 +6,20 @@ namespace ManagerApi.Services;
 /// </summary>
 public sealed class RunJournal(RunHistory history, WebhookNotifier webhook)
 {
-    public void Record(RunStatus run)
+    /// <summary>The run that was cut off when the organizer last stopped, or null.</summary>
+    public RunStatus? Interrupted => history.Interrupted;
+
+    public void Begin(RunStatus run) => history.Begin(run);
+
+    /// <returns>False when the run failed just like the one before it.</returns>
+    public bool Record(RunStatus run)
     {
-        if (history.Add(run))
+        var isNews = history.Add(run);
+        if (isNews)
         {
             webhook.Notify(run);
         }
+
+        return isNews;
     }
 }

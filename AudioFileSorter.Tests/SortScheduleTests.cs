@@ -665,7 +665,8 @@ public class SortScheduleTests
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
-        await TestBackend.WaitUntil(() => backend.Settings.Schedule.ArmedAtUtc == Now, "the future time to be brought back");
+        await Task.Delay(200);
+        Assert.Equal(Now.AddDays(1), scheduler.GetStatus().NextRunUtc);
 
         // Clamped afresh on every look, the time it was set slid along with the clock, and so did its due time.
         for (var minute = 0; minute < 4; minute++)
@@ -675,8 +676,10 @@ public class SortScheduleTests
 
         await scheduler.StopAsync(CancellationToken.None);
         Assert.Null(backend.Settings.Schedule.LastRun);
-        Assert.Equal(Now, backend.Settings.Schedule.ArmedAtUtc);
         Assert.Equal(Now.AddDays(1), scheduler.GetStatus().NextRunUtc);
+
+        // Not given up yet: the clock may still be put right.
+        Assert.Equal(Now.AddHours(1), backend.Settings.Schedule.ArmedAtUtc);
     }
 
     [Fact]
@@ -690,7 +693,7 @@ public class SortScheduleTests
         using var scheduler = backend.CreateScheduler();
 
         await scheduler.StartAsync(CancellationToken.None);
-        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastSuccessUtc == Now, "the future time to be brought back");
+        await Task.Delay(200);
 
         // Counted as "now" afresh on every wake, the due time slid along with the clock and never came.
         await AdvanceAndSettle(time, TimeSpan.FromMinutes(30));
@@ -701,6 +704,169 @@ public class SortScheduleTests
         await scheduler.StopAsync(CancellationToken.None);
 
         Assert.InRange(backend.Settings.Schedule.LastAttemptUtc!.Value, Now.AddMinutes(60), Now.AddMinutes(62));
+    }
+
+    [Fact]
+    public async Task A_daily_sort_is_not_repeated_because_the_clock_was_wrong_for_a_moment_at_start()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var threeOClock = Utc(2026, 3, 2, 3, 0);
+        var time = new SettableClock(threeOClock);
+        using var backend = Unlocked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), time);
+        SetSchedule(backend, "daily 03:00");
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, threeOClock));
+
+        // A NAS without a battery for its clock, until it hears the time from the network.
+        time.Set(TimeSpan.FromMinutes(-43));
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await AdvanceAndSettle(time, TimeSpan.FromMinutes(1));
+        await AdvanceAndSettle(time, TimeSpan.FromMinutes(1));
+        time.Set(TimeSpan.FromMinutes(71));
+        for (var look = 0; look < 3; look++)
+        {
+            await AdvanceAndSettle(time, TimeSpan.FromMinutes(5));
+        }
+
+        await scheduler.StopAsync(CancellationToken.None);
+        Assert.Null(backend.Settings.Schedule.LastRun);
+        Assert.Equal(threeOClock.AddDays(1), scheduler.GetStatus().NextRunUtc);
+    }
+
+    [Fact]
+    public async Task A_clock_put_right_by_a_few_seconds_during_a_daily_sort_does_not_start_it_again()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var threeOClock = Utc(2026, 3, 2, 3, 0);
+        var time = new SettableClock(threeOClock);
+        using var backend = Unlocked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), time);
+        SetSchedule(backend, "daily 03:00");
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, threeOClock.AddSeconds(1)));
+
+        time.Set(TimeSpan.FromSeconds(-3));
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await Task.Delay(200);
+        await AdvanceAndSettle(time, TimeSpan.FromSeconds(3));
+        for (var minute = 0; minute < 6; minute++)
+        {
+            await AdvanceAndSettle(time, TimeSpan.FromMinutes(1));
+        }
+
+        await scheduler.StopAsync(CancellationToken.None);
+        Assert.Null(backend.Settings.Schedule.LastRun);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sorts_made_while_the_clock_is_behind_are_counted_from_as_well(bool succeeds)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var destination = Path.Combine(workspace.Root, "drive");
+        var time = new FakeTimeProvider(Now);
+        using var backend = TestBackend.LockedTo(
+            workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), 20, destination: destination, time: time);
+        backend.Settings.UpdateSchedule(state => WithHistory(state, backend, Now.AddDays(2)));
+        if (succeeds)
+        {
+            Directory.CreateDirectory(destination);
+        }
+
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await Task.Delay(100);
+        Assert.Equal(Now.AddMinutes(20), scheduler.GetStatus().NextRunUtc);
+        await AdvanceAndSettle(time, TimeSpan.FromMinutes(19));
+        Assert.Null(backend.Settings.Schedule.LastRun);
+
+        await AdvanceUntil(time, () => backend.Settings.Schedule.LastRun is not null, "the run");
+        await Task.Delay(200);
+        var ranAt = time.GetUtcNow().UtcDateTime;
+        Assert.Equal(!succeeds, scheduler.GetStatus().Retrying);
+        Assert.InRange(scheduler.GetStatus().NextRunUtc!.Value, ranAt.AddMinutes(succeeds ? 19 : 14), ranAt.AddMinutes(succeeds ? 20 : 15));
+
+        // Once it has stayed behind for an hour, that is what the time is.
+        for (var step = 0; step < 12; step++)
+        {
+            await AdvanceAndSettle(time, TimeSpan.FromMinutes(5));
+        }
+
+        await scheduler.StopAsync(CancellationToken.None);
+        Assert.InRange(backend.Settings.Schedule.LastAttemptUtc!.Value, Now, time.GetUtcNow().UtcDateTime);
+        Assert.InRange(backend.Settings.Schedule.ArmedAtUtc!.Value, DateTime.MinValue, time.GetUtcNow().UtcDateTime);
+        Assert.Equal(!succeeds, scheduler.GetStatus().Retrying);
+    }
+
+    [Fact]
+    public async Task An_unexpected_error_neither_ends_automatic_sorting_nor_repeats_without_a_pause()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var time = new BrokenClock(Now);
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), 60, time: time);
+        MakeOverdue(backend);
+        using var scheduler = backend.CreateScheduler();
+
+        await scheduler.StartAsync(CancellationToken.None);
+        await Task.Delay(200);
+        Assert.False(scheduler.ExecuteTask!.IsCompleted);
+        Assert.Contains("goes on", Assert.Single(backend.SchedulerLog.Messages));
+
+        time.IsBroken = false;
+        await AdvanceAndSettle(time, TimeSpan.FromMinutes(5));
+        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastRun is not null, "the run");
+        await scheduler.StopAsync(CancellationToken.None);
+        Assert.Null(backend.Settings.Schedule.LastRun!.Error);
+    }
+
+    private sealed class BrokenClock(DateTime now) : SettableClock(now)
+    {
+        public bool IsBroken { get; set; } = true;
+
+        public override TimeZoneInfo LocalTimeZone => IsBroken ? throw new InvalidOperationException("No time zone") : base.LocalTimeZone;
+    }
+
+    [Fact]
+    public async Task A_destination_that_cannot_be_written_is_one_entry_and_one_message_however_often_it_is_tried()
+    {
+        // Not even root can write there.
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var time = new FakeTimeProvider(Now);
+        using var backend = new TestBackend(
+            new ServerConfig
+            {
+                CsvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"),
+                SourcePath = workspace.Source,
+                DestinationPath = "/proc",
+                Schedule = TestBackend.Every(60),
+                WebhookUrl = new Uri("https://hooks.example.com/x")
+            },
+            time);
+        MakeOverdue(backend);
+        await backend.Webhook.StartAsync(CancellationToken.None);
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        for (var look = 0; look < 10; look++)
+        {
+            await AdvanceAndSettle(time, TimeSpan.FromMinutes(5));
+        }
+
+        await scheduler.StopAsync(CancellationToken.None);
+        await backend.Webhook.StopAsync(CancellationToken.None);
+        var run = Assert.Single(backend.History.Runs);
+        Assert.Equal("notWritable", run.ErrorCode);
+        Assert.InRange(run.Repeats, 2, 4);
+        Assert.Single(backend.WebhookCalls.Requests);
     }
 
     [Fact]

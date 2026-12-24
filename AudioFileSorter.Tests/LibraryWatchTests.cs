@@ -162,6 +162,29 @@ public class LibraryWatchTests
         Assert.NotNull(library.Due);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Choosing_another_export_starts_nothing_even_when_it_names_books_in_another_folder(bool newBookWaits)
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        if (newBookWaits)
+        {
+            library.Workspace.WriteSourceFile("emma.m4b");
+        }
+
+        var other = Directory.CreateDirectory(Path.Combine(library.Workspace.Root, "other")).FullName;
+        File.WriteAllText(Path.Combine(other, "dune.m4b"), "audio");
+        var export = Path.Combine(library.Workspace.Root, "other.csv");
+        File.WriteAllText(export, $"Title,Author,File name,File Paths\nDune,Herbert,dune,{Path.Combine(other, "dune.m4b")}\n");
+
+        Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { CsvPath = export }, out _));
+        await library.Look(minutes: 5);
+
+        Assert.Equal(newBookWaits, library.Due is not null);
+    }
+
     [Fact]
     public async Task A_book_that_arrives_during_a_sort_is_seen_after_it()
     {
@@ -275,6 +298,337 @@ public class LibraryWatchTests
         Assert.NotNull(library.Due);
     }
 
+    [Fact]
+    public async Task A_book_that_could_not_be_copied_is_tried_again_less_and_less_often_until_it_is()
+    {
+        using var library = new WatchedLibrary(new ServerConfig { WebhookUrl = new Uri("https://hooks.example.com/x") });
+        await library.Backend.Webhook.StartAsync(CancellationToken.None);
+        using var scheduler = library.Backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await TestBackend.WaitUntil(() => scheduler.GetStatus().Watch?.LastCheckedUtc is not null, "the first look");
+
+        var obstacle = library.KeepFromBeingCopied("Dune");
+        library.AddBook("Dune", "dune");
+        await AdvanceUntil(library.Time, () => scheduler.GetStatus().Retrying, "the first attempt");
+        var run = Assert.Single(library.Backend.History.Runs);
+        Assert.Equal((1, 1, null), (run.Counts.New, run.Counts.Failed, run.Error));
+
+        foreach (var (minutes, tries) in new[] { (15, 1), (60, 2), (360, 3), (1440, 4), (1440, 5) })
+        {
+            var retryAt = scheduler.GetStatus().NextRunUtc!.Value;
+            Assert.InRange(retryAt, library.UtcNow.AddMinutes(minutes - 2), library.UtcNow.AddMinutes(minutes));
+            library.Time.Advance(retryAt - library.UtcNow - TimeSpan.FromMinutes(2));
+            await Task.Delay(50);
+            Assert.Equal(tries - 1, Assert.Single(library.Backend.History.Runs).Repeats);
+            await AdvanceUntil(library.Time, () => library.Backend.History.Runs[0].Repeats == tries, "the next attempt");
+            await TestBackend.WaitUntil(() => scheduler.GetStatus() is { Retrying: true, NextRunUtc: { } next } && next > retryAt, "the retry to be planned");
+        }
+
+        // Room was made for it.
+        Directory.Delete(obstacle);
+        library.Time.Advance(TimeSpan.FromDays(1));
+        await AdvanceUntil(library.Time, () => library.Backend.History.Runs.Count == 2, "the attempt that works");
+        Assert.Contains(library.Workspace.DestinationFiles(), file => file.EndsWith("Dune.m4b"));
+        await TestBackend.WaitUntil(() => !scheduler.GetStatus().Retrying, "it to be over");
+        await library.Backend.Webhook.StopAsync(CancellationToken.None);
+        await scheduler.StopAsync(CancellationToken.None);
+
+        // That it failed, and that it worked, each once.
+        Assert.Equal(2, library.Backend.WebhookCalls.Requests.Count);
+    }
+
+    [Fact]
+    public async Task New_books_do_not_wait_as_long_as_one_that_keeps_failing()
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        library.KeepFromBeingCopied("Dune");
+        library.AddBook("Dune", "dune");
+        using var scheduler = library.Backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await AdvanceUntil(library.Time, () => scheduler.GetStatus().Retrying, "the first attempt");
+        await AdvanceUntil(library.Time, () => library.Backend.History.Runs[0].Repeats == 1, "the second attempt");
+        await TestBackend.WaitUntil(() => scheduler.GetStatus().NextRunUtc > library.UtcNow.AddMinutes(50), "the retry to be put off");
+
+        library.AddBook("Emma", "emma");
+        library.Time.Advance(TimeSpan.FromMinutes(20));
+        await AdvanceUntil(library.Time, () => library.Backend.History.Runs.Count == 2, "the new book");
+        await TestBackend.WaitUntil(() => scheduler.GetStatus().NextRunUtc > library.UtcNow, "the retry to be planned");
+        await scheduler.StopAsync(CancellationToken.None);
+
+        Assert.Equal((1, 1), (library.Backend.History.Runs[0].Counts.New, library.Backend.History.Runs[0].Counts.Failed));
+        Assert.InRange(scheduler.GetStatus().NextRunUtc!.Value, library.UtcNow.AddMinutes(10), library.UtcNow.AddMinutes(15));
+    }
+
+    [Fact]
+    public async Task A_sort_by_hand_that_leaves_a_book_behind_is_not_followed_by_an_automatic_one_at_once()
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        library.KeepFromBeingCopied("Dune");
+        library.AddBook("Dune", "dune");
+        await library.Look();
+        Assert.NotNull(library.Due);
+
+        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
+        Assert.Equal(1, (await run).Counts.Failed);
+        await library.Look(minutes: 2);
+
+        Assert.Equal(library.UtcNow.AddMinutes(13), library.Due);
+    }
+
+    [Fact]
+    public async Task A_book_deleted_while_the_app_is_closed_is_nothing_to_sort()
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        library.AddBook("Dune", "dune");
+        await library.Look(minutes: 2);
+
+        File.Delete(Path.Combine(library.Workspace.Source, "dune.m4b"));
+        library.Restart();
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+        Assert.Equal(WatchState.Waiting, library.Status.State);
+
+        library.AddBook("Emma", "emma");
+        library.Restart();
+        await library.Look();
+        Assert.NotNull(library.Due);
+    }
+
+    [Fact]
+    public async Task A_book_deleted_right_after_a_sort_is_nothing_to_sort_either()
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        await library.Look();
+        library.AddBook("Dune", "dune");
+        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
+        Assert.Equal(2, (await run).Counts.New);
+
+        File.Delete(Path.Combine(library.Workspace.Source, "dune.m4b"));
+        library.Restart();
+        await library.Look(minutes: 5);
+
+        Assert.Null(library.Due);
+    }
+
+    [Fact]
+    public async Task A_book_deleted_while_the_source_is_away_is_nothing_to_sort()
+    {
+        using var library = new WatchedLibrary();
+        var extra = library.Workspace.WriteSourceFile("dune.m4b");
+        await library.Look();
+
+        var elsewhere = library.Workspace.Source + "-unplugged";
+        Directory.Move(library.Workspace.Source, elsewhere);
+        await library.Look(minutes: 3);
+        Assert.Equal(WatchState.Unavailable, library.Status.State);
+
+        File.Delete(Path.Combine(elsewhere, Path.GetFileName(extra)));
+        Directory.Move(elsewhere, library.Workspace.Source);
+        await library.Look(minutes: 5);
+
+        Assert.Null(library.Due);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Another_folder_with_books_that_goes_away_and_comes_back_is_not_a_change(bool leavesEmptyFolder)
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        var other = library.AddFolder("other", "dune.m4b", "emma.m4b");
+        await library.Look();
+
+        var elsewhere = other + "-unplugged";
+        Directory.Move(other, elsewhere);
+        if (leavesEmptyFolder)
+        {
+            Directory.CreateDirectory(other);
+        }
+
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+
+        // Sorted while it was away, and started again, which must not make its books new either.
+        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
+        Assert.Null((await run).Error);
+        library.Restart();
+        await library.Look();
+        if (leavesEmptyFolder)
+        {
+            Directory.Delete(other);
+        }
+
+        Directory.Move(elsewhere, other);
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+
+        File.WriteAllText(Path.Combine(other, "middlemarch.m4b"), "audio");
+        await library.Look();
+        Assert.NotNull(library.Due);
+    }
+
+    [Fact]
+    public async Task An_empty_source_folder_is_a_missing_drive_even_when_another_folder_has_books()
+    {
+        using var library = new WatchedLibrary();
+        library.AddFolder("other", "dune.m4b");
+        await library.Look();
+        var book = Path.Combine(library.Workspace.Source, "the-hobbit.m4b");
+        var elsewhere = Path.Combine(library.Workspace.Root, "the-hobbit.m4b");
+
+        File.Move(book, elsewhere);
+        await library.Look();
+        Assert.Equal(WatchState.Unavailable, library.Status.State);
+
+        File.Move(elsewhere, book);
+        await library.Look();
+        Assert.Null(library.Due);
+    }
+
+    [Fact]
+    public async Task What_is_remembered_of_the_files_comes_back_when_its_file_is_lost()
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        library.Workspace.WriteSourceFile("dune.m4b");
+        library.Workspace.WriteSourceFile("emma.m4b");
+        await library.Look();
+
+        foreach (var content in new[] { null, "{ not json", """{ "files": "x", "images": null, "marks": { "files": {}, "images": {} } }""" })
+        {
+            File.Delete(library.MarksPath);
+            if (content is not null)
+            {
+                File.WriteAllText(library.MarksPath, content);
+            }
+
+            library.Restart();
+            await library.Look();
+            Assert.Null(library.Due);
+        }
+
+        File.Delete(Path.Combine(library.Workspace.Source, "dune.m4b"));
+        library.Restart();
+        await library.Look(minutes: 3);
+        Assert.Null(library.Due);
+    }
+
+    [Fact]
+    public async Task Turning_covers_on_starts_nothing_and_forgets_no_book_that_has_arrived()
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        library.Workspace.WriteSourceFile("cover.jpg");
+        library.Workspace.WriteSourceFile("dune.m4b");
+        await library.Look();
+
+        Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { CopyCovers = true }, out _));
+        await library.Look(minutes: 3);
+        Assert.Null(library.Due);
+
+        File.Delete(Path.Combine(library.Workspace.Source, "cover.jpg"));
+        File.Delete(Path.Combine(library.Workspace.Source, "dune.m4b"));
+        library.Restart();
+        await library.Look(minutes: 3);
+        Assert.Null(library.Due);
+
+        library.Workspace.WriteSourceFile("emma.m4b");
+        Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { CopyCovers = false }, out _));
+        await library.Look();
+        Assert.NotNull(library.Due);
+    }
+
+    [Fact]
+    public async Task Books_that_arrive_after_choosing_this_during_a_scheduled_sort_are_new_when_it_ends()
+    {
+        using var library = new WatchedLibrary();
+        for (var i = 0; i < 400; i++)
+        {
+            library.AddBook($"Extra {i}", $"extra-{i}", new string('x', 300_000));
+        }
+
+        Assert.True(library.Backend.Settings.TryUpdate(
+            new AppSettingsPatch { Schedule = new SchedulePatch("interval", 15), CopySpeed = "gentle" }, out _));
+        using var scheduler = library.Backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await AdvanceUntil(library.Time, () => library.Backend.Sort.GetStatus().CurrentBook > 0, "the scheduled sort");
+
+        Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch("changes") }, out _));
+        await TestBackend.WaitUntil(() => library.Backend.Settings.Schedule.Baseline is not null || !library.Backend.Sort.IsSorting, "the first look");
+        Assert.True(library.Backend.Sort.IsSorting);
+        library.AddBook("Late", "late");
+
+        await TestBackend.WaitUntil(() => !library.Backend.Sort.IsSorting, "the sort to end");
+        await AdvanceUntil(library.Time, () => library.Backend.History.Runs.Count == 2, "the late book");
+        await scheduler.StopAsync(CancellationToken.None);
+        Assert.Contains(library.Workspace.DestinationFiles(), file => file.EndsWith("Late.m4b"));
+        Assert.Equal(1, library.Backend.History.Runs[0].Counts.New);
+    }
+
+    [Fact]
+    public async Task Another_source_chosen_during_a_sort_keeps_what_was_there_then()
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        for (var i = 0; i < 300; i++)
+        {
+            library.AddBook($"Extra {i}", $"extra-{i}", new string('x', 100_000));
+        }
+
+        var other = Directory.CreateDirectory(Path.Combine(library.Workspace.Root, "other")).FullName;
+        File.WriteAllText(Path.Combine(other, "the-hobbit.m4b"), "audio");
+        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
+        await TestBackend.WaitUntil(() => library.Backend.Sort.GetStatus().CurrentBook > 0, "the sort to be under way");
+        Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { SourcePath = other }, out _));
+        await library.Look();
+        Assert.False(run.IsCompleted);
+        File.WriteAllText(Path.Combine(other, "dune.m4b"), "audio");
+        await run;
+
+        await library.Look();
+        Assert.NotNull(library.Due);
+    }
+
+    [Theory]
+    [InlineData(-180)]
+    [InlineData(180)]
+    public async Task Setting_the_clock_changes_nothing_about_how_long_a_new_book_is_given(int minutes)
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        library.Workspace.WriteSourceFile("dune.m4b");
+        await library.Look();
+
+        library.Time.Set(TimeSpan.FromMinutes(minutes));
+        await library.Look();
+        Assert.Equal(library.UtcNow.AddMinutes(1), library.Due);
+        Assert.InRange(library.Status.ChangeSeenUtc!.Value, DateTime.MinValue, library.UtcNow);
+
+        await library.Look();
+        Assert.Equal(library.UtcNow, library.Due);
+    }
+
+    [Fact]
+    public async Task A_look_that_takes_hours_does_not_put_off_the_next_one_for_days()
+    {
+        using var library = new WatchedLibrary();
+        var watch = new LibraryWatch(library.Backend.Settings, library.Backend.Scanner, new HoursPerLook(), NullLogger<LibraryWatch>.Instance);
+
+        await watch.LookAsync(CancellationToken.None);
+
+        Assert.Equal(TimeSpan.FromMinutes(10), watch.NextLook);
+    }
+
+    /// <summary>The computer slept while the folders were looked at, and its timer counts that.</summary>
+    private sealed class HoursPerLook : TimeProvider
+    {
+        private long _hours;
+
+        public override long TimestampFrequency => 1;
+
+        public override long GetTimestamp() => Interlocked.Increment(ref _hours) * 3600;
+    }
+
     private static async Task RunFor(TestBackend backend, FakeTimeProvider time, Func<bool> condition)
     {
         using var scheduler = backend.CreateScheduler();
@@ -307,13 +661,20 @@ public class LibraryWatchTests
     /// <summary>A library with one book in it, watched for new ones, with a clock that only moves when told.</summary>
     private sealed class WatchedLibrary : IDisposable
     {
-        private readonly LibraryWatch _watch;
+        private LibraryWatch _watch;
 
-        public WatchedLibrary()
+        /// <param name="keepsSettings">Keep them in a file, for <see cref="Restart"/>.</param>
+        public WatchedLibrary(ServerConfig? config = null, bool keepsSettings = false)
         {
+            Config = config ?? new ServerConfig();
+            if (keepsSettings)
+            {
+                Config = Config with { SettingsPath = Path.Combine(Workspace.Root, "settings.json") };
+            }
+
             Workspace.WriteSourceFile("the-hobbit.m4b");
             Export = Workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit");
-            Backend = new TestBackend(new ServerConfig(), Time);
+            Backend = new TestBackend(Config, Time);
             Assert.True(Backend.Settings.TryUpdate(new AppSettingsPatch
             {
                 CsvPath = Export,
@@ -321,22 +682,51 @@ public class LibraryWatchTests
                 DestinationPath = Workspace.Destination,
                 Schedule = new SchedulePatch("changes")
             }, out var error), error?.Message);
-            _watch = new LibraryWatch(Backend.Settings, Backend.Scanner, Time, NullLogger<LibraryWatch>.Instance);
+            _watch = NewWatch();
         }
 
         public TempWorkspace Workspace { get; } = new();
-        public FakeTimeProvider Time { get; } = new(Now);
-        public TestBackend Backend { get; }
+        public SettableClock Time { get; } = new(Now);
+        public ServerConfig Config { get; }
+        public TestBackend Backend { get; private set; }
         public string Export { get; }
+
+        /// <summary>Where what is remembered of the files is kept.</summary>
+        public string MarksPath => Config.SettingsPath + ".watched";
 
         public DateTime UtcNow => Time.GetUtcNow().UtcDateTime;
         public DateTime? Due => _watch.DueUtc(Backend.Settings.Schedule);
         public WatchStatus Status => _watch.StatusFor(Backend.Settings.Schedule);
 
-        public void AddBook(string title, string file)
+        public void AddBook(string title, string file, string content = "audio")
         {
             File.AppendAllText(Export, $"{title},Author,{file}\n");
-            Workspace.WriteSourceFile($"{file}.m4b");
+            Workspace.WriteSourceFile($"{file}.m4b", content);
+        }
+
+        /// <summary>Another folder with books in it, one of which the export names in full.</summary>
+        public string AddFolder(string name, params string[] files)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(Workspace.Root, name)).FullName;
+            foreach (var file in files)
+            {
+                File.WriteAllText(Path.Combine(folder, file), "audio");
+            }
+
+            File.WriteAllText(Export, $"Title,Author,File name,File Paths\nThe Hobbit,Tolkien,the-hobbit,\nDune,Herbert,dune,{Path.Combine(folder, files[0])}\n");
+            return folder;
+        }
+
+        /// <summary>Has every copy of a book fail, until the folder this returns is deleted: it is in the way of the file being written.</summary>
+        public string KeepFromBeingCopied(string title) =>
+            Directory.CreateDirectory(Path.Combine(Workspace.Destination, "Author", title, $"{title}.m4b.oabo-partial")).FullName;
+
+        /// <summary>Closes the app and opens it again.</summary>
+        public void Restart()
+        {
+            Backend.Dispose();
+            Backend = new TestBackend(Config, Time);
+            _watch = NewWatch();
         }
 
         /// <summary>Looks once a minute, as the scheduler does.</summary>
@@ -354,5 +744,7 @@ public class LibraryWatchTests
             Backend.Dispose();
             Workspace.Dispose();
         }
+
+        private LibraryWatch NewWatch() => new(Backend.Settings, Backend.Scanner, Time, NullLogger<LibraryWatch>.Instance);
     }
 }

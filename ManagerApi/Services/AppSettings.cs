@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using AudioFileSorter.Model;
 
 namespace ManagerApi.Services;
@@ -111,6 +112,9 @@ public sealed record ScheduleState
     /// </summary>
     public LibraryFingerprint? Baseline { get; init; }
 
+    /// <summary>What the last sort could not sort of the books that had arrived, or null when it sorted them all, or failed altogether.</summary>
+    public UnsortedBooks? Unsorted { get; init; }
+
     /// <summary>
     /// The destination a finished sort last left its manifest in. Automatic sorts refuse it once the
     /// manifest is gone (see <see cref="AudioFileSorter.LibraryManifest.FileName"/>); a folder
@@ -118,6 +122,14 @@ public sealed record ScheduleState
     /// </summary>
     public string? MarkedDestinationPath { get; init; }
 }
+
+/// <summary>
+/// New books of which some could not be sorted. They are still to be, so they are tried again, but less and
+/// less often while nothing changes: a file that is damaged will not have mended itself.
+/// </summary>
+/// <param name="Seen">What the folders held at the time.</param>
+/// <param name="Tries">How many automatic sorts in a row have ended the same way.</param>
+public sealed record UnsortedBooks(LibraryFingerprint Seen, int Tries);
 
 /// <summary>
 /// A finished run, kept as numbers rather than a sentence so the page words it the same way it
@@ -133,6 +145,10 @@ public sealed record RunRecord(
     string? Error,
     string? ErrorCode)
 {
+    /// <summary>It ran to the end, but some books could not be sorted.</summary>
+    [JsonIgnore]
+    public bool LeftBooksUnsorted => Error is null && !IsCanceled && Counts.Failed > 0;
+
     public static RunRecord From(RunStatus status)
     {
         return new RunRecord(

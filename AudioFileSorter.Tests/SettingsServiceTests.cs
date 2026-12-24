@@ -208,6 +208,37 @@ public class SettingsServiceTests
         Assert.StartsWith("The saved settings could not be read", store.LoadWarning);
     }
 
+    [Theory]
+    [InlineData("2026-01-01T13:00:00+01:00", true)]
+    [InlineData("2026-01-01T12:00:00Z", true)]
+    [InlineData("2026-01-01T12:00:00", true)]
+    [InlineData("0001-01-01T00:00:00Z", false)]
+    [InlineData("0001-01-01T00:00:00+14:00", false)]
+    [InlineData("1970-01-01T00:00:00Z", false)]
+    [InlineData("9999-12-31T23:59:59Z", false)]
+    [InlineData("yesterday", false)]
+    public async Task A_saved_time_is_read_as_the_moment_it_is_and_one_that_makes_no_sense_stops_nothing(string saved, bool isRead)
+    {
+        using var workspace = new TempWorkspace();
+        var path = Path.Combine(workspace.Root, "settings.json");
+        File.WriteAllText(path, $$"""
+            { "settings": { "schedule": { "mode": "daily" } },
+              "schedule": { "armedAtUtc": "{{saved}}", "lastAttemptUtc": "{{saved}}", "armedCondition": "daily 03:00" } }
+            """);
+        using var backend = new TestBackend(new ServerConfig { SettingsPath = path });
+
+        DateTime? expected = isRead ? new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc) : null;
+        Assert.Equal(expected, backend.Settings.Schedule.ArmedAtUtc);
+        Assert.Equal(expected, backend.Settings.Schedule.LastAttemptUtc);
+
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await Task.Delay(100);
+        Assert.False(scheduler.ExecuteTask!.IsCompleted);
+        Assert.NotNull(scheduler.GetStatus().NextRunUtc);
+        await scheduler.StopAsync(CancellationToken.None);
+    }
+
     [Fact]
     public void A_last_run_this_version_cannot_read_keeps_the_schedule_times()
     {

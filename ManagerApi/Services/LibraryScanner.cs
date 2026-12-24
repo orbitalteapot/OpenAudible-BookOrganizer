@@ -8,11 +8,10 @@ namespace ManagerApi.Services;
 
 /// <summary>What one look at the export and the source folder found.</summary>
 /// <param name="Fingerprint">What they hold, or null when they could not be looked at.</param>
-/// <param name="Entries">Every file that counts, with its size and date.</param>
 /// <param name="Problem">Why they could not be looked at, worded for the user.</param>
-public sealed record LibraryScan(LibraryFingerprint? Fingerprint, IReadOnlySet<string> Entries, string? Problem)
+public sealed record LibraryScan(LibraryFingerprint? Fingerprint, string? Problem)
 {
-    public static LibraryScan Unavailable(string problem) => new(null, new HashSet<string>(), problem);
+    public static LibraryScan Unavailable(string problem) => new(null, problem);
 }
 
 /// <summary>
@@ -56,8 +55,8 @@ public sealed class LibraryScanner(ServerConfig config)
         }
 
         var folders = FoldersFor(exportPath, exportStamp, source);
-        var files = new List<string>();
-        var images = new List<string>();
+        var files = new List<(string Folder, string Entry)>();
+        var images = new List<(string Folder, string Entry)>();
         var emptyFiles = new List<string>();
         var imageFolders = withImages ? new CoverLocator(source).Folders : [];
         foreach (var folder in folders.Concat(imageFolders).Distinct(StringComparer.Ordinal))
@@ -67,7 +66,7 @@ public sealed class LibraryScanner(ServerConfig config)
                 var isImage = withImages && CoverLocator.IsImage(file.Path);
                 if (isImage)
                 {
-                    images.Add(Entry(file));
+                    images.Add((folder, Entry(file)));
                 }
                 else if (SourceFileLocator.IsBookFile(file.Path) && file.Length == 0)
                 {
@@ -75,15 +74,17 @@ public sealed class LibraryScanner(ServerConfig config)
                 }
                 else if (SourceFileLocator.IsBookFile(file.Path))
                 {
-                    files.Add(Entry(file));
+                    files.Add((folder, Entry(file)));
                 }
             }
         }
 
         emptyFiles.Sort(StringComparer.Ordinal);
         return new LibraryScan(
-            new LibraryFingerprint(exportPath, exportStamp, source, Digest(files), withImages ? Digest(images) : null, emptyFiles),
-            files.Concat(images).ToHashSet(StringComparer.Ordinal),
+            new LibraryFingerprint(exportPath, exportStamp, source, Digest(files), withImages ? Digest(images) : null, emptyFiles)
+            {
+                Marks = new FileMarks(Marks(files), Marks(images))
+            },
             null);
     }
 
@@ -144,7 +145,9 @@ public sealed class LibraryScanner(ServerConfig config)
         catch (Exception ex) when (!isRequired && ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             // Only where the export says a book once was, on this or another computer: the folder need not
-            // be there. The source folder itself must, or its books would all seem to be gone.
+            // be there. The source folder itself must, or its books would all seem to be gone. A folder listed
+            // in part would have the rest of it seem gone, which one that is not there at all does not.
+            files.Clear();
         }
 
         return files;
@@ -156,14 +159,21 @@ public sealed class LibraryScanner(ServerConfig config)
     private static string Entry((string Path, long Length, DateTime Modified) file) =>
         string.Create(CultureInfo.InvariantCulture, $"{file.Path}\0{file.Length}\0{file.Modified.Ticks}");
 
-    private static string Digest(List<string> entries)
+    private static string Digest(List<(string Folder, string Entry)> files)
     {
-        if (entries.Count == 0)
+        if (files.Count == 0)
         {
             return "";
         }
 
-        entries.Sort(StringComparer.Ordinal);
+        var entries = files.Select(file => file.Entry).Order(StringComparer.Ordinal);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', entries))))[..32];
+    }
+
+    private static Dictionary<string, byte[]> Marks(List<(string Folder, string Entry)> files)
+    {
+        return files
+            .GroupBy(file => file.Folder, file => SHA256.HashData(Encoding.UTF8.GetBytes(file.Entry))[..8], StringComparer.Ordinal)
+            .ToDictionary(folder => folder.Key, folder => folder.SelectMany(mark => mark).ToArray(), StringComparer.Ordinal);
     }
 }

@@ -4,6 +4,7 @@ using ManagerApi.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace AudioFileSorter.Tests;
 
@@ -87,6 +88,21 @@ public sealed class TestBackend : IDisposable
 
             await Task.Delay(10);
         }
+    }
+}
+
+/// <summary>A clock that only moves when told, and that can be set, as a computer's can: that says nothing about how long anything took.</summary>
+public class SettableClock(DateTimeOffset now) : FakeTimeProvider(now)
+{
+    private long _setByTicks;
+
+    public override long GetTimestamp() => base.GetTimestamp() - _setByTicks;
+
+    /// <summary>Sets the clock on by so much, or back.</summary>
+    public void Set(TimeSpan by)
+    {
+        _setByTicks += by.Ticks;
+        AdjustTime(GetUtcNow() + by);
     }
 }
 

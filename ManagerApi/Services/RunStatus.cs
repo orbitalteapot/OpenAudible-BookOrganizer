@@ -77,6 +77,19 @@ public sealed record RunStatus
         return Starting(trigger, nowUtc).Failed(RunFailure.From(problem), nowUtc);
     }
 
+    /// <summary>A run nothing was left to finish. How far it came and when it stopped are not known.</summary>
+    public static RunStatus Interrupted(RunTrigger trigger, DateTime startedUtc)
+    {
+        return new RunStatus
+        {
+            State = RunState.Finished,
+            Trigger = trigger,
+            StartedUtc = startedUtc,
+            Error = "The organizer stopped before this sort was done. The books it had sorted are in place. Sort again for the rest.",
+            ErrorCode = RunErrors.Interrupted
+        };
+    }
+
     /// <summary>This run, updated with a progress report from the sorter.</summary>
     public RunStatus With(SortProgressInfo progress)
     {
@@ -148,6 +161,7 @@ public static class RunErrors
     public const string CsvInvalid = "csvInvalid";
     public const string InvalidComparisonMode = "invalidComparisonMode";
     public const string DestinationBusy = "destinationBusy";
+    public const string Interrupted = "interrupted";
     public const string BrowseDisabled = "browseDisabled";
 
     public const string CsvPathField = "csvPath";

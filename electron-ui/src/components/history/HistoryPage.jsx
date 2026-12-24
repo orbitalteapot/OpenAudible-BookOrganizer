@@ -15,11 +15,14 @@ const TONES = {
   critical: { icon: AlertCircle, className: 'text-critical' },
 };
 
+/** When a run ended, or when it began: nobody knows when one was cut off. */
+const endOf = (run) => run.finishedUtc ?? run.startedUtc;
+
 /** The runs with a heading for each day, the newest day first, as the runs themselves are. */
 function groupByDay(runs) {
   const days = [];
   for (const run of runs) {
-    const day = formatDay(run.finishedUtc);
+    const day = formatDay(endOf(run));
     if (days.at(-1)?.day !== day) days.push({ day, runs: [] });
     days.at(-1).runs.push(run);
   }
@@ -31,7 +34,7 @@ function describeRun({ trigger, startedUtc, finishedUtc, totalBooks, repeats }) 
   return [
     trigger === 'scheduled' ? 'Automatic' : 'Started by hand',
     // A repeated failure spans every attempt, which is not how long any of them took.
-    !repeats && formatElapsed(startedUtc, finishedUtc),
+    !repeats && finishedUtc && formatElapsed(startedUtc, finishedUtc),
     totalBooks > 0 && pluralBooks(totalBooks),
   ]
     .filter(Boolean)
@@ -52,8 +55,8 @@ function RunEntry({ run }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-4">
           <p className="min-w-0 flex-1 basis-60 break-words text-sm font-medium text-fg">{headline}</p>
-          <time dateTime={run.finishedUtc} className="tabular shrink-0 text-xs text-fg-subtle">
-            {formatTime(run.finishedUtc)}
+          <time dateTime={endOf(run)} className="tabular shrink-0 text-xs text-fg-subtle">
+            {formatTime(endOf(run))}
           </time>
         </div>
         <p className="mt-0.5 text-xs text-fg-muted">{describeRun(run)}</p>

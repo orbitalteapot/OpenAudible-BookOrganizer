@@ -55,6 +55,16 @@ describe('HistoryPage', () => {
     expect(screen.getByText('Automatic')).toBeTruthy();
   });
 
+  it('shows a sort that was cut off at the time it began, as nobody knows when it ended', async () => {
+    await openHistory([
+      historyRun({ trigger: 'scheduled', totalBooks: 0, counts: counts(), error: 'The organizer stopped before this sort was done.', startedUtc: yesterday(), finishedUtc: null }),
+    ]);
+
+    const day = within(await screen.findByRole('region', { name: 'Yesterday' }));
+    expect(day.getByText('Automatic')).toBeTruthy();
+    expect(day.getByText(/^\d{1,2}:\d{2}/)).toBeTruthy();
+  });
+
   it('asks before clearing, starting on the answer that keeps everything', async () => {
     await openHistory([historyRun({ id: 'a' }), historyRun({ id: 'b' })]);
     fireEvent.click(await screen.findByRole('button', { name: 'Clear history' }));

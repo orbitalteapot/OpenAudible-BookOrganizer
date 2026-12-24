@@ -31,6 +31,33 @@ public class RunHistoryTests
     }
 
     [Fact]
+    public async Task A_sort_cut_off_by_a_crash_is_in_the_history_after_the_restart()
+    {
+        using var workspace = new TempWorkspace();
+        var config = new ServerConfig { SettingsPath = Path.Combine(workspace.Root, "settings.json") };
+        var history = new RunHistory(config, NullLogger<RunHistory>.Instance);
+        history.Add(Finished(RunTrigger.Manual, minute: 1));
+        history.Begin(RunStatus.Starting(RunTrigger.Scheduled, Now.AddMinutes(5)));
+
+        using var restarted = new TestBackend(config);
+
+        Assert.Equal(2, restarted.History.Runs.Count);
+        var run = restarted.History.Runs[0];
+        Assert.Equal((Now.AddMinutes(5), null, RunTrigger.Scheduled, "interrupted"), (run.StartedUtc!.Value, run.FinishedUtc, run.Trigger, run.ErrorCode));
+        Assert.Equal((RunState.Finished, run.Error), (restarted.Sort.GetStatus().State, restarted.Sort.GetStatus().Error));
+
+        // Told once, and not of a sort that did end.
+        using var again = new TestBackend(config);
+        Assert.Equal(2, again.History.Runs.Count);
+        Assert.Equal(RunState.Idle, again.Sort.GetStatus().State);
+        var paths = new AppSettingsPatch { CsvPath = workspace.WriteCsv("Dune,Herbert,dune"), SourcePath = workspace.Source, DestinationPath = workspace.Destination };
+        Assert.True(again.Settings.TryUpdate(paths, out _));
+        Assert.True(again.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var sort));
+        await sort;
+        Assert.Null(new RunHistory(config, NullLogger<RunHistory>.Instance).Interrupted);
+    }
+
+    [Fact]
     public void A_scheduled_failure_that_repeats_is_one_entry_with_a_count()
     {
         var history = new RunHistory(new ServerConfig(), NullLogger<RunHistory>.Instance);
@@ -50,6 +77,41 @@ public class RunHistoryTests
         Assert.True(history.Add(Finished(RunTrigger.Scheduled, minute: 50)));
         Assert.True(history.Add(Failed(minute: 65)));
         Assert.Equal(6, history.Runs.Count);
+    }
+
+    [Fact]
+    public void The_same_books_failing_again_and_nothing_else_happening_is_a_repeat()
+    {
+        var history = new RunHistory(new ServerConfig(), NullLogger<RunHistory>.Instance);
+
+        Assert.True(history.Add(LeftBehind(minute: 1, "Dune", "Emma") with { Counts = new SortCounts(3, 0, 0, 0, 0, 2) }));
+        Assert.False(history.Add(LeftBehind(minute: 16, "Emma", "Dune")));
+        Assert.Equal(1, Assert.Single(history.Runs).Repeats);
+
+        Assert.True(history.Add(LeftBehind(minute: 76, "Dune", "Middlemarch")));
+        Assert.True(history.Add(LeftBehind(minute: 80, "Dune", "Middlemarch") with { Counts = new SortCounts(1, 0, 0, 0, 0, 2) }));
+        Assert.True(history.Add(LeftBehind(minute: 90, "Dune", "Middlemarch") with { Trigger = RunTrigger.Manual }));
+        Assert.True(history.Add(LeftBehind(minute: 95, "Dune", "Middlemarch")));
+        Assert.True(history.Add(Finished(RunTrigger.Scheduled, minute: 100)));
+        Assert.True(history.Add(Finished(RunTrigger.Scheduled, minute: 110)));
+    }
+
+    [Fact]
+    public void Why_a_book_failed_is_kept_however_many_are_not_downloaded()
+    {
+        var history = new RunHistory(new ServerConfig(), NullLogger<RunHistory>.Instance);
+        var missing = Enumerable.Range(0, 200).Select(i => new SortProblem(SortProblemKind.NotFound, $"Book {i}", "Not found")).ToList();
+
+        Assert.True(history.Add(Run(minute: 1, "Dune")));
+        Assert.Contains(history.Runs[0].Problems, problem => problem.Book == "Dune");
+        Assert.False(history.Add(Run(minute: 16, "Dune")));
+        Assert.True(history.Add(Run(minute: 76, "Emma")));
+
+        RunStatus Run(int minute, string failed)
+        {
+            var run = LeftBehind(minute, failed);
+            return run with { Problems = [.. missing, .. run.Problems], ProblemCount = 201, Counts = new SortCounts(0, 0, 0, 5, 200, 1) };
+        }
     }
 
     [Fact]
@@ -217,6 +279,14 @@ public class RunHistoryTests
         Trigger = trigger,
         StartedUtc = Now,
         FinishedUtc = Now.AddMinutes(minute)
+    };
+
+    /// <summary>An automatic run that copied nothing and could not copy <paramref name="books"/>.</summary>
+    private static RunStatus LeftBehind(int minute, params string[] books) => Finished(RunTrigger.Scheduled, minute) with
+    {
+        Counts = new SortCounts(0, 0, 0, 3, 0, books.Length),
+        Problems = [.. books.Select(book => new SortProblem(SortProblemKind.Failed, book, "Could not copy the file: No space left on device"))],
+        ProblemCount = books.Length
     };
 
     private static RunStatus Failed(int minute) => Finished(RunTrigger.Scheduled, minute) with

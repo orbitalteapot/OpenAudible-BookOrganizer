@@ -317,8 +317,11 @@ export function summariseSchedule(chosen, status, run, now = new Date()) {
   }
   if (retrying) {
     const text = isDue ? 'Retrying now.' : when ? `Retrying ${when}.` : 'Retrying in a few minutes.';
-    // A run without an error was one started by hand that the schedule waited for and someone canceled.
-    return say('retrying', text, lastRun && summariseRun(lastRun).headline);
+    // A run without an error either could not sort some of the books, or was one started by hand that the
+    // schedule waited for and someone canceled.
+    const failed = lastRun && !lastRun.error && !lastRun.isCanceled ? countOf(lastRun.counts, 'failed') : 0;
+    const reason = failed > 0 ? `${pluralBooks(failed)} could not be sorted. History says why.` : lastRun && summariseRun(lastRun).headline;
+    return say('retrying', text, reason);
   }
   if (mode === 'changes') {
     if (watch?.state === 'unavailable') {

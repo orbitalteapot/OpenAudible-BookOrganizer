@@ -48,6 +48,9 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
     /// <summary>A share of the time at most is spent looking: a large library on a slow share is looked at less often.</summary>
     private const int RestPerScan = 20;
 
+    /// <summary>But never less often than this. A look can seem to take hours when the computer slept through it.</summary>
+    private static readonly TimeSpan LongestRest = TimeSpan.FromMinutes(10);
+
     private volatile Observation _last = new(null, new WatchStatus(WatchState.Waiting, null, null, null));
 
     /// <summary>A look still going, on a share that has stopped answering. Another is not started on top of it.</summary>
@@ -59,16 +62,19 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
     /// <summary>What was found at the last look, and what the next one has to be compared with.</summary>
     /// <param name="ArmedAtUtc">The schedule it was found under. Under another one it means nothing.</param>
     /// <param name="Changed">What the folders held, when that is not what they held at the last sort.</param>
-    /// <param name="StillSinceUtc">Since when they have held exactly that.</param>
+    /// <param name="StillSince">
+    /// Since when they have held exactly that, as <see cref="TimeProvider.GetTimestamp"/> has it: a clock that is
+    /// set meanwhile says nothing about how long a file has been still.
+    /// </param>
+    /// <param name="StillSinceUtc">The same as the clock has it now.</param>
     /// <param name="ReadyAtUtc">When that will have been long enough.</param>
-    /// <param name="UnchangedEntries">The files there were while nothing had changed, to tell files going from files coming.</param>
     private sealed record Observation(
         DateTime? ArmedAtUtc,
         WatchStatus Status,
         LibraryFingerprint? Changed = null,
+        long StillSince = 0,
         DateTime? StillSinceUtc = null,
-        DateTime? ReadyAtUtc = null,
-        IReadOnlySet<string>? UnchangedEntries = null);
+        DateTime? ReadyAtUtc = null);
 
     /// <summary>Where waiting stands under the schedule <paramref name="state"/> is about.</summary>
     public WatchStatus StatusFor(ScheduleState state)
@@ -79,18 +85,23 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
 
     /// <summary>
     /// When the change seen at the last look should be sorted, or null when none was. After a sort that did
-    /// not take care of it, not before <see cref="SortSchedule.RetryDelay"/> has passed.
+    /// not take care of it, not before <see cref="SortSchedule.RetryDelay"/> has passed, and longer when it is
+    /// still the same books that could not be sorted (see <see cref="UnsortedBooks"/>).
     /// </summary>
+    /// <param name="state">The history as the clock has it (see <see cref="SettingsService.ScheduleByClock"/>).</param>
     public DateTime? DueUtc(ScheduleState state)
     {
         var last = _last;
-        if (last.ReadyAtUtc is not { } readyAt || last.ArmedAtUtc != state.ArmedAtUtc)
+        if (last.ReadyAtUtc is not { } readyAt || last.ArmedAtUtc != settings.Schedule.ArmedAtUtc)
         {
             return null;
         }
 
         var alreadyTried = SortSchedule.LastAttemptFailed(state) || last.StillSinceUtc <= state.LastAttemptUtc;
-        return alreadyTried && state.LastAttemptUtc + SortSchedule.RetryDelay is { } retryAt && retryAt > readyAt ? retryAt : readyAt;
+        var delay = state.Unsorted is { } unsorted && unsorted.Seen.HoldsSameAs(last.Changed!)
+            ? SortSchedule.RetryDelayAfter(unsorted.Tries)
+            : SortSchedule.RetryDelay;
+        return alreadyTried && state.LastAttemptUtc + delay is { } retryAt && retryAt > readyAt ? retryAt : readyAt;
     }
 
     /// <summary>Looks at the folders and works out what that means. Only the scheduler calls this, one call at a time.</summary>
@@ -132,7 +143,7 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
         }
 
         var rest = time.GetElapsedTime(started) * RestPerScan;
-        NextLook = rest > PollInterval ? rest : PollInterval;
+        NextLook = rest < PollInterval ? PollInterval : rest < LongestRest ? rest : LongestRest;
     }
 
     private void Take(LibraryScan scan, DateTime? armedAt)
@@ -150,18 +161,17 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
 
         // A drive that is not mounted leaves an empty folder in its place. Taken for the source, every book
         // would seem to be gone now, and to be new again once it is back.
-        if (next.Files.Length > 0 && found.Files.Length == 0)
+        if (next.HasBooksInSource && !found.HasBooksInSource)
         {
             _last = Unavailable(armedAt, $"The source folder {found.SourcePath} is empty. Is the drive connected?");
             return;
         }
 
-        // Books that are only gone are nothing to sort.
-        var onlyGone = !found.HoldsSameAs(next) && found.Export == next.Export &&
-                       last?.UnchangedEntries is { } before && scan.Entries.IsSubsetOf(before);
-        if (onlyGone)
+        // Books that are gone are no longer there to be compared with, so one that comes back is new.
+        var hasNews = !found.HasNothingNewSince(next);
+        if (!hasNews && (next.Marks is null || !found.HoldsSameAs(next)))
         {
-            next = found;
+            next = found.Remembering(next);
         }
 
         if (next != baseline)
@@ -171,26 +181,27 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
                 state.ArmedAtUtc == armedAt && ReferenceEquals(state.Baseline, baseline) ? state with { Baseline = next } : state);
         }
 
-        if (found.HoldsSameAs(next))
+        if (!hasNews)
         {
-            _last = new Observation(armedAt, new WatchStatus(WatchState.Waiting, now, null, null), UnchangedEntries: scan.Entries);
+            _last = new Observation(armedAt, new WatchStatus(WatchState.Waiting, now, null, null));
             return;
         }
 
         var isStill = last?.Changed is { } previous && previous.HoldsSameAs(found) && previous.EmptyFiles.SequenceEqual(found.EmptyFiles);
-        var stillSince = isStill ? last!.StillSinceUtc!.Value : now;
+        var stillSince = isStill ? last!.StillSince : time.GetTimestamp();
+        var stillSinceUtc = now - time.GetElapsedTime(stillSince);
         var newEmpty = found.EmptyFiles.Except(next.EmptyFiles, StringComparer.Ordinal).FirstOrDefault();
         _last = new Observation(
             armedAt,
             new WatchStatus(
                 WatchState.Settling,
                 now,
-                last?.Status.ChangeSeenUtc ?? now,
+                last?.Status.ChangeSeenUtc is { } seen && seen <= now ? seen : now,
                 newEmpty is null ? null : $"Waiting for {Path.GetFileName(newEmpty)}, which is still empty."),
             found,
             stillSince,
-            stillSince + (newEmpty is null ? SettleTime : EmptyFileWait),
-            last?.UnchangedEntries);
+            stillSinceUtc,
+            stillSinceUtc + (newEmpty is null ? SettleTime : EmptyFileWait));
     }
 
     private Observation Unavailable(DateTime? armedAt, string? problem)

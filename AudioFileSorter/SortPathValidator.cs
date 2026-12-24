@@ -115,7 +115,7 @@ public static class SortPathValidator
             }
             catch (Exception ex) when (IsFileSystemError(ex))
             {
-                return NotWritable(ex);
+                return NotWritable(ex.Message);
             }
         }
 
@@ -141,7 +141,9 @@ public static class SortPathValidator
         }
         catch (Exception ex) when (IsFileSystemError(ex))
         {
-            return NotWritable(ex);
+            // The system names the file it could not make. The person knows the folder, and a name that is
+            // another one every time would make each failed attempt look like a new problem.
+            return NotWritable(ex.Message.Replace(Path.GetFullPath(probe), destinationPath));
         }
     }
 
@@ -172,9 +174,9 @@ public static class SortPathValidator
         return new SortPathProblem(SortPathField.Destination, code, message);
     }
 
-    private static SortPathProblem NotWritable(Exception ex)
+    private static SortPathProblem NotWritable(string reason)
     {
-        return Destination(SortPathProblemCode.NotWritable, $"Cannot write to the destination folder: {ex.Message}");
+        return Destination(SortPathProblemCode.NotWritable, $"Cannot write to the destination folder: {reason}");
     }
 
     private static bool IsFileSystemError(Exception ex)
