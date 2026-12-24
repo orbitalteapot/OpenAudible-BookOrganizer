@@ -5,6 +5,7 @@ import { pluralBooks } from '../../format';
 import { compareBooks, filterBooks, SORT_LABELS } from '../../sorting';
 import Button from '../ui/Button';
 import { EmptyState } from '../ui/Surface';
+import { nameTogether } from '../../layout';
 import BookDrawer from './BookDrawer';
 import CoverGrid from './CoverGrid';
 import { applicableFilters, applyFilters, countActive, NO_FILTERS, readFacets } from './facets';
@@ -83,6 +84,8 @@ export default function LibraryBrowser({ books, inSource, settings, searchRef })
     () => (isSeries ? null : [...filtered].sort(compareBooks(bookSort.field, bookSort.dir))),
     [isSeries, filtered, bookSort]
   );
+
+  const named = useMemo(() => nameTogether(books, settings.folderLayout), [books, settings.folderLayout]);
 
   const allShelves = useMemo(() => readShelves(books), [books]);
   const shelves = useMemo(() => {
@@ -211,6 +214,7 @@ export default function LibraryBrowser({ books, inSource, settings, searchRef })
 
       <BookDrawer
         books={details?.list ?? inOrder}
+        named={named}
         position={details?.position ?? null}
         onMove={(position) => setOpened({ ...details, position })}
         onClose={handleClose}

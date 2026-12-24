@@ -49,6 +49,12 @@ public static class ApiEndpoints
                     return Results.BadRequest(new ErrorResponse("Send the settings to change."));
                 }
 
+                if (patch.IsFromVersion3)
+                {
+                    return Results.BadRequest(new ErrorResponse(
+                        "Automatic sorting was not changed: this page is from version 3 of the organizer. Reload the page to get the new one."));
+                }
+
                 return settings.TryUpdate(patch, out var error)
                     ? Results.Ok(SettingsResponse.From(settings))
                     : Results.BadRequest(new ErrorResponse(error!.Message, error.Code, error.Field));

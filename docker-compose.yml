@@ -1,4 +1,4 @@
-# Change the two /path/to/your/... folders, set PUID and PGID to your own numbers (the command "id" shows them), put your
+# Change the three /path/to/... folders, set PUID and PGID to your own numbers (the command "id" shows them), put your
 # OpenAudible export in ./data as books.csv, run "docker compose up -d" and open http://localhost:5123. Everything
 # commented out is optional.
 services:
@@ -60,7 +60,15 @@ services:
       # they survive a new image.
       - ./data:/data
       # The folder OpenAudible saves its books in. It is only ever read, and "ro" makes sure of it.
-      - /path/to/your/audiobooks:/source:ro
+      - /path/to/OpenAudible/books:/source:ro
+      # Its cover pictures, which the organizer looks for in a folder "art" beside the one above. Without it
+      # the Library has no covers and COPY_COVERS copies none. Take it out if you have no such folder.
+      - type: bind
+        source: /path/to/OpenAudible/art
+        target: /art
+        read_only: true
+        bind:
+          create_host_path: false
       # The library to sort into. The folder must exist: written the short way, like the two above,
       # Docker would create a missing one, and a mistyped path or an unplugged drive would have the
       # library copied somewhere you never look.

@@ -719,6 +719,7 @@ check_docker() {
 resolve_folder() {
     case $1 in
         # Typed at a question, where no shell has filled it in.
+        [~]) folder=$HOME ;;
         [~]/*) folder=$HOME/${1#??} ;;
         *) folder=$1 ;;
     esac
@@ -804,7 +805,13 @@ install_docker() {
     source_folder=$folder
     choose_folder "Folder of the library to sort into (it must exist):" destination "$destination_folder"
     destination_folder=$folder
-    [ "$source_folder" != "$destination_folder" ] || die "The two folders have to be different."
+    # Where they lead, as either can be reached through a link. The container sees two folders that have nothing to
+    # do with each other, so the program cannot tell there.
+    real_source=$(CDPATH='' cd -- "$source_folder" && pwd -P)
+    real_destination=$(CDPATH='' cd -- "$destination_folder" && pwd -P)
+    case $real_destination/ in
+        "$real_source"/*) die "The library cannot be OpenAudible's folder or a folder inside it. Choose another one." ;;
+    esac
 
     if [ -z "$export_file" ] && [ "$interactive" = yes ]; then
         say "The list of books is exported in OpenAudible, as CSV or JSON."
@@ -947,6 +954,21 @@ COMPOSE
         read_only: true
         bind:
           create_host_path: false
+COMPOSE
+        # Only OpenAudible's own name for it: a folder "images" beside the books may be anything.
+        art_folder=${source_folder%/*}/art
+        if [ -d "$art_folder" ]; then
+            cat << COMPOSE
+      # The cover pictures. The organizer looks for them in a folder "art" beside the one with the books.
+      - type: bind
+        source: $(yaml "$art_folder")
+        target: /art
+        read_only: true
+        bind:
+          create_host_path: false
+COMPOSE
+        fi
+        cat << COMPOSE
       # The library. A missing folder is an error rather than an empty new one, so that an unplugged
       # drive is noticed.
       - type: bind

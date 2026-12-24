@@ -222,7 +222,8 @@ public static class SortPathValidator
             var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationPath));
 
             // As they are written as well as where they lead: a link in the source is in it, wherever it leads.
-            var real = new RealPaths(null);
+            // The source is known again where a container has it mounted a second time, as the destination.
+            var real = new RealPaths(source);
             return Holds(source, destination) || Holds(real.Folder(source), real.Folder(destination));
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)

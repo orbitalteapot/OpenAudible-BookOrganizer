@@ -59,12 +59,12 @@ function audioFileOf(book) {
 }
 
 /** The folders a sort files the book in, one inside the other, down to its file. */
-function FilingPath({ book, layout, destination }) {
+function FilingPath({ book, named, layout, destination }) {
   const extension = /\.\w{2,4}$/.exec(audioFileOf(book)?.trim() ?? '')?.[0] ?? '';
   const steps = [
     { name: destination || 'Destination folder' },
-    ...bookFolders(book, layout),
-    { name: `${bookFileStem(book)}${extension}`, file: true },
+    ...bookFolders(named, layout),
+    { name: `${bookFileStem(named)}${extension}`, file: true },
   ];
 
   return (
@@ -96,7 +96,7 @@ function SeriesLine({ book, ownedInSeries }) {
   );
 }
 
-function Details({ book, inSource, settings, ownedInSeries }) {
+function Details({ book, named, inSource, settings, ownedInSeries }) {
   const paragraphs = plainParagraphs(book.description || book.summary);
   const file = audioFileOf(book);
 
@@ -133,7 +133,10 @@ function Details({ book, inSource, settings, ownedInSeries }) {
       </Section>
 
       <Section title="Where a sort puts it">
-        <FilingPath book={book} layout={settings.folderLayout} destination={settings.destinationPath} />
+        <FilingPath book={book} named={named} layout={settings.folderLayout} destination={settings.destinationPath} />
+        <p className="mt-2 text-xs text-fg-subtle">
+          A folder you already have can be spelled differently, or be taken by another book. Preview shows the exact one.
+        </p>
       </Section>
     </>
   );
@@ -142,9 +145,9 @@ function Details({ book, inSource, settings, ownedInSeries }) {
 /**
  * Everything the library knows of one book, beside the list it was opened from. `books` is that list in
  * the order it is shown in, `position` the book's place in it (null when closed), and Next and Previous
- * go through it, as do the arrow keys.
+ * go through it, as do the arrow keys. `named` has every book of the library by its index, as `nameTogether` names it.
  */
-export default function BookDrawer({ books, position, onMove, onClose, returnFocusRef, ownedInSeries, inSource, settings }) {
+export default function BookDrawer({ books, named, position, onMove, onClose, returnFocusRef, ownedInSeries, inSource, settings }) {
   const open = position !== null;
   const book = open ? books[position] : null;
   const contentRef = useRef(null);
@@ -206,6 +209,7 @@ export default function BookDrawer({ books, position, onMove, onClose, returnFoc
             // A new book is new content, with nothing of the last one's state.
             key={book.index}
             book={book}
+            named={named[book.index] ?? book}
             inSource={inSource}
             settings={settings}
             ownedInSeries={ownedInSeries(book)}

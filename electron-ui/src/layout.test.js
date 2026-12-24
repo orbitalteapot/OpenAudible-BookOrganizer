@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 // The backend's own list of what the numbers in an export mean, which its tests go through too.
 import SERIES_NUMBERS from '../../AudioFileSorter.Tests/series-numbers.json';
-import { bookFileStem, bookFolderPath, bookFolders, cleanSegment, FOLDER_LAYOUTS, sequenceNumbers, seriesNumber } from './layout';
+import { bookFileStem, bookFolderPath, bookFolders, cleanSegment, FOLDER_LAYOUTS, nameTogether, sequenceNumbers, seriesNumber } from './layout';
 
 const LEGION = {
   title: 'We Are Legion (We Are Bob)',
@@ -96,5 +96,42 @@ describe('names taken from an export', () => {
     expect(bookFileStem({ filename: 'C:\\Books\\Emma_ep7.aax' })).toBe('Emma_ep7');
     expect(bookFileStem({ asin: 'B000000001' })).toBe('B000000001');
     expect(bookFileStem({})).toBe('Unknown');
+  });
+});
+
+describe('a book among the rest of the library', () => {
+  const together = (books, layout) =>
+    nameTogether(books, layout).map((book) => `${bookFolderPath(book, layout)}/${bookFileStem(book)}`);
+
+  // As FolderLayoutTests has them for the backend.
+  const editions = [
+    { asin: '1', title: 'Meditations', shortTitle: 'Meditations', author: 'Marcus Aurelius' },
+    { asin: '2', title: 'Meditations: A New Translation', shortTitle: 'Meditations', author: 'Marcus Aurelius' },
+  ];
+
+  it('has its full title where another has the same short one', () => {
+    expect(together(editions)).toEqual([
+      'Marcus Aurelius/Meditations/Meditations',
+      'Marcus Aurelius/Meditations A New Translation/Meditations A New Translation',
+    ]);
+  });
+
+  it('keeps the short title where there is no other, the other is the same book, or the number tells them apart', () => {
+    expect(together([editions[1]])).toEqual(['Marcus Aurelius/Meditations/Meditations']);
+    expect(together([editions[1], { ...editions[0], asin: '2' }])[0]).toBe('Marcus Aurelius/Meditations/Meditations');
+    const thrawn = { asin: '3', title: 'Star Wars: Thrawn', shortTitle: 'Star Wars', author: 'Timothy Zahn', seriesName: 'Thrawn', seriesSequence: '1' };
+    const treason = { ...thrawn, asin: '4', title: 'Star Wars: Treason', seriesSequence: '3' };
+    expect(together([thrawn, treason])).toEqual(['Timothy Zahn/Thrawn/Book 1/Star Wars', 'Timothy Zahn/Thrawn/Book 3/Star Wars']);
+    expect(together([thrawn, treason], 'authorTitle')).toEqual([
+      'Timothy Zahn/Star Wars Thrawn/Star Wars Thrawn',
+      'Timothy Zahn/Star Wars Treason/Star Wars Treason',
+    ]);
+  });
+
+  it('is under one spelling of its author and series', () => {
+    const rings = { title: 'The Two Towers', author: 'J.R.R. Tolkien', seriesName: 'The Lord of the Rings', seriesSequence: '2' };
+    expect(together([rings, { ...rings, author: 'J. R. R. Tolkien', seriesName: 'Lord of the Rings Series', seriesSequence: '3' }])[1]).toBe(
+      'J.R.R. Tolkien/The Lord of the Rings/Book 3/The Two Towers'
+    );
   });
 });

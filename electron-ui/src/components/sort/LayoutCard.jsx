@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { bookFileStem, bookFolders, FOLDER_LAYOUTS, seriesNumber } from '../../layout';
+import { bookFileStem, bookFolders, FOLDER_LAYOUTS, nameTogether, seriesNumber } from '../../layout';
 import Button from '../ui/Button';
 import Disclosure from '../ui/Disclosure';
 import { Banner, Card } from '../ui/Surface';
@@ -149,7 +149,7 @@ function LayoutChoices({ value, example, disabled, describedBy, onChange }) {
  * being made.
  */
 export default function LayoutCard({ settings, update, saving, error, runActive, runStarted, books, previewed, previewing, onPreview }) {
-  const example = useMemo(() => pickExample(books), [books]);
+  const example = useMemo(() => pickExample(nameTogether(books)), [books]);
   const hintId = useId();
   const layout = settings.folderLayout;
 

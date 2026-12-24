@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using AudioFileSorter.Model;
 
@@ -69,6 +70,21 @@ public sealed record AppSettingsPatch
     public bool? CheckForUpdates { get; init; }
     public bool? KeepRunningInBackground { get; init; }
     public bool? OpenAtLogin { get; init; }
+
+    /// <summary>
+    /// What was sent that is not a setting. Ignored, but for <see cref="IsFromVersion3"/>.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Unknown { get; init; }
+
+    /// <summary>
+    /// The page of version 3 sent this: "scheduleIntervalMinutes" was its automatic sorting, null for off. That
+    /// version let browsers keep its page, so one can still be open, or come back from the browser's store, after
+    /// the update. Answered as saved, a change made there would be lost without a word.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsFromVersion3 =>
+        Unknown?.Keys.Contains("scheduleIntervalMinutes", StringComparer.OrdinalIgnoreCase) == true;
 }
 
 /// <summary>Why a settings change was refused, worded for the user.</summary>

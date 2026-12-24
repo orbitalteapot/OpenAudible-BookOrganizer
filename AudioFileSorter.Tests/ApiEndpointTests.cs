@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using ManagerApi.Services;
 using Microsoft.AspNetCore.Hosting;
@@ -113,6 +114,26 @@ public class ApiEndpointTests
 
         var body = await ExpectStatus(response, HttpStatusCode.BadRequest);
         Assert.Equal("csvPath", body.GetProperty("field").GetString());
+    }
+
+    /// <summary>A browser can go on showing the page of version 3 after the update.</summary>
+    [Theory]
+    [InlineData("""{"scheduleIntervalMinutes":720}""")]
+    [InlineData("""{"scheduleIntervalMinutes":null,"keepRunningInBackground":false,"openAtLogin":false}""")]
+    public async Task Automatic_sorting_changed_on_the_page_of_version_3_is_refused_rather_than_lost(string change)
+    {
+        await using var app = new ApiFactory(new ServerConfig());
+        using var client = app.CreateClient();
+
+        var response = await client.PutAsync("/api/settings", new StringContent(change, Encoding.UTF8, "application/json"));
+
+        var body = await ExpectStatus(response, HttpStatusCode.BadRequest);
+        Assert.Contains("Reload the page", body.GetProperty("error").GetString());
+        // That page shows a refusal about no one field above everything else.
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("field").ValueKind);
+
+        // What else it can change still means the same, and what nobody knows is ignored as before.
+        await ExpectStatus(await client.PutAsJsonAsync("/api/settings", new { copySpeed = "gentle", someday = 1 }), HttpStatusCode.OK);
     }
 
     [Fact]

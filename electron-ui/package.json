@@ -148,6 +148,7 @@
       ]
     },
     "rpm": {
+      "afterRemove": "build/rpm-after-remove.tpl",
       "fpm": [
         "--depends=alsa-lib",
         "--depends=mesa-libgbm",

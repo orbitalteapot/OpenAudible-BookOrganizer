@@ -136,6 +136,61 @@ export function bookFolders(book, layout = DEFAULT_LAYOUT) {
   return [author, { name: series, numbered: false }, own];
 }
 
+/** What two spellings of a name have in common, as the backend compares them (PathSanitizer.NormalizeComparisonKey). */
+function nameKey(name) {
+  const text = String(name ?? '').trim().normalize('NFC').toLowerCase();
+  const key = text
+    .replace(/(?<=\p{Nd})[-\u2013\u2014](?=\p{Nd})/gu, '-')
+    .replace(/(?<!\p{Nd})[.-]|[.-](?!\p{Nd})|[^\p{L}\p{Nd}.-]/gu, '');
+  return key || text;
+}
+
+/** The same for a series: "The Wheel of Time" is "Wheel of Time Series" (PathSanitizer.NormalizeSeriesKey). */
+const seriesKey = (name) =>
+  nameKey(String(name ?? '').trim().toLowerCase().replace(/^(?:the|an?) /, '').replace(/ (?:series|saga|cycle)$/, ''));
+
+/**
+ * The books as the backend names them with the whole library at hand, in the order of `books`: by the full
+ * title where books in one folder share a short one (SortPlanner.NameByFullTitles), and one spelling for each
+ * author and series, the first in the library. A folder already in the destination can still be spelled otherwise.
+ */
+export function nameTogether(books, layout = DEFAULT_LAYOUT) {
+  const authors = new Map();
+  const series = new Map();
+  const stems = new Map();
+  const seen = new Set();
+  const first = (map, key, value) => map.get(key) ?? (map.set(key, value), value);
+
+  const named = books.map((book) => {
+    const author = cleanSegment(bookAuthors(book).join(', ')) ?? 'Unknown';
+    const authorKey = nameKey(author);
+    const ownSeries = cleanSegment(book.seriesName);
+    const key = `${authorKey}\0${layout === 'authorTitle' || !ownSeries ? '' : seriesKey(ownSeries)}`;
+    const result = {
+      ...book,
+      author: first(authors, authorKey, author),
+      seriesName: ownSeries && first(series, `${authorKey}\0${seriesKey(ownSeries)}`, ownSeries),
+    };
+
+    const isNumbered = ownSeries && seriesNumber(book.seriesSequence);
+    if (isNumbered && (layout === 'bookNumber' || layout === 'bookNumberTitle')) return result;
+    // A book listed twice, as for two accounts, is one book, whatever its other title.
+    const id = String(book.asin || book.key || book.productID || '').trim().toLowerCase();
+    if (id && seen.has(id)) return result;
+    if (id) seen.add(id);
+    const group = first(stems, `${key}\0${nameKey(titleFolder(book))}`, []);
+    group.push(result);
+    return result;
+  });
+
+  for (const group of stems.values()) {
+    const titles = new Set(group.map(({ title }) => cleanSegment(title)).filter(Boolean).map(nameKey));
+    if (titles.size < 2) continue;
+    for (const book of group) if (cleanSegment(book.title)) book.shortTitle = book.title;
+  }
+  return named;
+}
+
 /** "Dennis E. Taylor/Bobiverse/Book 1": the book's folder, as the previews write it. */
 export function bookFolderPath(book, layout) {
   return bookFolders(book, layout)

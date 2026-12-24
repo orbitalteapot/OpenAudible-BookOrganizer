@@ -239,6 +239,9 @@ sudo setfacl -R -m u:book-organizer:rwX -m d:u:book-organizer:rwX /srv/audiobook
 sudo setfacl -m u:book-organizer:x /home/me
 ```
 
+**Browse** cannot list your home folder then. Type the path of the folder instead, such as `/home/me/OpenAudible`, and
+press Enter. From there you can browse on.
+
 Keep the export in the OpenAudible folder, and not in `/tmp`: the service has a `/tmp` of its own. Its log is in
 `journalctl -u book-organizer`.
 

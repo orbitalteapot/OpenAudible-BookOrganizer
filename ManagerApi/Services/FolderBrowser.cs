@@ -87,7 +87,7 @@ public static class FolderBrowser
         }
         catch (UnauthorizedAccessException)
         {
-            problem = new BrowseProblem($"The folder may not be read: {requested}");
+            problem = new BrowseProblem($"The organizer has no permission to list this folder: {requested}. To open a folder inside it, type its full path.");
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException)
         {

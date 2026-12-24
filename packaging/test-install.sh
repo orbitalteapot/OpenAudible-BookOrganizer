@@ -283,6 +283,28 @@ expect "a library that is not there is refused" "$status" 1
 [ ! -e "$home/book-organizer" ] || die "it wrote something all the same"
 check "before anything is written"
 
+mkdir "$source/sorted"
+ln -s "$source" "$work/link"
+for inside in "$source" "$source/sorted" "$work/link/sorted"; do
+    install --docker --yes --source "$source" --destination "$inside"
+    expect "so is one that is the source or in it" "$status:$(grep -c 'cannot be OpenAudible' "$work/output")" 1:1
+done
+rmdir "$source/sorted"
+[ ! -e "$home/book-organizer" ] || die "it wrote something all the same"
+
+# As it is typed at a question, where no shell has filled it in.
+touch "$home/books.csv"
+# shellcheck disable=SC2088
+install --docker --yes --no-start --source "$source" --destination "$destination" --export '~/books.csv'
+expect "an export right in the home folder is found" "$status:$(grep -cF "source: '$home'" "$home/book-organizer/docker-compose.yml")" 0:1
+rm -r "$home/book-organizer" "$home/books.csv"
+
+mkdir "$work/OpenAudible" "$work/OpenAudible/books" "$work/OpenAudible/art"
+install --docker --yes --no-start --source "$work/OpenAudible/books" --destination "$destination"
+expect "the covers beside the books are passed in as well" \
+    "$status:$(grep -A 2 -F "source: '$work/OpenAudible/art'" "$home/book-organizer/docker-compose.yml" | tr -d ' \n')" "0:source:'$work/OpenAudible/art'target:/artread_only:true"
+rm -r "$home/book-organizer"
+
 install --docker --yes --source "$source" --destination "$destination" --export "$work/exports/my books.csv" --port 8123
 expect "it sets up a container" "$status" 0
 # What Compose makes of the file. It writes each dollar sign twice, as in the file.

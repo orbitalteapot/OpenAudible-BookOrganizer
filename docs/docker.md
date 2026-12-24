@@ -56,7 +56,8 @@ curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/l
 
 1. Make a folder for it, with a folder `data` inside.
 2. Export your books from OpenAudible and save the file as `data/books.csv`.
-3. Save this as `docker-compose.yml` beside `data`, and change the two folders on the left:
+3. Save this as `docker-compose.yml` beside `data`, and change the three `/path/to/...` folders. `books` and
+   `art` are both in OpenAudible's own folder:
 
    ```yaml
    services:
@@ -75,7 +76,13 @@ curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/l
          DESTINATION_PATH: /destination
        volumes:
          - ./data:/data
-         - /path/to/your/audiobooks:/source:ro
+         - /path/to/OpenAudible/books:/source:ro
+         - type: bind
+           source: /path/to/OpenAudible/art
+           target: /art
+           read_only: true
+           bind:
+             create_host_path: false
          - type: bind
            source: /path/to/your/library
            target: /destination
@@ -113,7 +120,7 @@ All settings are environment variables. The first three are the only ones you ne
 | `SORT_SCHEDULE` | Chosen on the page | When to sort automatically. See [below](#automatic-sorting). |
 | `SORT_INTERVAL` | None | The older way to say how often, such as `6h`. It still works. `SORT_SCHEDULE` wins over it. |
 | `FOLDER_LAYOUT` | `bookNumber` | `bookNumber`, `bookNumberTitle`, `seriesTitle` or `authorTitle`. * |
-| `COPY_COVERS` | `false` | Puts the cover picture beside each book. * |
+| `COPY_COVERS` | `false` | Puts the cover picture beside each book. Needs the [folder with the pictures](#folders-and-volumes). * |
 | `WRITE_DETAILS` | `false` | Writes an `.opf` file with author, narrator, series and more beside each book. * |
 | `COMPARISON_MODE` | `quick` | How to see that a sorted book is out of date. `quick` compares size and samples, `full` reads every byte. * |
 | `OABO_MAX_PARALLELISM` | A quarter of the CPU cores, from 2 to 8 | Books copied at once at the **Normal** copy speed. **Gentle** always copies one. |
@@ -186,10 +193,17 @@ The container works with a read-only file system and three capabilities, which `
 | --- | --- |
 | `/data` | Your settings and the history. The example keeps the export here too. |
 | `/source` | Your audiobooks. They are only read, and `:ro` makes sure of it. |
+| `/art` | OpenAudible's cover pictures. They are only read. |
 | `/destination` | The sorted library. |
 
 The names `/source` and `/destination` are only a habit. What counts is that `SOURCE_PATH` and `DESTINATION_PATH` name the
 same folders as `volumes` does.
+
+OpenAudible keeps its cover pictures in a folder `art` beside `books`, and the organizer looks for them beside
+`SOURCE_PATH`. For `/source`, that is `/art`. Without this folder, the Library shows drawn covers and `COPY_COVERS` finds
+nothing to copy. If you have no such folder, leave these lines out, or the container does not start.
+
+The library cannot be the folder with your books, or a folder inside it. In a container the organizer cannot always tell.
 
 The library folder is written the long way, with `create_host_path: false`, for a reason. Written the short way, Docker
 creates a folder that does not exist. After a typing mistake, or with a drive unplugged, your library would then be copied
@@ -319,7 +333,8 @@ To take the new example file:
 2. Keep the folder `data`. It has your settings.
 3. Put the new [docker-compose.yml](../docker-compose.yml) beside it in place of the old one, and copy your own folders
    and variables into it.
-4. Run `docker compose up -d`. Open the page and press **Preview** before you sort.
+4. Run `docker compose up -d`. Open the page and press **Preview** before you sort. If the page still looks like
+   version 3, reload it: your browser may have kept the old one.
 
 If you would rather [use the script](#set-it-up-with-the-script), do step 1 first. It sets up a new folder, with settings of
 its own.

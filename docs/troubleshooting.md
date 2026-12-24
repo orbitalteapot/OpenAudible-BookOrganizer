@@ -112,6 +112,12 @@ file, delete it and sort again.
 **"A different file is already at …, and it is not on record as this book's".** Another file has the name this book
 needs. If it is an old copy, delete it and sort again.
 
+**"The copy at … could not be read, so it was left as it is".** The file in your library is open in another program, or
+you have no permission to read it. Do not delete it. Close the program or correct the permission, and sort again.
+
+**"Not sorted yet: its folder … still holds files of another book".** That other book could not be moved out. **Problems**
+says why. Put that right and sort again.
+
 **"Could not copy the file".** The rest of the message is from your system. Common reasons are a full disk, a drive that
 went away, or a file that is open in another program.
 
@@ -120,10 +126,13 @@ began".** The drive went away during the sort. Connect it and sort again; it goe
 
 ## Books in the wrong place, or twice
 
-**A folder ends in " (2)".** Either there are two books with the same name or number, or there was another recording in the
-folder the book belongs in. In the second case, **Problems** says "Left … alone: it holds a recording named like this book
-that differs from the download". That is an old copy, or one [you changed](how-it-works.md#if-you-change-files-in-the-library-yourself).
-Delete the one you do not want.
+**A folder ends in " (2)".** Either there are two books with the same name or number, or there were and you keep files of your
+own in the folder, or there was another recording in the folder the book belongs in. In that last case, **Problems** says
+"Left … alone: it holds a recording named like this book that differs from the download". That is an old copy, or one
+[you changed](how-it-works.md#if-you-change-files-in-the-library-yourself). Delete the one you do not want.
+
+**"The book's older copy in another format … stays beside the new".** The book was downloaded in another format than
+before. The organizer never deletes a book, so both are there. Delete the older one if you do not want both.
 
 **A file was left where it was.** The organizer only moves files it can prove are the book's. **Problems** names the file.
 If it is an old copy, delete it.
@@ -174,6 +183,9 @@ will not save over the file, the organizer may not open it: give its account acc
 
 **You updated the container and nothing changed.** `docker compose restart` does not fetch a new version. Run
 `docker compose pull && docker compose up -d`. If you wrote an exact version in the compose file, change it there.
+
+**The page still looks like version 3 after the update,** without Preview, Automation and History. Reload it: your browser
+may have kept the old page.
 
 ## Where the log is
 

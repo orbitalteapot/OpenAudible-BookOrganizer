@@ -162,7 +162,12 @@ jobs:
           docker run --rm --privileged --shm-size 1g --volume "$PWD:/repo:ro" --workdir /repo fedora:latest sh -euxc '
             dnf install --assumeyes nodejs xorg-x11-server-Xvfb /repo/electron-ui/release/*.rpm
             useradd --create-home somebody
-            runuser --user somebody -- xvfb-run --auto-servernum node scripts/smoke-test-desktop.js openaudible-book-organizer'
+            runuser --user somebody -- xvfb-run --auto-servernum node scripts/smoke-test-desktop.js openaudible-book-organizer
+            # As in an update, the script of the package that goes runs after that of the one that comes.
+            rpm --upgrade --replacepkgs /repo/electron-ui/release/*.rpm
+            command -v openaudible-book-organizer
+            rpm --erase openaudible-book-organizer
+            if command -v openaudible-book-organizer; then exit 1; fi'
 
       - name: Upload what it looked like
         if: always()

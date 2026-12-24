@@ -64,11 +64,12 @@ over.
   set them, first give the library to that user once: `sudo chown -R 1000:1000 /path/to/your/library`.
 - **Your folder layout stays the same.** It is now called **Book number**.
 - **The first sort may move a few books.** Books by one author that share a short title get their full titles instead of
-  `(2)` and `(3)`, and series numbers such as `.5`, `1,5` or `1 - 3` are now read as meant. If you sorted with version 3.1.2
-  or older, books that lie loose in an author's folder get folders of their own. An automatic sort does this too, so press
-  **Preview** soon after updating to see what moves.
+  `(2)` and `(3)`, and series numbers such as `.5`, `1,5` or `1 - 3` are now read as meant. A ` (2)` that no longer tells two
+  books apart is dropped. If you sorted with version 3.1.2 or older, books that lie loose in an author's folder get folders
+  of their own. An automatic sort does this too, so press **Preview** soon after updating to see what moves.
 - **If you changed files in your library yourself,** such as their tags, choose **Verify contents** for your first sort.
   It finds the ones you changed and leaves them alone.
+- **If the page in your browser still looks like version 3,** reload it. The browser may have kept the old one.
 - **The page no longer opens inside a frame.** If a home dashboard shows it that way, use a link instead.
 - **The desktop app needs macOS 13 or newer.** On an older Mac, version 3 keeps working.
 
