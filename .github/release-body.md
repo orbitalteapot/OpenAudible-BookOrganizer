@@ -73,7 +73,8 @@ over.
 - **The desktop app needs macOS 13 or newer.** On an older Mac, version 3 keeps working.
 
 To update the desktop app from version 3, download the new one below and install it over the old one. On Windows, do
-not uninstall version 3 first: its uninstaller deletes your settings. The
+not uninstall version 3 first: its uninstaller deletes your settings. On Linux, quit version 3 first, with
+**Quit** in its title bar or its tray icon: while it runs, opening the new one only brings the old one back. The
 [Docker guide](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/docker.md#upgrade-from-3x) has the steps for a container.
 
 ## Download

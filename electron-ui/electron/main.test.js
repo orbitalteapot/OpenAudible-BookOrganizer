@@ -7,7 +7,14 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const require = createRequire(import.meta.url);
-const FAKED = { electron: 'electron', backend: './backend', loginItem: './login-item', updater: './updater' };
+const FAKED = {
+  electron: 'electron',
+  backend: './backend',
+  loginItem: './login-item',
+  menu: './menu',
+  updater: './updater',
+  windowState: './window-state',
+};
 
 /** Puts `exports` in place of what `require(name)` gives main.js. */
 function fake(name, exports) {
@@ -17,7 +24,13 @@ function fake(name, exports) {
 
 describe('the desktop app starting', () => {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-  const signals = ['SIGINT', 'SIGTERM'];
+  // What main.js listens to outside Electron.
+  const outside = [
+    [process, 'SIGINT'],
+    [process, 'SIGTERM'],
+    [process.stdout, 'error'],
+    [process.stderr, 'error'],
+  ];
   let listeners;
   let app;
   let events;
@@ -27,16 +40,24 @@ describe('the desktop app starting', () => {
   let dialog;
   let notices;
   let settings;
+  let sortRunning;
   let userData;
+  let launchedAtLogin;
+  let windowState;
+  let keepWindowState;
 
   beforeEach(() => {
     userData = fs.mkdtempSync(path.join(os.tmpdir(), 'main-test-'));
-    listeners = signals.map((signal) => process.listeners(signal));
+    listeners = outside.map(([emitter, event]) => emitter.listeners(event));
     vi.spyOn(console, 'log').mockImplementation(() => {});
     events = [];
     handlers = {};
     notices = [];
     settings = null;
+    sortRunning = false;
+    launchedAtLogin = false;
+    windowState = { bounds: {}, maximized: false };
+    keepWindowState = vi.fn();
     dialog = { showOpenDialog: vi.fn(), showMessageBox: vi.fn(async () => ({ response: 0 })) };
 
     class Notification extends EventEmitter {
@@ -53,12 +74,14 @@ describe('the desktop app starting', () => {
       setToolTip() {}
       setContextMenu() {}
       on() {}
+      destroy() {}
     }
 
     class BrowserWindow extends EventEmitter {
-      constructor() {
+      constructor(options) {
         super();
         events.push('window');
+        this.options = options;
         this.webContents = Object.assign(new EventEmitter(), {
           send: vi.fn(),
           reload: vi.fn(),
@@ -67,17 +90,24 @@ describe('the desktop app starting', () => {
         this.loadURL = vi.fn();
         this.isDestroyed = () => false;
         this.isVisible = () => false;
+        this.isMinimized = () => false;
+        this.setBounds = vi.fn();
+        this.show = vi.fn(() => this.emit('show'));
         this.hide = vi.fn();
+        this.focus = vi.fn();
+        this.maximize = vi.fn();
         window = this;
       }
     }
 
     app = Object.assign(new EventEmitter(), {
       isPackaged: true,
-      requestSingleInstanceLock: () => true,
+      requestSingleInstanceLock: vi.fn(() => true),
       whenReady: () => Promise.resolve(),
       getPath: () => userData,
+      getVersion: () => '4.0.0',
       quit: vi.fn(),
+      relaunch: vi.fn(),
     });
     fake(FAKED.electron, {
       app,
@@ -102,23 +132,28 @@ describe('the desktop app starting', () => {
         hooks = given;
       },
       stop: vi.fn(),
+      stoppedForGood: () => false,
+      isSortRunning: async () => sortRunning,
+      cancelSortAndWait: async () => {},
       waitUntilReady: async () => true,
       request: async () => settings,
     });
     fake(FAKED.loginItem, {
       HIDDEN_ARG: '--hidden',
-      launchedAtLogin: () => false,
+      launchedAtLogin: () => launchedAtLogin,
       ownAppImage: () => undefined,
       setOpenAtLogin: vi.fn(),
     });
+    fake(FAKED.menu, { createMenu: () => events.push('menu') });
     fake(FAKED.updater, { createUpdater: () => ({}), installMethod: () => null });
+    fake(FAKED.windowState, { keepWindowState, readWindowState: () => windowState });
   });
 
   afterEach(() => {
     [...Object.values(FAKED), './main'].forEach((name) => delete require.cache[require.resolve(name)]);
-    signals.forEach((signal, index) =>
-      process.listeners(signal).forEach((listener) => {
-        if (!listeners[index].includes(listener)) process.off(signal, listener);
+    outside.forEach(([emitter, event], index) =>
+      emitter.listeners(event).forEach((listener) => {
+        if (!listeners[index].includes(listener)) emitter.off(event, listener);
       })
     );
     Object.defineProperty(process, 'platform', platform);
@@ -132,9 +167,12 @@ describe('the desktop app starting', () => {
     await vi.waitFor(() => expect(events).toContain('window'));
   }
 
+  /** Lets everything that does not wait for an answer run its course. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+
   it.each(['win32', 'linux'])('asks for no spell-check dictionary before there is a window (%s)', async (on) => {
     await start(on);
-    expect(events).toEqual([['spelling', []], 'window']);
+    expect(events).toEqual(['menu', ['spelling', []], 'window']);
   });
 
   it('asks for none in the session the updater makes for itself either', async () => {
@@ -146,7 +184,117 @@ describe('the desktop app starting', () => {
 
   it('leaves the spell checker of macOS alone', async () => {
     await start('darwin');
-    expect(events).toEqual(['window']);
+    expect(events).toEqual(['menu', 'window']);
+  });
+
+  it.each(['stdout', 'stderr'])('goes on when nobody can read its log any more (%s)', async (output) => {
+    await start('linux');
+    // What Node.js reports for each write after the terminal the app was started from has been closed.
+    expect(() => process[output].emit('error', new Error('write EIO'))).not.toThrow();
+  });
+
+  it('opens the window where it was, and maximised if it was', async () => {
+    const bounds = { x: 50, y: 60, width: 900, height: 600 };
+    windowState = { bounds, maximized: true };
+    await start('linux');
+    expect(window.options).toMatchObject(bounds);
+    expect(window.setBounds).toHaveBeenCalledWith(bounds);
+    expect(keepWindowState).toHaveBeenCalledWith(window, bounds);
+
+    window.emit('ready-to-show');
+    expect(window.maximize).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a window that was maximised in the tray when it starts at sign-in, until it is opened', async () => {
+    launchedAtLogin = true;
+    windowState = { bounds: {}, maximized: true };
+    await start('linux');
+    window.emit('ready-to-show');
+    // maximize() would show it.
+    expect(window.maximize).not.toHaveBeenCalled();
+
+    app.emit('second-instance', {}, ['app']);
+    expect(window.show).toHaveBeenCalled();
+    expect(window.maximize).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers to make way for another version that is opened, and starts that one once it has quit', async () => {
+    await start('linux');
+    const [thisCopy] = app.requestSingleInstanceLock.mock.calls[0];
+    expect(thisCopy).toEqual({ version: '4.0.0', program: process.execPath, args: process.argv.slice(1) });
+    app.emit('second-instance', {}, ['app'], '/', thisCopy);
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+
+    const newCopy = { version: '4.1.0', program: '/opt/New.AppImage', args: ['--no-sandbox'] };
+    app.emit('second-instance', {}, ['app', '--hidden'], '/', newCopy);
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+
+    app.emit('second-instance', {}, ['app'], '/', newCopy);
+    app.emit('second-instance', {}, ['app'], '/', newCopy);
+    await vi.waitFor(() => expect(app.quit).toHaveBeenCalled());
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(dialog.showMessageBox.mock.calls[0][0].message).toBe('Version 4.0.0 is still running');
+    expect(app.relaunch).not.toHaveBeenCalled();
+
+    app.emit('quit');
+    expect(app.relaunch).toHaveBeenCalledWith({ execPath: '/opt/New.AppImage', args: ['--no-sandbox'] });
+  });
+
+  it('stays when it is told to, whatever version was opened', async () => {
+    dialog.showMessageBox.mockResolvedValue({ response: 1 });
+    await start('linux');
+    app.emit('second-instance', {}, ['app'], '/', { version: '4.1.0', program: '/opt/New.AppImage', args: [] });
+    await vi.waitFor(() => expect(dialog.showMessageBox).toHaveBeenCalled());
+    expect(window.show).toHaveBeenCalled();
+    expect(app.quit).not.toHaveBeenCalled();
+  });
+
+  describe('told to start another version while it still asks about a running sort', () => {
+    let answerAboutSort;
+
+    beforeEach(async () => {
+      sortRunning = true;
+      await start('linux');
+      dialog.showMessageBox.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answerAboutSort = (response) => resolve({ response });
+        })
+      );
+      window.emit('close', { preventDefault: vi.fn() });
+      await vi.waitFor(() => expect(dialog.showMessageBox).toHaveBeenCalledTimes(1));
+
+      app.emit('second-instance', {}, ['app'], '/', { version: '4.1.0', program: '/opt/New.AppImage', args: [] });
+      await settle();
+      expect(dialog.showMessageBox.mock.calls.map(([{ message }]) => message)).toEqual([
+        'A sort is still running',
+        'Version 4.0.0 is still running',
+      ]);
+      expect(app.quit).not.toHaveBeenCalled();
+    });
+
+    it('starts it once the sort is stopped', async () => {
+      answerAboutSort(1);
+      await settle();
+      expect(app.quit).toHaveBeenCalledTimes(1);
+      app.emit('quit');
+      expect(app.relaunch.mock.calls).toEqual([[{ execPath: '/opt/New.AppImage', args: [] }]]);
+    });
+
+    it.each([
+      ['kept running', 0],
+      ['not interrupted', 2],
+    ])('forgets about it when the sort is %s', async (_, response) => {
+      answerAboutSort(response);
+      await settle();
+      expect(app.quit).not.toHaveBeenCalled();
+
+      sortRunning = false;
+      handlers['app:quit']();
+      await settle();
+      expect(app.quit).toHaveBeenCalledTimes(1);
+      app.emit('quit');
+      expect(app.relaunch).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps the window on its page when the organizer was started again', async () => {

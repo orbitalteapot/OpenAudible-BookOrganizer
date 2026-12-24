@@ -12,5 +12,15 @@
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "electron.app.${APP_PACKAGE_NAME}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "electron.app.${PRODUCT_NAME}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "electron.app.${PRODUCT_NAME}"
+    ; What the app noted down as registered (login-item.js). With the settings kept, an app installed again
+    ; would otherwise take the entry to be there still, and not start at sign-in although it says it does.
+    ; It is among the user's own files also when the app was installed for everyone.
+    ${if} $installMode == "all"
+      SetShellVarContext current
+    ${endIf}
+    Delete "$APPDATA\${APP_PACKAGE_NAME}\login-item.json"
+    ${if} $installMode == "all"
+      SetShellVarContext all
+    ${endIf}
   ${endIf}
 !macroend

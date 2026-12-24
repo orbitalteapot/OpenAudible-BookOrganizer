@@ -117,10 +117,14 @@ jobs:
 
           # Over itself, as an update is.
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $signIn = "$env:APPDATA\openaudible-book-organizer\login-item.json"
+          if (-not (Test-Path $signIn)) { throw 'The update lost what is registered for sign-in' }
           Start-Process (Get-Item "$($app.DirectoryName)\Uninstall*.exe").FullName -ArgumentList '/S' -Wait
           foreach ($attempt in 1..60) { if (Test-Path $app.FullName) { Start-Sleep 1 } }
           if (Test-Path $app.FullName) { throw 'The app is still there' }
           if (-not (Test-Path "$env:APPDATA\openaudible-book-organizer\settings.json")) { throw 'The settings are gone' }
+          # Left behind, it would keep the app from starting at sign-in once it is installed again.
+          if (Test-Path $signIn) { throw 'What was registered for sign-in is still noted down' }
 
       - name: Install it and use it (macOS)
         if: runner.os == 'macOS'

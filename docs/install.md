@@ -443,6 +443,10 @@ Your settings, your history and your books stay as they are.
 | Server, any installer | Run the [install command](#server-edition) again, or open the newer installer. |
 | Plain archive | Unpack the new one and use it instead. If your settings folder is inside the old one, move it over first. |
 
+**When you install a new version of the desktop app on Linux yourself,** quit the running one first, with **Quit** in its
+title bar or its tray icon. It may be running without a window. Version 3 would otherwise just come back when you open the
+new one; version 4 asks which of the two to run.
+
 **From version 3 of the desktop app on Windows,** install the new version over the old one. Do not uninstall version 3
 first: its uninstaller deletes your settings.
 

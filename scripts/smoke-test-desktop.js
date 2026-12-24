@@ -1,7 +1,7 @@
 /**
  * Starts the installed desktop app the way a user would and checks that it works: the window opens on
  * the page, the page reaches the backend, a click sorts a small library, closing the window ends
- * everything, and the next start remembers the settings.
+ * everything, and the next start, whose log nobody can read, remembers the settings.
  *
  * Usage: node scripts/smoke-test-desktop.js <program> [--screenshots <folder>] [-- <options for the app>]
  * Meant for a computer nobody uses: it changes the app's own settings. On Linux without a screen, run it
@@ -62,7 +62,7 @@ async function main() {
 
   await closes(first);
 
-  const again = await start();
+  const again = await start({ withoutOutput: true });
   await again.until('the book to be listed again', `document.body.innerText.includes('Étude')`);
   await closes(again);
   console.log('The desktop app works.');
@@ -89,8 +89,13 @@ async function closes(app) {
 }
 
 /** The app with its window open, spoken to over Chromium's own debugging protocol. */
-async function start() {
-  const child = spawn(program, [`--remote-debugging-port=${PORT}`, ...appOptions], { stdio: 'inherit' });
+async function start({ withoutOutput = false } = {}) {
+  const child = spawn(program, [`--remote-debugging-port=${PORT}`, ...appOptions], {
+    stdio: withoutOutput ? ['inherit', 'pipe', 'pipe'] : 'inherit',
+  });
+  // As when the app goes on after the terminal it was started from: whatever it logs fails to be written.
+  child.stdout?.destroy();
+  child.stderr?.destroy();
   const page = await until('the window to open', async () => {
     assert.equal(child.exitCode ?? child.signalCode, null, 'The app stopped while starting');
     const targets = await fetch(`http://127.0.0.1:${PORT}/json/list`).then((r) => r.json(), () => []);
@@ -114,6 +119,8 @@ async function start() {
     new Promise((resolve, reject) => {
       waiting.set(++calls, ({ error, result }) => (error ? reject(new Error(error.message)) : resolve(result)));
       socket.send(JSON.stringify({ id: calls, method, params }));
+      // An error window of Electron's own stops the app until somebody closes it.
+      setTimeout(() => reject(new Error('The app does not answer')), WAIT_MS);
     });
 
   const run = async (expression) => {
