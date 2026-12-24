@@ -155,7 +155,7 @@ public class CsvParser
             throw new InvalidDataException(
                 "This file does not look like an OpenAudible export: none of the expected columns " +
                 "(Title, Author, File name, File Paths) were found. Export your library from " +
-                "OpenAudible with File > Export and try again.");
+                "OpenAudible with File > Export Book List and try again.");
         }
     }
 

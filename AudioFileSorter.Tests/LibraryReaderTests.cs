@@ -111,7 +111,7 @@ public class LibraryReaderTests
         var refused = await Assert.ThrowsAsync<InvalidDataException>(() => Read(json));
 
         Assert.StartsWith("This file does not look like an OpenAudible export", refused.Message);
-        Assert.Contains("File > Export", refused.Message);
+        Assert.Contains("File > Export Book List", refused.Message);
     }
 
     [Fact]

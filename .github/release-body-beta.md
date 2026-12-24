@@ -73,6 +73,7 @@ check it for you. The [install guide](https://github.com/orbitalteapot/OpenAudib
 ## Go back to the latest release
 
 Your settings and your library stay where they are. Install the [latest release](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest) over this version, or set
-the Docker tag back to `latest`. A layout you chose in the test version may be one an older version does not know.
+the Docker tag back to `latest`. With an install script, use the command above with the number of the latest release:
+without a number, it keeps the test version when that is the newer one. A layout you chose in the test version may be one an older version does not know.
 
 The guides are in the [README](https://github.com/orbitalteapot/OpenAudible-BookOrganizer#guides).

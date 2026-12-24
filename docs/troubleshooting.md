@@ -187,6 +187,13 @@ will not save over the file, the organizer may not open it: give its account acc
 | Started by hand | The terminal it runs in |
 | Desktop app | It keeps no log file. **History** and **Problems** have the details of each sort. |
 
+On Linux, some systems keep the log where only an administrator can read it. If `journalctl` says that no journal files
+were found or opened, use this instead:
+
+```sh
+sudo journalctl _SYSTEMD_USER_UNIT=book-organizer.service + USER_UNIT=book-organizer.service
+```
+
 On macOS, stop the background service and run it in Terminal:
 
 ```sh

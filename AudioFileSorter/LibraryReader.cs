@@ -145,7 +145,7 @@ public static class LibraryReader
 
     private static InvalidDataException NotALibrary() => new(
         "This file does not look like an OpenAudible export: it holds no list of books with a title, author, " +
-        "file name or ASIN. Export your library from OpenAudible with File > Export and try again.");
+        "file name or ASIN. Export your library from OpenAudible with File > Export Book List and try again.");
 
     private static CsvParseResult ReadBooks(JsonElement list, string? encodingWarning, CancellationToken cancellationToken)
     {

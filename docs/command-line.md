@@ -292,6 +292,9 @@ systemctl --user start sort-audiobooks.service
 journalctl --user -u sort-audiobooks.service
 ```
 
+If the last command shows no log, see [Where the log is](troubleshooting.md#where-the-log-is), and use the name
+`sort-audiobooks.service` there.
+
 It runs while you are signed in. To have it run without that, use `sudo loginctl enable-linger "$USER"`.
 
 ### Windows Task Scheduler

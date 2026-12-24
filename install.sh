@@ -461,7 +461,7 @@ set_up_service() {
         systemctl --user restart book-organizer.service
     fi
 
-    if [ "$system" = Darwin ]; then see="Console, or $restart_command"; else see="journalctl --user -u book-organizer"; fi
+    if [ "$system" = Darwin ]; then see="Console, or $restart_command"; else see="journalctl --user -u book-organizer, or, if that finds no journal files, sudo journalctl _SYSTEMD_USER_UNIT=book-organizer.service"; fi
     wait_for_answer "$lib/book-organizer" "$see"
 
     say_address "$config/server.env"

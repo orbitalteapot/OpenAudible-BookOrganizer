@@ -149,8 +149,8 @@ npx playwright install chromium
 photographs each page. It needs about 3 GB of free space while it runs.
 
 ```sh
-node scripts/screenshots/take-screenshots.js                         # all of them
-node scripts/screenshots/take-screenshots.js --only sort,preview
+node scripts/screenshots/take-screenshots.js --version 4.0.0         # all of them, showing this version
+node scripts/screenshots/take-screenshots.js --version 4.0.0 --only sort,preview
 ```
 
 **Illustrations** are drawn by code:
@@ -215,8 +215,9 @@ A copy without a version number, such as from `dotnet run` or this command, does
    published as they are, so nothing is filled in. Pictures need full addresses, as release notes are shown outside the
    repository. The app shows the start of the notes as plain text, up to 4,000 characters, so put what
    matters first.
-2. **Check that CI passes** on `main`.
-3. **Start the release:** on GitHub, **Actions > Release > Run workflow**, with the version, such as `4.0.0`. Pushing a tag
+2. **Take the screenshots again** if the app looks different now.
+3. **Check that CI passes** on `main`.
+4. **Start the release:** on GitHub, **Actions > Release > Run workflow**, with the version, such as `4.0.0`. Pushing a tag
    with that name does the same.
 
 The workflow then does the rest:
