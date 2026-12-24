@@ -110,6 +110,7 @@ These test what people download. Most need the thing itself built first:
 | Command | What it tries |
 | --- | --- |
 | `node scripts/smoke-test-portable.js <archive>` | Unpacks a portable archive, sorts with it, and opens the page |
+| `node scripts/smoke-test-desktop.js <program>` | The installed desktop app: opens it, sorts with a click, closes it and opens it again. Changes the app's settings on that computer. |
 | `docker/smoke-test.sh <image>` | The Docker image: as a server, as a command, as an ordinary user. Needs `curl` and `jq`. |
 | `packaging/test-install.sh` | `install.sh`, with a made-up release and a made-up home folder. Linux only. |
 | `packaging/linux/test-package.sh <package>` | Installs, updates and removes a `.deb` or `.rpm` |

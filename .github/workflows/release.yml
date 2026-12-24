@@ -131,173 +131,15 @@ jobs:
           git tag "${VERSION}" -m "Release ${VERSION}"
           git push origin "${VERSION}"
 
-  # ── Windows x64 NSIS installer ───────────────────────────────────────────────
-  build-windows:
-    name: Windows x64 installer
+  # ── Desktop app: Windows setup, dmg, AppImage, deb and rpm ───────────────────
+  build-desktop:
+    name: Desktop app
     needs: [resolve-version, verify]
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
-      - name: Set app version from tag
-        shell: bash
-        run: |
-          cd electron-ui
-          npm version "${{ needs.resolve-version.outputs.version }}" --no-git-tag-version --allow-same-version
-
-      - name: Install npm dependencies
-        working-directory: electron-ui
-        run: npm ci
-
-      - name: Build Windows installer
-        working-directory: electron-ui
-        run: npm run dist:win
-
-      - name: Upload Windows artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-installer
-          # latest.yml and the blockmap are what the app's own updates go by.
-          path: |
-            electron-ui/release/*.exe
-            electron-ui/release/*.exe.blockmap
-            electron-ui/release/latest.yml
-          if-no-files-found: error
-
-  # ── Linux x64 installers (AppImage, deb and rpm) ────────────────────────────
-  build-linux:
-    name: Linux x64 installers
-    needs: [resolve-version, verify]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
-      - name: Set app version from tag
-        run: |
-          cd electron-ui
-          npm version "${{ needs.resolve-version.outputs.version }}" --no-git-tag-version --allow-same-version
-
-      - name: Install npm dependencies
-        working-directory: electron-ui
-        run: npm ci
-
-      # In one go, so that latest-linux.yml, which the app's own updates go by, lists all three.
-      - name: Build Linux installers
-        working-directory: electron-ui
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends rpm
-          npm run publish:backend:linux
-          npm run build
-          npx electron-builder --publish never --linux AppImage deb rpm --x64
-
-      - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: linux-installers
-          path: |
-            electron-ui/release/*.AppImage
-            electron-ui/release/*.deb
-            electron-ui/release/*.rpm
-            electron-ui/release/latest-linux.yml
-          if-no-files-found: error
-
-  # ── macOS x64 installer (dmg) ────────────────────────────────────────────────
-  build-mac-x64:
-    name: macOS x64 installer
-    needs: [resolve-version, verify]
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
-      - name: Set app version from tag
-        run: |
-          cd electron-ui
-          npm version "${{ needs.resolve-version.outputs.version }}" --no-git-tag-version --allow-same-version
-
-      - name: Install npm dependencies
-        working-directory: electron-ui
-        run: npm ci
-
-      - name: Build macOS x64 installer
-        working-directory: electron-ui
-        env:
-          # Skip code-signing for unsigned CI builds
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: |
-          npm run publish:backend:mac
-          npm run build
-          npx electron-builder --publish never --mac dmg --x64
-
-      - name: Upload macOS x64 artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-x64-installer
-          path: electron-ui/release/*.dmg
-
-  # ── macOS arm64 installer (dmg) ──────────────────────────────────────────────
-  build-mac-arm64:
-    name: macOS arm64 installer
-    needs: [resolve-version, verify]
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
-      - name: Set app version from tag
-        run: |
-          cd electron-ui
-          npm version "${{ needs.resolve-version.outputs.version }}" --no-git-tag-version --allow-same-version
-
-      - name: Install npm dependencies
-        working-directory: electron-ui
-        run: npm ci
-
-      - name: Build macOS arm64 installer
-        working-directory: electron-ui
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: |
-          npm run publish:backend:mac-arm
-          npm run build
-          npx electron-builder --publish never --mac dmg --arm64
-
-      - name: Upload macOS arm64 artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-arm64-installer
-          path: electron-ui/release/*.dmg
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.resolve-version.outputs.version }}
 
   # ── Server edition: portable archives, Windows setup, deb, rpm and pkg ───────
   build-server:
@@ -344,10 +186,7 @@ jobs:
     name: Publish
     needs:
       - resolve-version
-      - build-windows
-      - build-linux
-      - build-mac-x64
-      - build-mac-arm64
+      - build-desktop
       - build-server
       - build-docker
     runs-on: ubuntu-latest
@@ -357,6 +196,7 @@ jobs:
       - name: Download all build artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: '!looks-*'
           path: artifacts
 
       - name: Gather the files and their checksums

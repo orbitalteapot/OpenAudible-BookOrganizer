@@ -99,6 +99,12 @@ jobs:
     with:
       version: 0.0.0-ci
 
+  desktop:
+    name: Desktop app
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: 0.0.0-ci
+
   scripts:
     name: Scripts and workflows
     runs-on: ubuntu-latest
