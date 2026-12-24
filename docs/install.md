@@ -64,7 +64,8 @@ An app with a window of its own. This is the one to pick for the computer you us
 | Fedora and others with `dnf` | `OpenAudible-Book-Organizer-<version>-linux-x86_64.rpm` | `sudo dnf install ./<file>` |
 | Any other Linux | `OpenAudible-Book-Organizer-<version>-linux-x86_64.AppImage` | `chmod +x <file>`, then run it. |
 
-On Windows and Linux, the desktop app is for 64-bit Intel and AMD processors.
+The desktop app needs Windows 10 or newer, or macOS 13 Ventura or newer. On Windows and Linux, it is for 64-bit Intel and
+AMD processors.
 
 On openSUSE, use the AppImage: the `.rpm` files ask for packages by names it does not have.
 
@@ -332,8 +333,8 @@ shows it to you:
 curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest/download/install.sh | sh -s -- --server --service --lan
 ```
 
-If the background service is there already, change these two lines in `~/.config/book-organizer/server.env`, then restart
-the service:
+If the background service is there already, open `~/.config/book-organizer/server.env`. Change the address, remove the `#`
+in front of `OABO_PASSWORD` and choose your own, so that it has these two lines. Then restart the service:
 
 ```sh
 ASPNETCORE_URLS=http://0.0.0.0:5123
@@ -445,6 +446,13 @@ first: its uninstaller deletes your settings.
 
 `book-organizer update` tells you whether there is a newer version, and the command that installs it. An update stops the
 server for a moment. A sort it interrupts goes on with the next one, so nothing is lost.
+
+Only the macOS `.pkg` does not restart the server when you open it yourself. If the server runs in the background,
+restart it afterwards:
+
+```sh
+launchctl kickstart -k gui/$(id -u)/com.openaudible.bookorganizer.server
+```
 
 ## Uninstall
 

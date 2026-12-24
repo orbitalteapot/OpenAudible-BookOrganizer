@@ -42,7 +42,7 @@ All three sort books in exactly the same way. Pick the one that fits the compute
 | --- | --- | --- | --- |
 | **Good for** | The computer you use OpenAudible on | A computer that is always on, or anyone who likes a command line | A NAS or server that already runs containers |
 | **You use it in** | Its own window | A web browser, or a terminal | A web browser, or a terminal |
-| **Runs on** | Windows, macOS, Linux | Windows, macOS, Linux | Anything that runs Linux containers |
+| **Runs on** | Windows 10 or newer, macOS 13 or newer, Linux | Windows, macOS, Linux | Anything that runs Linux containers |
 | **Processor** | 64-bit Intel or AMD; Apple silicon on a Mac | The same, and 64-bit ARM on Linux | 64-bit Intel, AMD or ARM |
 | **Needs first** | Nothing on most systems | Nothing on most systems | Docker with Docker Compose |
 
@@ -90,8 +90,9 @@ This asks for your folders, writes a `docker-compose.yml`, starts the container 
 curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest/download/install.sh | sh -s -- --docker
 ```
 
-To do it by hand, start from [docker-compose.yml](docker-compose.yml): change the two folders, put your export in `data`
-as `books.csv`, run `docker compose up -d` and open <http://localhost:5123>. The image is
+To do it by hand, start from [docker-compose.yml](docker-compose.yml): change the two folders, set `PUID` and `PGID` to
+your own numbers, which the command `id` shows, and put your export in `data` as `books.csv`. Then run
+`docker compose up -d` and open <http://localhost:5123>. The image is
 `ghcr.io/orbitalteapot/openaudible-bookorganizer`, with no hyphen between "book" and "organizer". The
 [Docker guide](docs/docker.md) covers every setting, and libraries on a USB disk or a network share.
 

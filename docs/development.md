@@ -62,6 +62,8 @@ cd electron-ui
 npm run dev
 ```
 
+The first run downloads Electron, over 100 MB.
+
 **The page in a browser.** Start the backend in one terminal:
 
 ```sh

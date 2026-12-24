@@ -23,7 +23,7 @@ Stop it for good:
 
 Update it
 ---------
-Install a newer .pkg over it, or let this fetch and check the newest one:
+Install a newer .pkg over it and restart it as shown above, or let this do both:
     curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest/download/install.sh | sh
 
 

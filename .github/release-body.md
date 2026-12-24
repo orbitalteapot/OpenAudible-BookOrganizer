@@ -62,8 +62,12 @@ over.
 - **`docker-compose.yml` uses the ready-made image** instead of building one. Your old file keeps working.
 - **`PUID` and `PGID` decide who the sorted books belong to in Docker.** Without them, it works as root, as before. If you
   set them, first give the library to that user once: `sudo chown -R 1000:1000 /path/to/your/library`.
-- **Your folder layout stays the same.** It is now called **Book number**. If you sorted with version 3.1.2 or older, the next
-  sort moves books that lie loose in an author's folder into folders of their own. Press **Preview** first to see what moves.
+- **Your folder layout stays the same.** It is now called **Book number**.
+- **The first sort may move a few books.** Books by one author that share a short title get their full titles instead of
+  `(2)` and `(3)`, and series numbers such as `.5`, `1,5` or `1 - 3` are now read as meant. If you sorted with version 3.1.2
+  or older, books that lie loose in an author's folder get folders of their own. An automatic sort does this too, so press
+  **Preview** soon after updating to see what moves.
+- **The desktop app needs macOS 13 or newer.** On an older Mac, version 3 keeps working.
 
 To update the desktop app from version 3, download the new one below and install it over the old one. On Windows, do
 not uninstall version 3 first: its uninstaller deletes your settings. The
@@ -71,7 +75,7 @@ not uninstall version 3 first: its uninstaller deletes your settings. The
 
 ## Download
 
-**Desktop app,** with a window of its own:
+**Desktop app,** with a window of its own. It needs Windows 10 or newer, or macOS 13 Ventura or newer:
 
 | Your computer | File |
 | --- | --- |

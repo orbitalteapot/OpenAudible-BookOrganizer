@@ -306,6 +306,8 @@ write_config() {
     mkdir -p "$config"
     # Before there is anything in it: it is where a password goes.
     (umask 077 && : > "$config/server.env")
+    password_line="#OABO_PASSWORD=choose-a-long-one"
+    [ -z "$password" ] || password_line="OABO_PASSWORD=$password"
     cat > "$config/server.env" << CONFIG
 # Settings for the Book Organizer's background service, one NAME=value a line. Everything else is
 # chosen on the web page. After a change, restart it:
@@ -313,7 +315,7 @@ write_config() {
 
 # 127.0.0.1 lets only this computer open the page. Use 0.0.0.0 for your whole network, and a password.
 ASPNETCORE_URLS=http://$address:$port
-${password:+OABO_PASSWORD=$password}
+$password_line
 CONFIG
 }
 
@@ -804,7 +806,7 @@ install_docker() {
 
     if [ "$start" = yes ]; then
         say "Starting it"
-        (cd -- "$dir" && compose up -d) || die "Docker could not start it. $file is written; once the problem is solved, run \"docker compose up -d\" there."
+        (cd -- "$dir" && compose up -d) || die "Docker could not start it. $file is written; once the problem is solved, run \"docker compose up -d\" there. If an older Book Organizer still runs in Docker, stop it first: run \"docker compose down\" in its folder."
         wait_for_container
     else
         say "Wrote $file. Start it with: cd \"$dir\" && docker compose up -d"
@@ -882,7 +884,7 @@ $compose_marker
 # After a change, run "docker compose up -d" in this folder. Everything that can be set here:
 # $readme
 services:
-  book-organizer:
+  book-organizer-web:
     image: $image:${version:-latest}
     container_name: openaudible-bookorganizer
     restart: unless-stopped

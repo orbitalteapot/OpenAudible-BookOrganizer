@@ -77,7 +77,7 @@ after buying books, over the same file.
 
 | Choice | When | Good to know |
 | --- | --- | --- |
-| **Every few hours** | From every 15 minutes up, such as every 6 or 12 hours | Counted from the last successful sort, also one you started yourself, or from when you chose this if that is later. |
+| **Every few hours** | From every 15 minutes up, such as every 6 or 12 hours | Counted from the last successful sort, also one you started yourself. If that time has already passed when you choose this, or nothing was sorted yet, it is counted from when you choose it. |
 | **Every day** | At the time you set | A sort by hand does not change the time of the next one. |
 | **Every week** | On the day and at the time you set | The same. |
 

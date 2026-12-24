@@ -60,7 +60,8 @@ curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/l
 
    ```yaml
    services:
-     book-organizer:
+     # The name it had in version 3. Under another one, the old container would stay and keep the port.
+     book-organizer-web:
        image: ghcr.io/orbitalteapot/openaudible-bookorganizer:latest
        container_name: openaudible-bookorganizer
        restart: unless-stopped
@@ -296,7 +297,8 @@ new version is shown at the foot of the sidebar on the page. The container never
 ## Upgrade from 3.x
 
 Your `docker-compose.yml` for 3.x keeps working, with all its variables, and your settings are read from `/data` as
-before. Your library keeps its folder layout. These things are different:
+before. Your library keeps its folder layout, though the first sort
+[may move a few books](how-it-works.md#libraries-sorted-by-version-3). These things are different:
 
 - **The image is ready-made.** The old file built it from the source code. Replace the `build:` lines with
   `image: ghcr.io/orbitalteapot/openaudible-bookorganizer:latest`.
@@ -309,11 +311,15 @@ before. Your library keeps its folder layout. These things are different:
 
 To take the new example file:
 
-1. Keep the folder `data`. It has your settings.
-2. Put the new `docker-compose.yml` beside it in place of the old one, and copy your own folders and variables into it.
-3. If you started the old version with `docker run` instead of Compose, remove that container first:
-   `docker rm -f openaudible-bookorganizer`.
-4. Run `docker compose up -d`, which replaces the old container. Open the page and press **Preview** before you sort.
+1. Stop version 3: run `docker compose down` in the folder of the old file. If you started it with `docker run` instead
+   of Compose, run `docker rm -f openaudible-bookorganizer`. Your books and settings stay.
+2. Keep the folder `data`. It has your settings.
+3. Put the new [docker-compose.yml](../docker-compose.yml) beside it in place of the old one, and copy your own folders
+   and variables into it.
+4. Run `docker compose up -d`. Open the page and press **Preview** before you sort.
+
+If you would rather [use the script](#set-it-up-with-the-script), do step 1 first. It sets up a new folder, with settings of
+its own.
 
 ## Remove
 

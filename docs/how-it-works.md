@@ -160,11 +160,18 @@ a folder is on another disk. Folders this leaves empty are removed.
 
 A file that is not provably the book's stays behind, and **Problems** names it.
 
-### Libraries sorted by version 3.1.2 or older
+### Libraries sorted by version 3
 
-Those versions put a book that is not in a series straight into its author's folder. The next sort moves such books into a
-folder of their own. It compares contents first, so a file that differs from your download stays where it is and is named
-under **Problems**. If it is an old copy, delete it.
+The first sort with version 4 may move a few books:
+
+- **Books by one author that share a short title** now get their full titles, instead of `(2)` and `(3)`.
+- **Series numbers** such as `.5`, `1,5` or `1 - 3` are now read as meant: `Book 0.5`, `Book 1.5` and `Book 1-3`.
+- **Books straight in their author's folder,** where version 3.1.2 and older put those outside a series, get a folder of
+  their own. Contents are compared first, so a file that differs from your download stays where it is and is named under
+  **Problems**. If it is an old copy, delete it.
+
+An automatic sort that you had set up in version 3 makes these moves too. Press **Preview** soon after updating to see
+them first.
 
 ## Covers and details files
 

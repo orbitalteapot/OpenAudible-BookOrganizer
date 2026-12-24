@@ -1,5 +1,6 @@
-# Change the two /path/to/your/... folders, put your OpenAudible export in ./data as books.csv, run
-# "docker compose up -d" and open http://localhost:5123. Everything commented out is optional.
+# Change the two /path/to/your/... folders, set PUID and PGID to your own numbers (the command "id" shows them), put your
+# OpenAudible export in ./data as books.csv, run "docker compose up -d" and open http://localhost:5123. Everything
+# commented out is optional.
 services:
   # The name it had in version 3: under another one, the old container would stay and keep the port.
   book-organizer-web:

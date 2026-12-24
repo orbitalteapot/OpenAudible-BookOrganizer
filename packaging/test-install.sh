@@ -249,7 +249,7 @@ expect "it sets up a container" "$status" 0
 # What Compose makes of the file. It writes each dollar sign twice, as in the file.
 config() {
     (cd "$home/book-organizer" && "$real_docker" compose config --format json) |
-        jq -r ".services[\"book-organizer\"] | $1" | sed 's/\$\$/$/g'
+        jq -r ".services[\"book-organizer-web\"] | $1" | sed 's/\$\$/$/g'
 }
 expect "with the folders as they are" "$(config '.volumes[] | [.source, .target, .read_only] | @tsv')" \
     "$(printf '%s\t%s\t%s\n' "$home/book-organizer/data" /data "" "$source" /source true "$destination" /destination "" "$work/exports" /export true)"

@@ -11,7 +11,7 @@ If something is wrong, please [open an issue](https://github.com/orbitalteapot/O
 
 In the names below, `<version>` stands for the version at the top of this page.
 
-**Desktop app,** with a window of its own:
+**Desktop app,** with a window of its own. It needs Windows 10 or newer, or macOS 13 Ventura or newer:
 
 | Your computer | File |
 | --- | --- |
