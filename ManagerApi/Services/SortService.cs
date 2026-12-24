@@ -266,7 +266,7 @@ public sealed class SortService : IHostedService
             if (settings.Schedule.Mode == ScheduleMode.Changes && record.LeftBooksUnsorted)
             {
                 // By the clock, the next sort sees to a book that could not be sorted. When new books are what
-                // sets a sort off, that book has to go on counting as one, or it would never be sorted.
+                // sets a sort off, it has to be noted that there is one, or it would never be sorted.
                 _settings.RecordUnsorted(record, armedAtUtc, seen, isRepeat);
             }
             else if (final.Error is null && (!final.IsCanceled || trigger == RunTrigger.Scheduled))

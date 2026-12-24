@@ -107,13 +107,17 @@ public sealed record ScheduleState
     public RunRecord? LastRun { get; init; }
 
     /// <summary>
-    /// What the export and the source folder held at the last such run, or when the schedule was set.
+    /// What the export and the source folder held at the last run that got to the end, or when the schedule was set.
     /// Only kept while books are sorted when new ones arrive (see <see cref="LibraryWatch"/>).
     /// </summary>
     public LibraryFingerprint? Baseline { get; init; }
 
-    /// <summary>What the last sort could not sort of the books that had arrived, or null when it sorted them all, or failed altogether.</summary>
-    public UnsortedBooks? Unsorted { get; init; }
+    /// <summary>
+    /// How many automatic sorts in a row have left the same new books unsorted, or null when none are left.
+    /// Those are no longer new, but still to be sorted: they are tried again, less and less often, as a file
+    /// that is damaged will not have mended itself. Zero when the last try did not get as far as the books.
+    /// </summary>
+    public int? UnsortedTries { get; init; }
 
     /// <summary>
     /// The destination a finished sort last left its manifest in. Automatic sorts refuse it once the
@@ -122,14 +126,6 @@ public sealed record ScheduleState
     /// </summary>
     public string? MarkedDestinationPath { get; init; }
 }
-
-/// <summary>
-/// New books of which some could not be sorted. They are still to be, so they are tried again, but less and
-/// less often while nothing changes: a file that is damaged will not have mended itself.
-/// </summary>
-/// <param name="Seen">What the folders held at the time.</param>
-/// <param name="Tries">How many automatic sorts in a row have ended the same way.</param>
-public sealed record UnsortedBooks(LibraryFingerprint Seen, int Tries);
 
 /// <summary>
 /// A finished run, kept as numbers rather than a sentence so the page words it the same way it

@@ -214,7 +214,7 @@ public class SettingsServiceTests
     [InlineData("2026-01-01T12:00:00", true)]
     [InlineData("0001-01-01T00:00:00Z", false)]
     [InlineData("0001-01-01T00:00:00+14:00", false)]
-    [InlineData("1970-01-01T00:00:00Z", false)]
+    [InlineData("1969-12-31T23:59:59Z", false)]
     [InlineData("9999-12-31T23:59:59Z", false)]
     [InlineData("yesterday", false)]
     public async Task A_saved_time_is_read_as_the_moment_it_is_and_one_that_makes_no_sense_stops_nothing(string saved, bool isRead)

@@ -193,7 +193,7 @@ public sealed class SettingsService
         ArmedCondition = condition,
         LastAttemptUtc = null,
         Baseline = null,
-        Unsorted = null
+        UnsortedTries = null
     };
 
     /// <summary>
@@ -230,14 +230,14 @@ public sealed class SettingsService
             {
                 LastSuccessUtc = Latest(startedUtc, state.LastSuccessUtc, state.LastAttemptUtc),
                 Baseline = seen is not null && state.ArmedAtUtc == armedAtUtc ? AsBaseline(seen, state.Baseline) : state.Baseline,
-                Unsorted = null
+                UnsortedTries = null
             });
         }
     }
 
     /// <summary>
-    /// Records a run that left some of the books that had arrived unsorted, whoever started it. They stay new,
-    /// and are tried again after a while rather than at once.
+    /// Records a run that left some of the books that had arrived unsorted, whoever started it. They are tried
+    /// again after a while, however little happens in the folders (see <see cref="ScheduleState.UnsortedTries"/>).
     /// </summary>
     /// <param name="armedAtUtc">As for <see cref="RecordSorted"/>. Under another schedule they are not its to try again.</param>
     /// <param name="seen">What the folders held before the run, or null when that could not be seen.</param>
@@ -252,9 +252,20 @@ public sealed class SettingsService
             }
 
             RecordAttempt(run, armedAtUtc, _time.GetUtcNow().UtcDateTime, succeeded: false);
-            var before = _schedule.Unsorted;
-            var tries = isRepeat && seen is not null && before?.Seen.HoldsSameAs(seen) == true ? before.Tries + 1 : 1;
-            UpdateSchedule(state => state with { Unsorted = seen is null ? null : new UnsortedBooks(seen, tries) });
+            var known = _schedule.Baseline;
+            if (seen is not null && known is not null && seen.SourcePath != known.SourcePath)
+            {
+                // Another source folder was chosen during the run, and there is nothing to try again in that one.
+                return;
+            }
+
+            var next = seen is null ? known : AsBaseline(seen, known);
+            var isSameBooks = isRepeat && known is not null && next!.HasNothingNewSince(known);
+            UpdateSchedule(state => state with
+            {
+                Baseline = next,
+                UnsortedTries = isSameBooks ? (state.UnsortedTries ?? 0) + 1 : 1
+            });
         }
     }
 
@@ -284,8 +295,8 @@ public sealed class SettingsService
                     LastAttemptUtc = attempt,
                     LastSuccessUtc = succeeded ? Latest(atUtc, state.LastSuccessUtc, attempt) : state.LastSuccessUtc,
                     LastRun = run,
-                    // A run that stopped altogether says nothing about single books.
-                    Unsorted = run.Error is null ? state.Unsorted : null
+                    // A run that stopped altogether says nothing about single books, which are still to be sorted.
+                    UnsortedTries = run.Error is null || state.UnsortedTries is null ? state.UnsortedTries : 0
                 };
             });
         }

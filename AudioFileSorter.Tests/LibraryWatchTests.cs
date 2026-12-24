@@ -377,6 +377,123 @@ public class LibraryWatchTests
         Assert.Equal(library.UtcNow.AddMinutes(13), library.Due);
     }
 
+    [Theory]
+    [InlineData("covers")]
+    [InlineData("export")]
+    [InlineData("deleted book")]
+    public async Task A_book_that_keeps_failing_is_not_tried_sooner_for_a_choice_or_a_deletion(string what)
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        library.Workspace.WriteSourceFile("cover.jpg");
+        library.Workspace.WriteSourceFile("old.m4b");
+        await library.Look();
+        var due = await library.FailUntilTriedDaily("Dune");
+
+        if (what == "deleted book")
+        {
+            File.Delete(Path.Combine(library.Workspace.Source, "old.m4b"));
+        }
+        else
+        {
+            var export = Path.Combine(library.Workspace.Root, "copy.csv");
+            File.Copy(library.Export, export);
+            File.SetLastWriteTimeUtc(export, Now.AddDays(-9));
+            var choice = what == "covers" ? new AppSettingsPatch { CopyCovers = true } : new AppSettingsPatch { CsvPath = export };
+            Assert.True(library.Backend.Settings.TryUpdate(choice, out _));
+        }
+
+        await library.Look(minutes: 30);
+        Assert.Equal(due, library.Due);
+
+        library.Restart();
+        await library.Look(minutes: 5);
+        Assert.Equal(due, library.Due);
+
+        library.Workspace.WriteSourceFile("emma.m4b");
+        await library.Look();
+        Assert.Equal(library.UtcNow.AddMinutes(2), library.Due);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_book_that_keeps_failing_is_not_tried_sooner_for_another_folder_that_goes_away_and_comes_back(bool restarts)
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        var other = library.AddFolder("other", "emma.m4b");
+        await library.Look();
+        var due = await library.FailUntilTriedDaily("Dune");
+
+        Directory.Move(other, other + "-unplugged");
+        await library.Look(minutes: 30);
+        Assert.Equal(due, library.Due);
+        if (restarts)
+        {
+            library.Restart();
+        }
+
+        Directory.Move(other + "-unplugged", other);
+        await library.Look(minutes: 30);
+        Assert.Equal(due, library.Due);
+    }
+
+    [Fact]
+    public async Task Turning_covers_on_while_a_book_fails_once_more_does_not_forget_how_often_it_did()
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        await library.FailUntilTriedDaily("Dune");
+        var settings = library.Backend.Settings;
+
+        // The sort looked before covers were turned on, and ends after they were.
+        var seen = library.Backend.Scanner.Scan(settings.Effective).Fingerprint;
+        Assert.True(settings.TryUpdate(new AppSettingsPatch { CopyCovers = true }, out _));
+        await library.Look();
+        settings.RecordUnsorted(settings.Schedule.LastRun!, settings.Schedule.ArmedAtUtc, seen, isRepeat: true);
+        await library.Look(minutes: 3);
+
+        Assert.Equal(5, settings.Schedule.UnsortedTries);
+        Assert.Equal(library.UtcNow.AddMinutes(-3).AddDays(1), library.Due);
+    }
+
+    [Fact]
+    public async Task Another_source_chosen_while_a_book_keeps_failing_is_not_sorted_for_that()
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        await library.FailUntilTriedDaily("Dune");
+        var other = Directory.CreateDirectory(Path.Combine(library.Workspace.Root, "other")).FullName;
+        File.WriteAllText(Path.Combine(other, "the-hobbit.m4b"), "audio");
+
+        Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { SourcePath = other }, out _));
+        await library.Look(minutes: 3);
+
+        Assert.Null(library.Due);
+    }
+
+    [Fact]
+    public async Task A_book_that_could_not_be_copied_is_not_forgotten_when_the_next_sort_cannot_start()
+    {
+        using var library = new WatchedLibrary();
+        using var scheduler = library.Backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await TestBackend.WaitUntil(() => scheduler.GetStatus().Watch?.LastCheckedUtc is not null, "the first look");
+        var obstacle = library.KeepFromBeingCopied("Dune");
+        library.AddBook("Dune", "dune");
+        await AdvanceUntil(library.Time, () => scheduler.GetStatus().Retrying, "the first attempt");
+
+        // The drive with the destination is unplugged, and comes back with room for the book.
+        Directory.Delete(obstacle);
+        Directory.Move(library.Workspace.Destination, library.Workspace.Destination + "-unplugged");
+        await AdvanceUntil(library.Time, () => library.Backend.History.Runs is [{ Error: not null }, _], "the attempt without a destination");
+        Directory.Move(library.Workspace.Destination + "-unplugged", library.Workspace.Destination);
+        await AdvanceUntil(library.Time, () => library.Backend.History.Runs.Count == 3, "the attempt that works");
+        await TestBackend.WaitUntil(() => !scheduler.GetStatus().Retrying, "it to be over");
+        await scheduler.StopAsync(CancellationToken.None);
+
+        Assert.Contains(library.Workspace.DestinationFiles(), file => file.EndsWith("Dune.m4b"));
+    }
+
     [Fact]
     public async Task A_book_deleted_while_the_app_is_closed_is_nothing_to_sort()
     {
@@ -515,6 +632,32 @@ public class LibraryWatchTests
     }
 
     [Fact]
+    public async Task Watching_goes_on_without_what_is_remembered_when_all_books_are_in_another_folder()
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        var books = library.AddFolder(Path.Combine("source", "books"), "dune.m4b");
+        File.Delete(Path.Combine(library.Workspace.Source, "the-hobbit.m4b"));
+        library.StartWatchingAnew();
+        await library.Look(minutes: 2);
+        Assert.Equal(WatchState.Waiting, library.Status.State);
+
+        File.Delete(library.MarksPath);
+        library.Restart();
+        await library.Look(minutes: 2);
+        Assert.Equal(WatchState.Waiting, library.Status.State);
+        Assert.True(File.Exists(library.MarksPath));
+
+        File.WriteAllText(Path.Combine(books, "emma.m4b"), "audio");
+        await library.Look();
+        Assert.NotNull(library.Due);
+
+        // A drive that is not mounted leaves an empty folder, for these books as well.
+        Directory.Delete(books, recursive: true);
+        await library.Look();
+        Assert.Equal(WatchState.Unavailable, library.Status.State);
+    }
+
+    [Fact]
     public async Task Turning_covers_on_starts_nothing_and_forgets_no_book_that_has_arrived()
     {
         using var library = new WatchedLibrary(keepsSettings: true);
@@ -619,6 +762,24 @@ public class LibraryWatchTests
         Assert.Equal(TimeSpan.FromMinutes(10), watch.NextLook);
     }
 
+    [Fact]
+    public async Task What_arrives_after_starting_with_a_clock_in_1970_is_still_new_once_the_clock_is_right()
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        library.Time.Set(DateTime.UnixEpoch.AddMinutes(1) - library.UtcNow);
+        library.StartWatchingAnew();
+        await library.Look();
+
+        library.AddBook("Dune", "dune");
+        library.Time.Set(Now - library.UtcNow);
+        library.Restart();
+        library.Backend.Settings.EnsureArmed();
+        await library.Look();
+
+        Assert.Equal(1970, library.Backend.Settings.Schedule.ArmedAtUtc!.Value.Year);
+        Assert.Equal(library.UtcNow.AddMinutes(2), library.Due);
+    }
+
     /// <summary>The computer slept while the folders were looked at, and its timer counts that.</summary>
     private sealed class HoursPerLook : TimeProvider
     {
@@ -720,6 +881,30 @@ public class LibraryWatchTests
         /// <summary>Has every copy of a book fail, until the folder this returns is deleted: it is in the way of the file being written.</summary>
         public string KeepFromBeingCopied(string title) =>
             Directory.CreateDirectory(Path.Combine(Workspace.Destination, "Author", title, $"{title}.m4b.oabo-partial")).FullName;
+
+        /// <summary>Adds a book that cannot be copied, as if it had failed often enough by now to be tried once a day.</summary>
+        /// <returns>When it is to be tried again.</returns>
+        public async Task<DateTime> FailUntilTriedDaily(string title)
+        {
+            KeepFromBeingCopied(title);
+            AddBook(title, title.ToLowerInvariant());
+            Assert.True(Backend.Sort.TryStartSort(RunTrigger.Scheduled, Model.SortOptions.Default, out var run));
+            Assert.Equal(1, (await run).Counts.Failed);
+            Backend.Settings.UpdateSchedule(state => state with { UnsortedTries = 4 });
+            var due = UtcNow.AddDays(1);
+            await Look(minutes: 3);
+            Assert.Equal(due, Due);
+            return due;
+        }
+
+        /// <summary>What is there now is what new books are told from.</summary>
+        public void StartWatchingAnew()
+        {
+            foreach (var mode in new[] { "off", "changes" })
+            {
+                Assert.True(Backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch(mode) }, out _));
+            }
+        }
 
         /// <summary>Closes the app and opens it again.</summary>
         public void Restart()

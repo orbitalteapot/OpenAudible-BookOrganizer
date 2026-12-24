@@ -31,9 +31,13 @@ public sealed record LibraryFingerprint(
     [JsonIgnore]
     public FileMarks? Marks { get; init; }
 
-    /// <summary>Whether there are books in the source folder itself, as far as that is known.</summary>
-    [JsonIgnore]
-    public bool HasBooksInSource => Marks?.Files.ContainsKey(SourcePath) ?? Files.Length > 0;
+    /// <summary>
+    /// Whether the source folder had books in it <paramref name="earlier"/> and has none now, or there are none
+    /// left anywhere. Without the marks of both, books in another folder pass for the source's.
+    /// </summary>
+    public bool HasEmptySourceSince(LibraryFingerprint earlier) =>
+        (Files.Length == 0 && earlier.Files.Length > 0) ||
+        (Marks is not null && !Marks.Files.ContainsKey(SourcePath) && earlier.Marks?.Files.ContainsKey(SourcePath) == true);
 
     /// <summary>Whether both hold the same export and files.</summary>
     public bool HoldsSameAs(LibraryFingerprint other) =>

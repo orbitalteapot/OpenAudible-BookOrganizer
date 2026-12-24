@@ -12,7 +12,7 @@ public sealed record SavedState(AppSettings Settings, ScheduleState Schedule);
 /// Keeps the settings and the schedule history in one JSON file, so they survive a restart:
 /// <c>{ "version": 1, "settings": {...}, "schedule": {...} }</c>. With no path it keeps nothing. What is
 /// remembered of each file in the source folder (see <see cref="FileMarks"/>) is in one beside it, which is
-/// only written when that changes, and can be lost without harm.
+/// only written when that changes. Losing it costs one sort too many at most.
 ///
 /// A file that cannot be read or written is logged rather than allowed to stop the app, and a value
 /// in it that makes no sense falls back to its default on its own, so one bad entry (a hand edit, a
@@ -352,7 +352,7 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
             LastSuccessUtc = ReadTime(element, "lastSuccessUtc"),
             LastRun = ReadObject<RunRecord>(element, "lastRun"),
             Baseline = WithMarks(ReadObject<LibraryFingerprint>(element, "baseline")),
-            Unsorted = ReadObject<UnsortedBooks>(element, "unsorted"),
+            UnsortedTries = ReadInt(element, "unsortedTries"),
             MarkedDestinationPath = ReadString(element, "markedDestinationPath")
         };
     }
@@ -394,8 +394,9 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
     {
         return Read(parent, name, value => value.ValueKind == JsonValueKind.String ? ToUtc(value) : null);
 
-        // Written in UTC. One without an offset is taken to be that too, and one no clock has shown since this
-        // app was made is not worked with: a year 1 or 9999 has no day before or after it.
+        // Written in UTC. One without an offset is taken to be that too, and one no clock shows is not worked
+        // with: a year 1 or 9999 has no day before or after it. A computer without a battery for its clock
+        // does start in 1970.
         static DateTime? ToUtc(JsonElement value)
         {
             if (!value.TryGetDateTime(out var written) || !value.TryGetDateTimeOffset(out var moment))
@@ -404,7 +405,7 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
             }
 
             var time = written.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(written, DateTimeKind.Utc) : moment.UtcDateTime;
-            return time.Year is >= 2000 and < 9999 ? time : null;
+            return time.Year is >= 1970 and < 9999 ? time : null;
         }
     }
 

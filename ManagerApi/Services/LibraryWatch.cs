@@ -84,24 +84,27 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
     }
 
     /// <summary>
-    /// When the change seen at the last look should be sorted, or null when none was. After a sort that did
-    /// not take care of it, not before <see cref="SortSchedule.RetryDelay"/> has passed, and longer when it is
-    /// still the same books that could not be sorted (see <see cref="UnsortedBooks"/>).
+    /// When the change seen at the last look should be sorted, but after a failed sort not before
+    /// <see cref="SortSchedule.RetryDelay"/> has passed. Without a change, when books an earlier sort left
+    /// unsorted should be tried again (see <see cref="ScheduleState.UnsortedTries"/>), or null when it left none.
     /// </summary>
     /// <param name="state">The history as the clock has it (see <see cref="SettingsService.ScheduleByClock"/>).</param>
     public DateTime? DueUtc(ScheduleState state)
     {
         var last = _last;
-        if (last.ReadyAtUtc is not { } readyAt || last.ArmedAtUtc != settings.Schedule.ArmedAtUtc)
+        if (last.ArmedAtUtc != settings.Schedule.ArmedAtUtc || last.Status is { LastCheckedUtc: null } or { State: WatchState.Unavailable })
         {
             return null;
         }
 
+        // A sort may have seen to the change since the last look.
+        if (last.ReadyAtUtc is not { } readyAt || (state.Baseline is { } baseline && last.Changed!.HasNothingNewSince(baseline)))
+        {
+            return state.UnsortedTries is { } tries ? state.LastAttemptUtc + SortSchedule.RetryDelayAfter(tries) : null;
+        }
+
         var alreadyTried = SortSchedule.LastAttemptFailed(state) || last.StillSinceUtc <= state.LastAttemptUtc;
-        var delay = state.Unsorted is { } unsorted && unsorted.Seen.HoldsSameAs(last.Changed!)
-            ? SortSchedule.RetryDelayAfter(unsorted.Tries)
-            : SortSchedule.RetryDelay;
-        return alreadyTried && state.LastAttemptUtc + delay is { } retryAt && retryAt > readyAt ? retryAt : readyAt;
+        return alreadyTried && state.LastAttemptUtc + SortSchedule.RetryDelay is { } retryAt && retryAt > readyAt ? retryAt : readyAt;
     }
 
     /// <summary>Looks at the folders and works out what that means. Only the scheduler calls this, one call at a time.</summary>
@@ -161,7 +164,7 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
 
         // A drive that is not mounted leaves an empty folder in its place. Taken for the source, every book
         // would seem to be gone now, and to be new again once it is back.
-        if (next.HasBooksInSource && !found.HasBooksInSource)
+        if (found.HasEmptySourceSince(next))
         {
             _last = Unavailable(armedAt, $"The source folder {found.SourcePath} is empty. Is the drive connected?");
             return;
@@ -177,8 +180,12 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
         if (next != baseline)
         {
             // Unless another schedule was set, or a sort finished and moved it on, since the look began.
+            // In another source folder there is nothing to try again: sorting that one would be because it was chosen.
+            var isOtherSource = baseline is not null && baseline.SourcePath != next.SourcePath;
             settings.UpdateSchedule(state =>
-                state.ArmedAtUtc == armedAt && ReferenceEquals(state.Baseline, baseline) ? state with { Baseline = next } : state);
+                state.ArmedAtUtc == armedAt && ReferenceEquals(state.Baseline, baseline)
+                    ? state with { Baseline = next, UnsortedTries = isOtherSource ? null : state.UnsortedTries }
+                    : state);
         }
 
         if (!hasNews)
