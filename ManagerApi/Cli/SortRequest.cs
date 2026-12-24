@@ -147,8 +147,9 @@ internal sealed record SortRequest(string CsvPath, string SourcePath, string Des
             return $"{problem.Message} Name it with {given.Option.Name}, or set {ServerConfig.VariableFor(given.Field)}.";
         }
 
-        if (given.Origin == PathOrigin.Environment)
+        if (given.Origin == PathOrigin.Environment && config.Edition == AppEdition.Docker)
         {
+            // Put right in the volume mapping as often as in the variable.
             return config.Explain(problem).Message;
         }
 
@@ -158,7 +159,12 @@ internal sealed record SortRequest(string CsvPath, string SourcePath, string Des
             SortPathProblemCode.DestinationInsideSource => $"{problem.Message.TrimEnd('.')}: {given.Path}",
             _ => problem.Message
         };
-        var from = given.Origin == PathOrigin.SavedSettings ? $" (from the settings saved in {settingsPath})" : "";
+        var from = given.Origin switch
+        {
+            PathOrigin.Environment => $" (set by {ServerConfig.VariableFor(given.Field)})",
+            PathOrigin.SavedSettings => $" (from the settings saved in {settingsPath})",
+            _ => ""
+        };
         return $"{message}{from}." + (problem.Code == SortPathProblemCode.DestinationMissing ? " Is the drive connected?" : "");
     }
 

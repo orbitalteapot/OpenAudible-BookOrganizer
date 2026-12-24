@@ -737,6 +737,7 @@ public class SortScheduleTests
         var destination = Path.Combine(workspace.Root, "destination-not-mounted", "Audiobooks");
         var config = new ServerConfig
         {
+            Edition = AppEdition.Docker,
             CsvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"),
             SourcePath = workspace.Source,
             DestinationPath = destination,
@@ -757,6 +758,7 @@ public class SortScheduleTests
         var destination = Path.Combine(workspace.Destination, "Audiobooks");
         var config = new ServerConfig
         {
+            Edition = AppEdition.Docker,
             CsvPath = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"),
             SourcePath = workspace.Source,
             DestinationPath = destination,
@@ -780,6 +782,7 @@ public class SortScheduleTests
         var nas = Directory.CreateDirectory(Path.Combine(workspace.Destination, "nas")).FullName;
         var config = new ServerConfig
         {
+            Edition = AppEdition.Docker,
             DestinationPath = Path.Combine(nas, "Audiobooks"),
             MountPointOf = folder => folder.StartsWith(workspace.Destination, StringComparison.Ordinal) ? workspace.Destination : null
         };
@@ -797,6 +800,7 @@ public class SortScheduleTests
         // The image has /mnt and /media of its own, with nothing mapped to them.
         var config = new ServerConfig
         {
+            Edition = AppEdition.Docker,
             CsvPath = "/data/books.csv",
             SourcePath = "/media/audiobooks",
             DestinationPath = "/mnt/organized",
@@ -818,6 +822,7 @@ public class SortScheduleTests
         using var workspace = new TempWorkspace();
         var config = new ServerConfig
         {
+            Edition = AppEdition.Docker,
             SourcePath = Path.Combine(workspace.Source, "Books"),
             MountPointOf = folder => folder
         };

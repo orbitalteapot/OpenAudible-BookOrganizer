@@ -96,6 +96,7 @@ expect "the health check passes" "$health" healthy
 expect "the server answers from outside" "$(curl -fsS "$url/api/health" | jq -r .status)" ok
 curl -fsS "$url/" | grep -q '<div id="root"' || die "the web page is not served"
 check "the web page is served"
+expect "it knows it is a container" "$(curl -fsS "$url/api/update" | jq -r .edition)" docker
 
 curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"copySpeed":"gentle"}' "$url/api/settings" > /dev/null
 expect "the settings are saved by PUID:PGID in a folder Docker made as root" \

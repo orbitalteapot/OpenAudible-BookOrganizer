@@ -46,6 +46,7 @@ public sealed class TestBackend : IDisposable
         return new TestBackend(
             new ServerConfig
             {
+                Edition = AppEdition.Docker,
                 CsvPath = csvPath,
                 SourcePath = workspace.Source,
                 DestinationPath = destination ?? workspace.Destination,

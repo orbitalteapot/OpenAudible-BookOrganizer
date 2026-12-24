@@ -615,10 +615,13 @@ public class SettingsServiceTests
         Assert.DoesNotContain(local.Messages, message => message.Contains("OABO_PASSWORD"));
     }
 
-    [Fact]
-    public void A_standalone_server_is_not_told_about_containers()
+    [Theory]
+    [InlineData("server")]
+    [InlineData("desktop")]
+    [InlineData(null)]
+    public void Outside_of_docker_nobody_is_told_about_containers(string? edition)
     {
-        var config = ServerConfig.FromEnvironment(Env(("SOURCE_PATH", "/not/there"), ("OABO_EDITION", "server")));
+        var config = ServerConfig.FromEnvironment(Env(("SOURCE_PATH", "/not/there"), ("OABO_EDITION", edition)));
 
         var problem = config.Explain(new SortPathProblem(
             SortPathField.Source, SortPathProblemCode.NotFound, "The source folder was not found: /not/there"));

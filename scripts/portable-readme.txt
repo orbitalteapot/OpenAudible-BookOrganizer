@@ -28,7 +28,7 @@ Sort from the command line
     ./book-organizer preview --csv books.csv --source Downloads --destination Library
     ./book-organizer sort    --csv books.csv --source Downloads --destination Library --new-library
 
-"preview" lists what a sort would do and changes nothing. "--new-library" is for the first sort into
+"preview" shows what a sort would do and changes nothing. "--new-library" is for the first sort into
 a folder; leave it out of scheduled jobs, so that an unplugged drive is reported instead of a second
 library being started in its place. "./book-organizer help sort" lists every option.
 

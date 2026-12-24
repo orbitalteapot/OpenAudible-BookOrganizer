@@ -20,6 +20,7 @@ public class ApiEndpointTests
         using var workspace = new TempWorkspace();
         var config = new ServerConfig
         {
+            Edition = AppEdition.Docker,
             CsvPath = Path.Combine(workspace.Root, "missing.csv"),
             SourcePath = workspace.Source,
             // A subfolder of a working mount that nobody has made yet.
@@ -248,7 +249,8 @@ public class ApiEndpointTests
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("the-hobbit.m4b");
         var missing = Path.Combine(workspace.Root, "unmounted", "Audiobooks");
-        await using var app = new ApiFactory(Locked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), missing));
+        await using var app = new ApiFactory(
+            Locked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), missing) with { Edition = AppEdition.Docker });
         using var client = app.CreateClient();
 
         var refused = await ExpectStatus(

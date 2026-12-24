@@ -128,12 +128,12 @@ public sealed record ServerConfig
                     (uri.IsLoopback || IPAddress.TryParse(uri.Host, out var address) && IPAddress.IsLoopback(address)));
 
     /// <summary>
-    /// <paramref name="problem"/>, worded for where it has to be fixed. A path the environment sets is
+    /// <paramref name="problem"/>, worded for where it has to be fixed. In Docker, a path the environment sets is
     /// a container mount, so "Is the drive connected?" would send its admin looking for a USB drive
     /// when the fix is the variable or the volume mapping. The one wording for a server-set path that
     /// is missing, wherever the problem is shown: a refused start or save, a failed automatic run, why
     /// automatic sorting cannot run, or the path's own status on the page (<see cref="PathMessages"/>).
-    /// The standalone server has no container around it, so there the plain message is right.
+    /// A program installed on the computer itself has no container around it, so there the plain message is right.
     /// </summary>
     public SortPathProblem Explain(SortPathProblem problem)
     {
@@ -143,7 +143,7 @@ public sealed record ServerConfig
         }
 
         var variable = SettingFor(problem.Field);
-        if (Edition == AppEdition.Server && problem.Code != SortPathProblemCode.NotSet)
+        if (Edition != AppEdition.Docker && problem.Code != SortPathProblemCode.NotSet)
         {
             return problem with { Message = $"{problem.Message.TrimEnd('.')} (set by {variable})." };
         }

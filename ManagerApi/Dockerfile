@@ -59,6 +59,8 @@ ENV ASPNETCORE_HTTP_PORTS=
 # Keeps the choices made on the page, the history of earlier sorts and when the last automatic sort
 # ran, across container restarts.
 ENV OABO_SETTINGS_PATH=/data/settings.json
+# How it is installed decides what its messages advise, and how it says to update.
+ENV OABO_EDITION=docker
 EXPOSE 5123
 
 # Only /data. Declaring /source and /destination as volumes would make Docker put an empty, hidden

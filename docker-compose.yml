@@ -27,9 +27,11 @@ services:
       # Ask for a name ("admin") and this password. Set it if anyone else can reach this port.
       # OABO_PASSWORD: change-me
 
-      # Sort on its own: "6h", "12h", "1d", ... (at least 15 minutes). This fixes the schedule; leave
-      # it out to choose one on the Automation page instead.
-      # SORT_INTERVAL: 6h
+      # Sort on its own: "changes" for when new books have arrived, "6h", "daily 03:00" or
+      # "weekly sunday 03:00". This fixes the schedule; leave it out to choose on the Automation page.
+      # SORT_SCHEDULE: changes
+      # The time zone those times are in. Without it they are UTC.
+      # TZ: Europe/London
 
       # What the page starts out with. A choice made on the page is saved in ./data and wins.
       # FOLDER_LAYOUT: bookNumber      # or bookNumberTitle, seriesTitle, authorTitle
@@ -37,7 +39,7 @@ services:
       # WRITE_DETAILS: "true"          # an .opf file with author, narrator, series, ...
       # COMPARISON_MODE: quick         # or "full", which reads every byte of every book
 
-      # Tell another service when a sort is done; Slack and Discord webhook addresses work as they are.
+      # Tell another service when a sort is done, in the form Slack and Discord webhooks take.
       # WEBHOOK_URL: https://example.com/hook
       # WEBHOOK_ON: changes            # or "problems", or "always"
 
