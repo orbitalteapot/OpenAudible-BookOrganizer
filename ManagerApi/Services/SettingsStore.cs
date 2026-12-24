@@ -350,6 +350,7 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
             ArmedCondition = ReadString(element, "armedCondition"),
             LastAttemptUtc = ReadTime(element, "lastAttemptUtc"),
             LastSuccessUtc = ReadTime(element, "lastSuccessUtc"),
+            WaitingForUtc = ReadTime(element, "waitingForUtc"),
             LastRun = ReadObject<RunRecord>(element, "lastRun"),
             Baseline = WithMarks(ReadObject<LibraryFingerprint>(element, "baseline")),
             UnsortedTries = ReadInt(element, "unsortedTries"),

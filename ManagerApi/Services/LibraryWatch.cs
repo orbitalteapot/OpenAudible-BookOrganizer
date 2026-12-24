@@ -36,14 +36,17 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
     public static readonly TimeSpan SettleTime = TimeSpan.FromMinutes(2);
 
     /// <summary>
-    /// How long a new file with nothing in it is waited for: OpenAudible makes the file first and fills it
-    /// when the conversion gets that far. Not for ever, as one download that failed would then hold up
-    /// every other book for good.
+    /// How long a new file with nothing in it is waited for, from when it was first seen: OpenAudible makes the
+    /// file first and fills it when the conversion gets that far. Not for ever, nor from the last book that
+    /// arrived, as one download that failed would then hold up every other book for good.
     /// </summary>
     public static readonly TimeSpan EmptyFileWait = TimeSpan.FromHours(1);
 
-    /// <summary>A look that takes longer is reported, instead of leaving the page with an old answer.</summary>
-    private static readonly TimeSpan AnswerLimit = TimeSpan.FromSeconds(30);
+    /// <summary>
+    /// A look that takes longer is reported, instead of leaving the page with an old answer, and then waited
+    /// for all the same. Only a slow share, with a large library on it, can take minutes and still get there.
+    /// </summary>
+    public static readonly TimeSpan AnswerLimit = TimeSpan.FromMinutes(5);
 
     /// <summary>A share of the time at most is spent looking: a large library on a slow share is looked at less often.</summary>
     private const int RestPerScan = 20;
@@ -53,8 +56,12 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
 
     private volatile Observation _last = new(null, new WatchStatus(WatchState.Waiting, null, null, null));
 
-    /// <summary>A look still going, on a share that has stopped answering. Another is not started on top of it.</summary>
-    private (Task<LibraryScan> Scan, DateTime? ArmedAtUtc, AppSettings Settings)? _scanning;
+    /// <summary>A look still going, on a share that is slow or has stopped answering. Another is not started on top of it.</summary>
+    private Looking? _looking;
+
+    /// <param name="Started">When it began, as <see cref="TimeProvider.GetTimestamp"/> has it.</param>
+    /// <param name="Baseline">What it is to be compared with. Once a sort has moved that on, the look is older than the sort.</param>
+    private sealed record Looking(Task<LibraryScan> Scan, long Started, DateTime? ArmedAtUtc, AppSettings Settings, LibraryFingerprint? Baseline);
 
     /// <summary>How long to wait before the next look.</summary>
     public TimeSpan NextLook { get; private set; } = PollInterval;
@@ -68,13 +75,15 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
     /// </param>
     /// <param name="StillSinceUtc">The same as the clock has it now.</param>
     /// <param name="ReadyAtUtc">When that will have been long enough.</param>
+    /// <param name="EmptySince">Since when, by the same measure, each file with nothing in it has been seen like that.</param>
     private sealed record Observation(
         DateTime? ArmedAtUtc,
         WatchStatus Status,
         LibraryFingerprint? Changed = null,
         long StillSince = 0,
         DateTime? StillSinceUtc = null,
-        DateTime? ReadyAtUtc = null);
+        DateTime? ReadyAtUtc = null,
+        IReadOnlyDictionary<string, long>? EmptySince = null);
 
     /// <summary>Where waiting stands under the schedule <paramref name="state"/> is about.</summary>
     public WatchStatus StatusFor(ScheduleState state)
@@ -97,8 +106,9 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
             return null;
         }
 
-        // A sort may have seen to the change since the last look.
-        if (last.ReadyAtUtc is not { } readyAt || (state.Baseline is { } baseline && last.Changed!.HasNothingNewSince(baseline)))
+        // A sort may have seen to the change since the last look, or a person who canceled one.
+        if (last.ReadyAtUtc is not { } readyAt ||
+            (state.Baseline is { } baseline && (baseline.HoldsUntilNextLook || last.Changed!.HasNothingNewSince(baseline))))
         {
             return state.UnsortedTries is { } tries ? state.LastAttemptUtc + SortSchedule.RetryDelayAfter(tries) : null;
         }
@@ -111,27 +121,32 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
     public async Task LookAsync(CancellationToken cancellationToken)
     {
         var armedAt = settings.Schedule.ArmedAtUtc;
-        var current = settings.Effective;
-        var started = time.GetTimestamp();
+        var looking = Look(armedAt);
         try
         {
-            // One left over from before the settings changed is about other folders, or about an earlier
-            // moment, and is not waited for: choosing another folder is the way out of one that hangs.
-            if (_scanning is { } left && (left.ArmedAtUtc != armedAt || left.Settings != current))
+            var scan = await looking.Scan.WaitAsync(AnswerLimit, time, cancellationToken);
+
+            // A sort has ended since this look began, so what it found may be from before that sort.
+            while (!ReferenceEquals(settings.Schedule.Baseline, looking.Baseline))
             {
-                _scanning = null;
+                _looking = null;
+                looking = Look(armedAt);
+                scan = await looking.Scan.WaitAsync(AnswerLimit, time, cancellationToken);
             }
 
-            // On another thread, because a share that has gone away can block a look for minutes or for
-            // good, and neither closing the app nor choosing another schedule should have to wait for that.
-            _scanning ??= (Task.Run(() => scanner.Scan(current), CancellationToken.None), armedAt, current);
-            var scan = await _scanning.Value.Scan.WaitAsync(AnswerLimit, cancellationToken);
-            _scanning = null;
-            Take(scan, armedAt);
+            _looking = null;
+            Take(scan, armedAt, looking.Started);
         }
         catch (TimeoutException)
         {
-            _last = Unavailable(armedAt, "The source folder is not answering.");
+            // Still waited for, without a rest, to go on from what was seen before as soon as it is there. Given up,
+            // or started over, a share where every look takes this long would never have its books sorted.
+            var unavailable = Unavailable(armedAt, "The source folder is not answering.");
+            _last = _last.ArmedAtUtc == armedAt
+                ? _last with { Status = unavailable.Status with { ChangeSeenUtc = _last.Status.ChangeSeenUtc } }
+                : unavailable;
+            NextLook = TimeSpan.Zero;
+            return;
         }
         catch (OperationCanceledException)
         {
@@ -140,16 +155,35 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
         catch (Exception ex)
         {
             // A look must not end automatic sorting, whatever it comes across.
-            _scanning = null;
+            _looking = null;
             logger.LogError(ex, "Could not look for new books");
             _last = Unavailable(armedAt, $"The library could not be looked at: {ex.Message}");
         }
 
-        var rest = time.GetElapsedTime(started) * RestPerScan;
+        var rest = time.GetElapsedTime(looking.Started) * RestPerScan;
         NextLook = rest < PollInterval ? PollInterval : rest < LongestRest ? rest : LongestRest;
     }
 
-    private void Take(LibraryScan scan, DateTime? armedAt)
+    /// <summary>The look that is still going, or a new one.</summary>
+    private Looking Look(DateTime? armedAt)
+    {
+        // One left over from before the settings changed is about other folders, or about an earlier
+        // moment, and is not waited for: choosing another folder is the way out of one that hangs.
+        var current = settings.Effective;
+        if (_looking is { } left && left.ArmedAtUtc == armedAt && left.Settings == current)
+        {
+            return left;
+        }
+
+        // On another thread, because a share that has gone away can block a look for minutes or for
+        // good, and neither closing the app nor choosing another schedule should have to wait for that.
+        var baseline = settings.Schedule.Baseline;
+        var started = time.GetTimestamp();
+        return _looking = new Looking(Task.Run(() => scanner.Scan(current), CancellationToken.None), started, armedAt, current, baseline);
+    }
+
+    /// <param name="started">When the look began. What it found may be from any moment since, so nothing was still for longer than up to then.</param>
+    private void Take(LibraryScan scan, DateTime? armedAt, long started)
     {
         if (scan.Fingerprint is not { } found)
         {
@@ -171,8 +205,8 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
         }
 
         // Books that are gone are no longer there to be compared with, so one that comes back is new.
-        var hasNews = !found.HasNothingNewSince(next);
-        if (!hasNews && (next.Marks is null || !found.HoldsSameAs(next)))
+        var hasNews = !next.HoldsUntilNextLook && !found.HasNothingNewSince(next);
+        if (!hasNews && (next.HoldsUntilNextLook || next.Marks is null || !found.HoldsSameAs(next)))
         {
             next = found.Remembering(next);
         }
@@ -188,31 +222,51 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
                     : state);
         }
 
+        var timestamp = time.GetTimestamp();
+        var emptySince = found.EmptyFiles.Distinct().ToDictionary(file => file, file => last?.EmptySince?.GetValueOrDefault(file, timestamp) ?? timestamp);
         if (!hasNews)
         {
-            _last = new Observation(armedAt, new WatchStatus(WatchState.Waiting, now, null, null));
+            _last = new Observation(armedAt, new WatchStatus(WatchState.Waiting, now, null, null), EmptySince: emptySince);
             return;
         }
 
         var isStill = last?.Changed is { } previous && previous.HoldsSameAs(found) && previous.EmptyFiles.SequenceEqual(found.EmptyFiles);
-        var stillSince = isStill ? last!.StillSince : time.GetTimestamp();
-        var stillSinceUtc = now - time.GetElapsedTime(stillSince);
-        var newEmpty = found.EmptyFiles.Except(next.EmptyFiles, StringComparer.Ordinal).FirstOrDefault();
+        var stillSince = isStill ? last!.StillSince : timestamp;
+        var readyIn = SettleTime - UpToThisLook(stillSince);
+        var newestEmpty = found.EmptyFiles
+            .Except(next.EmptyFiles, StringComparer.Ordinal)
+            .Where(file => UpToThisLook(emptySince[file]) < EmptyFileWait)
+            .MaxBy(file => emptySince[file]);
+        if (newestEmpty is not null && EmptyFileWait - UpToThisLook(emptySince[newestEmpty]) is var emptyIn && emptyIn > readyIn)
+        {
+            readyIn = emptyIn;
+        }
+
         _last = new Observation(
             armedAt,
             new WatchStatus(
                 WatchState.Settling,
                 now,
                 last?.Status.ChangeSeenUtc is { } seen && seen <= now ? seen : now,
-                newEmpty is null ? null : $"Waiting for {Path.GetFileName(newEmpty)}, which is still empty."),
+                newestEmpty is null ? null : $"Waiting for {Path.GetFileName(newestEmpty)}, which is still empty."),
             found,
             stillSince,
-            stillSinceUtc,
-            stillSinceUtc + (newEmpty is null ? SettleTime : EmptyFileWait));
+            now - time.GetElapsedTime(stillSince),
+            now + readyIn,
+            emptySince);
+
+        TimeSpan UpToThisLook(long since) => since < started ? time.GetElapsedTime(since, started) : TimeSpan.Zero;
     }
 
+    /// <summary>
+    /// Nothing could be found. Once it can, a change is given its time again: a drive that was pulled out in the
+    /// middle of a download has held half a book all the while. How long files were empty is still known.
+    /// </summary>
     private Observation Unavailable(DateTime? armedAt, string? problem)
     {
-        return new Observation(armedAt, new WatchStatus(WatchState.Unavailable, time.GetUtcNow().UtcDateTime, null, problem));
+        return new Observation(
+            armedAt,
+            new WatchStatus(WatchState.Unavailable, time.GetUtcNow().UtcDateTime, null, problem),
+            EmptySince: _last.ArmedAtUtc == armedAt ? _last.EmptySince : null);
     }
 }

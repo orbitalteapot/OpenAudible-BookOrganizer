@@ -98,10 +98,18 @@ public sealed record ScheduleState
     public DateTime? LastAttemptUtc { get; init; }
 
     /// <summary>
-    /// When the last run that sorted the library started, whoever started it. An automatic run a person
+    /// When the last run that sorted the library started, whoever started it, or when it ended if
+    /// regular times came meanwhile (see <see cref="SortSchedule.CountsAsUtc"/>). An automatic run a person
     /// canceled counts as well: they chose to go without that one.
     /// </summary>
     public DateTime? LastSuccessUtc { get; init; }
+
+    /// <summary>
+    /// The daily or weekly time that is being waited for, as worked out in the time zone there was at the last
+    /// look. Kept so that a time that was missed can be told from one that another time zone, set since, puts in
+    /// the past. Null when unknown: then the times are taken to have been in the present zone all along.
+    /// </summary>
+    public DateTime? WaitingForUtc { get; init; }
 
     /// <summary>How the last automatic run went.</summary>
     public RunRecord? LastRun { get; init; }

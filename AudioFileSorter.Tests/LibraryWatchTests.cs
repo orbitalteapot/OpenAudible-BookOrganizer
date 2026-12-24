@@ -98,6 +98,123 @@ public class LibraryWatchTests
         Assert.Equal(library.UtcNow.AddMinutes(2), library.Due);
     }
 
+    /// <summary>A conversion that failed leaves an empty file behind, and OpenAudible goes on with the next book.</summary>
+    [Fact]
+    public async Task An_empty_file_holds_up_the_books_that_keep_arriving_for_an_hour_and_no_longer()
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        library.Workspace.WriteSourceFile("failed.m4b", "");
+        await library.Look();
+        Assert.Null(library.Due);
+        var hourIsOver = library.UtcNow.AddHours(1);
+
+        library.Workspace.WriteSourceFile("dune.m4b");
+        await library.Look(minutes: 40);
+        library.Workspace.WriteSourceFile("emma.m4b");
+        await library.Look();
+        Assert.Equal(hourIsOver, library.Due);
+        Assert.Contains("failed.m4b", library.Status.Message);
+
+        await library.Look(minutes: 25);
+        library.Workspace.WriteSourceFile("middlemarch.m4b");
+        await library.Look();
+        Assert.Equal(library.UtcNow.AddMinutes(2), library.Due);
+        Assert.Null(library.Status.Message);
+
+        // Another one is given its own time.
+        library.Workspace.WriteSourceFile("walden.m4b", "");
+        await library.Look();
+        Assert.Equal(library.UtcNow.AddHours(1), library.Due);
+        Assert.Contains("walden.m4b", library.Status.Message);
+    }
+
+    /// <summary>A large library on a slow share.</summary>
+    [Theory]
+    [InlineData(35)]
+    [InlineData(6 * 60)]
+    public async Task New_books_are_sorted_however_long_a_look_takes(int seconds)
+    {
+        using var library = new WatchedLibrary(lookTakes: TimeSpan.FromSeconds(seconds));
+        using var scheduler = library.Backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await PassUntil(() => scheduler.GetStatus().Watch is { LastCheckedUtc: not null, State: WatchState.Waiting }, "the first look");
+
+        library.AddBook("Dune", "dune");
+        var wasUnavailable = false;
+        await PassUntil(
+            () =>
+            {
+                wasUnavailable |= scheduler.GetStatus().Watch!.State == WatchState.Unavailable;
+                return library.Backend.History.Runs.Count == 1;
+            },
+            "the sort");
+        await scheduler.StopAsync(CancellationToken.None);
+
+        Assert.Equal(2, library.Backend.History.Runs[0].Counts.New);
+        Assert.Equal(seconds > LibraryWatch.AnswerLimit.TotalSeconds, wasUnavailable);
+
+        async Task PassUntil(Func<bool> condition, string what)
+        {
+            for (var end = library.UtcNow.AddMinutes(60); !condition(); await Task.Delay(5))
+            {
+                Assert.True(library.UtcNow < end, $"Waited an hour of the clock for {what}");
+                library.Time.Advance(TimeSpan.FromSeconds(10));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task What_a_slow_look_saw_says_nothing_about_the_time_since_it_began()
+    {
+        using var library = new WatchedLibrary(lookTakes: TimeSpan.FromMinutes(4));
+        await library.Look();
+        library.Workspace.WriteSourceFile("dune.m4b", "first half");
+        await library.Look();
+        Assert.InRange(library.Due!.Value, library.UtcNow.AddSeconds(110), library.UtcNow.AddMinutes(2));
+
+        // Looked again a minute later, it was the same then. Whether it still is, nobody knows.
+        await library.Look();
+        Assert.InRange(library.Due!.Value, library.UtcNow.AddSeconds(50), library.UtcNow.AddMinutes(1));
+    }
+
+    [Fact]
+    public async Task A_look_that_began_before_a_sort_does_not_make_its_books_new_again()
+    {
+        using var library = new WatchedLibrary(lookTakes: TimeSpan.FromMinutes(1));
+        await library.Look();
+        var sorted = new TaskCompletionSource();
+        library.NextLookEndsAfter = sorted.Task;
+        var look = library.Look();
+        await TestBackend.WaitUntil(() => library.HasLookPending, "the look to begin");
+        library.Workspace.WriteSourceFile("dune.m4b");
+        library.LookTakes = TimeSpan.Zero;
+        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
+        await run;
+        sorted.SetResult();
+        await look;
+
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+    }
+
+    [Fact]
+    public async Task A_new_book_is_given_its_time_again_when_the_source_was_away()
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        library.Workspace.WriteSourceFile("dune.m4b", "first half");
+        await library.Look();
+        var elsewhere = library.Workspace.Source + "-unplugged";
+        Directory.Move(library.Workspace.Source, elsewhere);
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+
+        Directory.Move(elsewhere, library.Workspace.Source);
+        await library.Look();
+        Assert.Equal(library.UtcNow.AddMinutes(2), library.Due);
+    }
+
     [Fact]
     public async Task Books_that_are_only_gone_are_nothing_to_sort_and_their_return_is()
     {
@@ -239,6 +356,118 @@ public class LibraryWatchTests
         await run;
         await library.Look();
         Assert.Null(library.Due);
+    }
+
+    [Fact]
+    public async Task Canceling_an_automatic_sort_starts_no_other_until_a_book_arrives_after_it()
+    {
+        using var library = new WatchedLibrary();
+        using var scheduler = library.Backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await TestBackend.WaitUntil(() => scheduler.GetStatus().Watch?.LastCheckedUtc is not null, "the first look");
+        library.AddBook("Walden", "walden");
+        await PassMinutes(1);
+        await AdvanceUntil(library.Time, () => scheduler.GetStatus().Watch!.State == WatchState.Settling, "the book to be seen");
+        var canceled = new TaskCompletionSource();
+        library.NextLookOfSortEndsAfter = canceled.Task;
+        await AdvanceUntil(library.Time, () => library.Backend.Sort.IsSorting, "the sort");
+        await TestBackend.WaitUntil(() => library.NextLookOfSortEndsAfter is null, "it to be under way");
+
+        library.AddBook("Dune", "dune");
+        await PassMinutes(4);
+        library.Backend.Sort.CancelSort();
+        canceled.SetResult();
+        await PassMinutes(10);
+        Assert.True(Assert.Single(library.Backend.History.Runs).IsCanceled);
+        Assert.False(library.Backend.Sort.IsSorting);
+
+        library.AddBook("Emma", "emma");
+        await AdvanceUntil(library.Time, () => library.Backend.History.Runs.Count == 2, "the sort after it");
+        await PassMinutes(5);
+        await scheduler.StopAsync(CancellationToken.None);
+        Assert.Equal(2, library.Backend.History.Runs.Count);
+        Assert.Equal(4, library.Backend.History.Runs[0].Counts.New);
+
+        async Task PassMinutes(int minutes)
+        {
+            for (var minute = 0; minute < minutes; minute++)
+            {
+                await Task.Delay(50);
+                library.Time.Advance(TimeSpan.FromMinutes(1));
+            }
+
+            await Task.Delay(50);
+        }
+    }
+
+    [Theory]
+    [InlineData("nothing")]
+    [InlineData("the app is closed")]
+    [InlineData("the schedule was chosen during the sort")]
+    [InlineData("a look was going")]
+    [InlineData("the source is away")]
+    public async Task Books_that_came_before_an_automatic_sort_was_canceled_do_not_start_the_next(string what)
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        await library.Look();
+        var canceled = new TaskCompletionSource();
+        library.NextLookOfSortEndsAfter = canceled.Task;
+        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Scheduled, Model.SortOptions.Default, out var run));
+        await TestBackend.WaitUntil(() => library.NextLookOfSortEndsAfter is null, "the sort to be under way");
+        if (what == "the schedule was chosen during the sort")
+        {
+            library.StartWatchingAnew();
+            await library.Look();
+        }
+
+        var look = Task.CompletedTask;
+        var ended = new TaskCompletionSource();
+        if (what == "a look was going")
+        {
+            library.LookTakes = TimeSpan.FromMinutes(1);
+            library.NextLookEndsAfter = ended.Task;
+            look = library.Look();
+            await TestBackend.WaitUntil(() => library.HasLookPending, "the look to begin");
+            library.LookTakes = TimeSpan.Zero;
+        }
+
+        library.Workspace.WriteSourceFile("dune.m4b");
+        if (what != "a look was going")
+        {
+            await library.Look(minutes: 4);
+            Assert.NotNull(library.Due);
+        }
+
+        library.Backend.Sort.CancelSort();
+        canceled.SetResult();
+        Assert.True((await run).IsCanceled);
+        ended.SetResult();
+        await look;
+        Assert.Null(library.Due);
+
+        if (what == "the app is closed")
+        {
+            library.Restart();
+        }
+
+        if (what == "the source is away")
+        {
+            var elsewhere = library.Workspace.Source + "-unplugged";
+            Directory.Move(library.Workspace.Source, elsewhere);
+            Directory.CreateDirectory(library.Workspace.Source);
+            await library.Look(minutes: 2);
+            Assert.Equal(WatchState.Unavailable, library.Status.State);
+            Directory.Delete(library.Workspace.Source);
+            Directory.Move(elsewhere, library.Workspace.Source);
+        }
+
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+        Assert.Equal(WatchState.Waiting, library.Status.State);
+
+        library.Workspace.WriteSourceFile("emma.m4b");
+        await library.Look();
+        Assert.Equal(library.UtcNow.AddMinutes(2), library.Due);
     }
 
     [Fact]
@@ -743,12 +972,12 @@ public class LibraryWatchTests
         await library.Look();
         for (var i = 0; i < 300; i++)
         {
-            library.AddBook($"Extra {i}", $"extra-{i}", new string('x', 100_000));
+            library.AddBook($"Extra {i}", $"extra-{i}", new string('x', 300_000));
         }
 
         var other = Directory.CreateDirectory(Path.Combine(library.Workspace.Root, "other")).FullName;
         File.WriteAllText(Path.Combine(other, "the-hobbit.m4b"), "audio");
-        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
+        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default with { MaxParallelism = 1 }, out var run));
         await TestBackend.WaitUntil(() => library.Backend.Sort.GetStatus().CurrentBook > 0, "the sort to be under way");
         Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { SourcePath = other }, out _));
         await library.Look();
@@ -853,8 +1082,10 @@ public class LibraryWatchTests
         private LibraryWatch _watch;
 
         /// <param name="keepsSettings">Keep them in a file, for <see cref="Restart"/>.</param>
-        public WatchedLibrary(ServerConfig? config = null, bool keepsSettings = false)
+        /// <param name="lookTakes">How long each look takes, by the clock.</param>
+        public WatchedLibrary(ServerConfig? config = null, bool keepsSettings = false, TimeSpan lookTakes = default)
         {
+            LookTakes = lookTakes;
             Config = config ?? new ServerConfig();
             if (keepsSettings)
             {
@@ -863,7 +1094,7 @@ public class LibraryWatchTests
 
             Workspace.WriteSourceFile("the-hobbit.m4b");
             Export = Workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit");
-            Backend = new TestBackend(Config, Time);
+            Backend = NewBackend();
             Assert.True(Backend.Settings.TryUpdate(new AppSettingsPatch
             {
                 CsvPath = Export,
@@ -879,6 +1110,16 @@ public class LibraryWatchTests
         public ServerConfig Config { get; }
         public TestBackend Backend { get; private set; }
         public string Export { get; }
+        public TimeSpan LookTakes { get; set; }
+
+        /// <summary>What the next look waits for as well, once it has seen what there is.</summary>
+        public Task? NextLookEndsAfter { get; set; }
+
+        /// <summary>The same for the look a sort begins with, which keeps the sort going until then.</summary>
+        public Task? NextLookOfSortEndsAfter { get; set; }
+
+        /// <summary>A look has seen what there is, and still has time to take.</summary>
+        public bool HasLookPending { get; set; }
 
         /// <summary>Where what is remembered of the files is kept.</summary>
         public string MarksPath => Config.SettingsPath + ".watched";
@@ -938,7 +1179,7 @@ public class LibraryWatchTests
         public void Restart()
         {
             Backend.Dispose();
-            Backend = new TestBackend(Config, Time);
+            Backend = NewBackend();
             _watch = NewWatch();
         }
 
@@ -948,7 +1189,17 @@ public class LibraryWatchTests
             for (var minute = 0; minute < minutes; minute++)
             {
                 Time.Advance(TimeSpan.FromMinutes(1));
-                await _watch.LookAsync(CancellationToken.None);
+                var look = _watch.LookAsync(CancellationToken.None);
+                while (!look.IsCompleted)
+                {
+                    await Task.WhenAny(look, Task.Delay(1));
+                    if (HasLookPending)
+                    {
+                        Time.Advance(TimeSpan.FromSeconds(5));
+                    }
+                }
+
+                await look;
             }
         }
 
@@ -958,6 +1209,32 @@ public class LibraryWatchTests
             Workspace.Dispose();
         }
 
+        private TestBackend NewBackend() => new(Config, Time, new SlowScanner(Config, this));
+
         private LibraryWatch NewWatch() => new(Backend.Settings, Backend.Scanner, Time, NullLogger<LibraryWatch>.Instance);
+    }
+    /// <summary>A scanner whose looks take their time: what they find is what was there when they began.</summary>
+    private sealed class SlowScanner(ServerConfig config, WatchedLibrary library) : LibraryScanner(config)
+    {
+        public override LibraryScan Scan(AppSettings settings)
+        {
+            var end = library.Time.GetTimestamp() + library.LookTakes.Ticks;
+            var scan = base.Scan(settings);
+            var endsAfter = library.NextLookEndsAfter;
+            library.NextLookEndsAfter = null;
+            if (endsAfter is null && library.Backend.Sort.IsSorting)
+            {
+                endsAfter = library.NextLookOfSortEndsAfter;
+                library.NextLookOfSortEndsAfter = null;
+            }
+
+            while (library.HasLookPending = library.Time.GetTimestamp() < end)
+            {
+                Thread.Sleep(1);
+            }
+
+            endsAfter?.Wait();
+            return scan;
+        }
     }
 }

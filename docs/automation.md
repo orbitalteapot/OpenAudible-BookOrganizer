@@ -72,17 +72,19 @@ says which file it is waiting for.
 after buying books, over the same file.
 
 **On slow network shares** it looks less often, so that no more than a small part of the time goes into looking.
+New books can then take ten minutes or more to be noticed.
 
 ## On a schedule
 
 | Choice | When | Good to know |
 | --- | --- | --- |
-| **Every few hours** | From every 15 minutes up, such as every 6 or 12 hours | Counted from the last successful sort, also one you started yourself. If that time has already passed when you choose this, or nothing was sorted yet, it is counted from when you choose it. |
+| **Every few hours** | From every 15 minutes up, such as every 6 or 12 hours | Counted from when the last successful sort started, also one you started yourself. If a sort takes longer than the interval, the next one comes one interval after it ends. If that time has already passed when you choose this, or nothing was sorted yet, it is counted from when you choose it. |
 | **Every day** | At the time you set | A sort by hand does not change the time of the next one. |
 | **Every week** | On the day and at the time you set | The same. |
 
 Times go by the clock of the computer the organizer runs on, and the page shows the next one. In Docker, set `TZ` to your
 time zone, such as `TZ: Europe/London`. Without it, a container uses UTC.
+Changing the time zone does not start a sort: the next one comes at that time in the new zone.
 
 **When the clocks change,** a time that is skipped that night runs right after the gap. A time that comes twice runs
 once.
@@ -111,7 +113,7 @@ A few things are not a failure of this kind:
   over.
 - **Books not found.** They are in your export but not downloaded.
 - **You canceled it.** The books already copied stay. The sort waits for its next regular time or the next new book,
-  and is not started again before that.
+  and is not started again before that. Books that arrived while it was running are sorted then too.
 
 If the organizer is closed in the middle of an automatic sort, that sort is tried again after the next start. It
 continues where it stopped: books already copied are left alone. A sort that was cut off by a crash or a power cut is in
@@ -135,8 +137,8 @@ wrong. Once the drive is back, they go on by themselves.
 
 If you emptied the folder on purpose, press **Start sorting** and confirm.
 
-When the source folder is missing, does not answer, or suddenly holds nothing at all, **When new books arrive** waits too,
-and the page says so.
+When the source folder is missing, does not answer for five minutes, or suddenly holds nothing at all, **When new books
+arrive** waits too, and the page says so.
 
 ## Fix the schedule with SORT_SCHEDULE
 

@@ -163,24 +163,49 @@ public sealed class SettingsService
     /// <summary>
     /// Arms the schedule in force unless it already is: on the first start with one the environment sets,
     /// or one it has changed since. The same one as before is left alone, so restarting a container does
-    /// not put off its next sort.
+    /// not put off its next sort. Also notes the daily or weekly time that is waited for from now on (see
+    /// <see cref="ScheduleState.WaitingForUtc"/>).
     /// </summary>
     public void EnsureArmed()
     {
         lock (_lock)
         {
-            var condition = Overlay(_saved).Schedule.Condition;
-            if (_schedule.ArmedAtUtc is not null && _schedule.ArmedCondition == condition)
+            var plan = Overlay(_saved).Schedule;
+            var next = _schedule;
+            if (next.ArmedAtUtc is null || next.ArmedCondition != plan.Condition)
             {
-                return;
+                // A version that did not note the condition has only ever been told by the page, where it
+                // recorded when: that is this schedule.
+                var isFromOlderVersion = next is { ArmedAtUtc: not null, ArmedCondition: null } && !_config.ScheduleLocked;
+                next = isFromOlderVersion ? next with { ArmedCondition = plan.Condition } : Armed(plan.Condition);
             }
 
-            // A version that did not note the condition has only ever been told by the page, where it
-            // recorded when: that is this schedule.
-            var isFromOlderVersion = _schedule is { ArmedAtUtc: not null, ArmedCondition: null } && !_config.ScheduleLocked;
-            _schedule = isFromOlderVersion ? _schedule with { ArmedCondition = condition } : Armed(condition);
-            TrySave(_saved, _schedule);
+            next = WithTimeWaitedFor(next);
+            if (next != _schedule)
+            {
+                _schedule = next;
+                TrySave(_saved, _schedule);
+            }
         }
+    }
+
+    /// <summary><paramref name="state"/> with the daily or weekly time to wait for from now on.</summary>
+    private ScheduleState WithTimeWaitedFor(ScheduleState state)
+    {
+        var plan = Overlay(_saved).Schedule;
+        var now = _time.GetUtcNow().UtcDateTime;
+        if (SortSchedule.IsAheadOf(state, now))
+        {
+            // Worked out by a clock that is behind it would be a guess. The one there is counts once that is put right.
+            return state;
+        }
+
+        return state with
+        {
+            WaitingForUtc = plan.Mode is ScheduleMode.Daily or ScheduleMode.Weekly
+                ? SortSchedule.SlotUtc(plan, state, now, _time.LocalTimeZone)
+                : null
+        };
     }
 
     /// <summary>
@@ -192,6 +217,7 @@ public sealed class SettingsService
         ArmedAtUtc = _time.GetUtcNow().UtcDateTime,
         ArmedCondition = condition,
         LastAttemptUtc = null,
+        WaitingForUtc = null,
         Baseline = null,
         UnsortedTries = null
     };
@@ -212,7 +238,7 @@ public sealed class SettingsService
     }
 
     /// <summary>
-    /// Records a run that sorted the library, whoever started it: the next interval counts from it, and
+    /// Records a run that has just sorted the library, whoever started it: the next interval counts from it, and
     /// what the folders held just before it is no longer new.
     /// </summary>
     /// <param name="startedUtc">When the run started.</param>
@@ -221,16 +247,25 @@ public sealed class SettingsService
     /// run, <paramref name="seen"/> is older than what it starts from, and is left out.
     /// </param>
     /// <param name="seen">What the folders held before the run, or null when that is not being watched.</param>
-    public void RecordSorted(DateTime startedUtc, DateTime? armedAtUtc, LibraryFingerprint? seen)
+    /// <param name="isCanceled">
+    /// It was an automatic one a person canceled. Books that came during it have had their time to settle, and
+    /// would start another at once, so they are no news either (see <see cref="LibraryFingerprint.HoldsUntilNextLook"/>).
+    /// </param>
+    public void RecordSorted(DateTime startedUtc, DateTime? armedAtUtc, LibraryFingerprint? seen, bool isCanceled)
     {
         lock (_lock)
         {
-            _clock.CountFrom(startedUtc);
-            UpdateSchedule(state => state with
+            var atUtc = CountsAsUtc(startedUtc);
+            _clock.CountFrom(atUtc);
+            UpdateSchedule(state =>
             {
-                LastSuccessUtc = Latest(startedUtc, state.LastSuccessUtc, state.LastAttemptUtc),
-                Baseline = seen is not null && state.ArmedAtUtc == armedAtUtc ? AsBaseline(seen, state.Baseline) : state.Baseline,
-                UnsortedTries = null
+                var baseline = seen is not null && state.ArmedAtUtc == armedAtUtc ? AsBaseline(seen, state.Baseline) : state.Baseline;
+                return state with
+                {
+                    LastSuccessUtc = Latest(atUtc, state.LastSuccessUtc, state.LastAttemptUtc),
+                    Baseline = isCanceled && baseline is not null ? baseline with { HoldsUntilNextLook = true } : baseline,
+                    UnsortedTries = null
+                };
             });
         }
     }
@@ -251,7 +286,7 @@ public sealed class SettingsService
                 return;
             }
 
-            RecordAttempt(run, armedAtUtc, _time.GetUtcNow().UtcDateTime, succeeded: false);
+            RecordAttempt(run, armedAtUtc, run.StartedUtc ?? _time.GetUtcNow().UtcDateTime, succeeded: false);
             var known = _schedule.Baseline;
             if (seen is not null && known is not null && seen.SourcePath != known.SourcePath)
             {
@@ -270,24 +305,33 @@ public sealed class SettingsService
     }
 
     /// <summary>
-    /// Records how an automatic run went, or one started by hand that did its job.
+    /// Records how an automatic run that has just ended went, or one started by hand that did its job.
+    ///
+    /// The retry of one that failed is timed from now, which may be hours after it started or the slot joined it:
+    /// timed from the start, it was due at once, and a person's Cancel started a whole new sort straight away.
     ///
     /// What is recorded last stays the last, also when the clock has been set back since what was there: the
     /// times then stay as they are, and count from this run (see <see cref="SetBackClock"/>).
     /// </summary>
     /// <param name="armedAtUtc">
     /// As for <see cref="RecordSorted"/>. An attempt under another schedule is not recorded as one: retrying a
-    /// failure of the schedule before would have choosing one start a sort.
+    /// failure of the schedule before would have choosing one start a sort. Unless a time of the new one came
+    /// while it was running, which makes it that one's attempt as well.
     /// </param>
-    /// <param name="atUtc">What the next one is timed from.</param>
-    public void RecordAttempt(RunRecord run, DateTime? armedAtUtc, DateTime atUtc, bool succeeded)
+    /// <param name="startedUtc">When the run started, or the slot joined it.</param>
+    public void RecordAttempt(RunRecord run, DateTime? armedAtUtc, DateTime startedUtc, bool succeeded)
     {
         lock (_lock)
         {
+            var now = _time.GetUtcNow().UtcDateTime;
+            var atUtc = succeeded ? CountsAsUtc(startedUtc) : now;
+            var isItsAttempt =
+                _schedule.ArmedAtUtc == armedAtUtc ||
+                SortSchedule.NextRunUtc(Overlay(_saved).Schedule, _clock.Read(_schedule), now, _time.LocalTimeZone) <= now;
             _clock.CountFrom(atUtc);
             UpdateSchedule(state =>
             {
-                var attempt = state.ArmedAtUtc != armedAtUtc
+                var attempt = !isItsAttempt
                     ? state.LastAttemptUtc
                     : succeeded ? Latest(atUtc, state.LastAttemptUtc) : Latest(atUtc, state.LastAttemptUtc, state.LastSuccessUtc?.AddTicks(1));
                 return state with
@@ -301,6 +345,10 @@ public sealed class SettingsService
             });
         }
     }
+
+    /// <summary>What a sort that has just ended counts as under the schedule there is now (see <see cref="SortSchedule.CountsAsUtc"/>).</summary>
+    private DateTime CountsAsUtc(DateTime startedUtc) =>
+        SortSchedule.CountsAsUtc(Overlay(_saved).Schedule, startedUtc, _time.GetUtcNow().UtcDateTime);
 
     private static DateTime Latest(DateTime time, params ReadOnlySpan<DateTime?> others)
     {
@@ -327,7 +375,7 @@ public sealed class SettingsService
     {
         lock (_lock)
         {
-            _schedule = update(_schedule);
+            _schedule = WithTimeWaitedFor(update(_schedule));
             TrySave(_saved, _schedule);
         }
     }

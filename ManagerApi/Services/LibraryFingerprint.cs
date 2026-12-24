@@ -32,6 +32,12 @@ public sealed record LibraryFingerprint(
     public FileMarks? Marks { get; init; }
 
     /// <summary>
+    /// A person has canceled an automatic sort, and with it the books that came while it ran: whatever the next
+    /// look finds takes the place of this, and only what comes after that is new.
+    /// </summary>
+    public bool HoldsUntilNextLook { get; init; }
+
+    /// <summary>
     /// Whether the source folder had books in it <paramref name="earlier"/> and has none now, or there are none
     /// left anywhere. Without the marks of both, books in another folder pass for the source's.
     /// </summary>

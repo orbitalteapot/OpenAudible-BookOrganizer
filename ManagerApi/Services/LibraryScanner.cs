@@ -18,7 +18,7 @@ public sealed record LibraryScan(LibraryFingerprint? Fingerprint, string? Proble
 /// Looks at the export and at the files in the source folder that a sort would use, by name, size and
 /// date only, in the folders the sorter itself looks in. Never writes, and never opens a book.
 /// </summary>
-public sealed class LibraryScanner(ServerConfig config)
+public class LibraryScanner(ServerConfig config)
 {
     private readonly object _lock = new();
 
@@ -28,7 +28,7 @@ public sealed class LibraryScanner(ServerConfig config)
     /// </summary>
     private (string Subject, IReadOnlyList<string> Folders)? _folders;
 
-    public LibraryScan Scan(AppSettings settings)
+    public virtual LibraryScan Scan(AppSettings settings)
     {
         if ((SortPathValidator.ValidateCsv(settings.CsvPath) ?? SortPathValidator.ValidateSource(settings.SourcePath)) is { } problem)
         {

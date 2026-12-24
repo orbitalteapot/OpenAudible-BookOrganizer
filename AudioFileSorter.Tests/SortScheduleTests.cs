@@ -322,6 +322,112 @@ public class SortScheduleTests
         }
     }
 
+    /// <summary>As when TZ is added to a container that has been running on UTC.</summary>
+    [Theory]
+    [InlineData("daily 03:00", true)]
+    [InlineData("daily 03:00", false)]
+    [InlineData("weekly monday 03:00", true)]
+    [InlineData("weekly monday 03:00", false)]
+    public async Task Another_time_zone_moves_the_next_sort_and_starts_none(string schedule, bool restarts)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var time = new FakeTimeProvider(Now);
+        var config = new ServerConfig { SettingsPath = Path.Combine(workspace.Root, "settings.json") };
+        using var backend = Unlocked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), time, config);
+        SetSchedule(backend, schedule);
+        await RunFor(backend, time, minutes: 1);
+        time.SetUtcNow(Utc(2026, 3, 2, 3, 0));
+        await RunFor(backend, time, minutes: 2);
+        Assert.Single(backend.History.Runs);
+
+        // At 10:00 UTC, 03:00 in New York was two hours ago. Nobody was waiting for it then.
+        time.SetUtcNow(Utc(2026, 3, 2, 10, 0));
+        var newYork = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        using var second = restarts ? new TestBackend(config, time) : backend;
+        using var scheduler = second.CreateScheduler();
+        if (!restarts)
+        {
+            await scheduler.StartAsync(CancellationToken.None);
+            await Task.Delay(100);
+        }
+
+        time.SetLocalTimeZone(newYork);
+        var next = Utc(2026, 3, schedule.StartsWith("daily") ? 3 : 9, schedule.StartsWith("daily") ? 8 : 7, 0);
+        Assert.Equal(next, scheduler.GetStatus().NextRunUtc);
+        if (restarts)
+        {
+            await scheduler.StartAsync(CancellationToken.None);
+        }
+
+        for (var look = 0; look < 3; look++)
+        {
+            await AdvanceAndSettle(time, TimeSpan.FromMinutes(5));
+        }
+
+        Assert.Single(second.History.Runs);
+        Assert.Equal(next, scheduler.GetStatus().NextRunUtc);
+        Assert.Equal(next, second.Settings.Schedule.WaitingForUtc);
+        time.SetUtcNow(next);
+        await AdvanceUntil(time, () => second.History.Runs.Count == 2, "the sort at the time in New York");
+        await scheduler.StopAsync(CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(120)]
+    [InlineData(20)]
+    [InlineData(-20)]
+    public async Task A_time_that_comes_just_after_the_time_zone_changed_is_not_skipped(int secondsBefore)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var time = new FakeTimeProvider(Now);
+        using var backend = Unlocked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), time);
+        SetSchedule(backend, "daily 10:00");
+
+        // 10:00 in New York is 15:00 UTC, and the looks are on the half minutes.
+        time.SetUtcNow(Utc(2026, 3, 1, 14, 57).AddSeconds(30));
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        for (var isChanged = false; time.GetUtcNow() < Utc(2026, 3, 1, 15, 3); await AdvanceAndSettle(time, TimeSpan.FromSeconds(10)))
+        {
+            if (!isChanged && time.GetUtcNow() >= Utc(2026, 3, 1, 15, 0).AddSeconds(-secondsBefore))
+            {
+                Assert.Empty(backend.History.Runs);
+                time.SetLocalTimeZone(TimeZoneInfo.FindSystemTimeZoneById("America/New_York"));
+                isChanged = true;
+            }
+        }
+
+        await TestBackend.WaitUntil(() => backend.History.Runs.Count == 1, "the sort at the time in New York");
+        Assert.Equal(Utc(2026, 3, 2, 15, 0), scheduler.GetStatus().NextRunUtc);
+        await scheduler.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task A_time_missed_while_the_app_was_closed_is_not_lost_when_it_opens_in_another_time_zone()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.m4b");
+        var time = new FakeTimeProvider(Now);
+        var config = new ServerConfig { SettingsPath = Path.Combine(workspace.Root, "settings.json") };
+        using (var first = Unlocked(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"), time, config))
+        {
+            SetSchedule(first, "daily 03:00");
+            await RunFor(first, time, minutes: 1);
+        }
+
+        // 04:00 UTC: an hour late there, and four hours early in New York.
+        time.SetUtcNow(Utc(2026, 3, 2, 4, 0));
+        time.SetLocalTimeZone(TimeZoneInfo.FindSystemTimeZoneById("America/New_York"));
+        using var second = new TestBackend(config, time);
+        await RunFor(second, time, minutes: 3);
+
+        Assert.Single(second.History.Runs);
+        using var scheduler = second.CreateScheduler();
+        Assert.Equal(Utc(2026, 3, 2, 8, 0), scheduler.GetStatus().NextRunUtc);
+    }
+
     [Fact]
     public async Task A_schedule_set_while_the_one_before_it_was_failing_does_not_retry_that()
     {
@@ -676,6 +782,66 @@ public class SortScheduleTests
         Assert.Equal(RunTrigger.Manual, backend.Sort.GetStatus().Trigger);
         Assert.Equal(Now.AddMinutes(30), backend.Settings.Schedule.LastAttemptUtc);
         Assert.Equal(Now.AddMinutes(45), scheduler.GetStatus().NextRunUtc);
+    }
+
+    [Theory]
+    [InlineData(ScheduleMode.Interval, 10, 0)]
+    [InlineData(ScheduleMode.Interval, 60, 60)]
+    [InlineData(ScheduleMode.Interval, 185, 185)]
+    [InlineData(ScheduleMode.Interval, -10, 0)]
+    [InlineData(ScheduleMode.Daily, 10, 10)]
+    [InlineData(ScheduleMode.Weekly, 185, 185)]
+    [InlineData(ScheduleMode.Daily, -10, 0)]
+    [InlineData(ScheduleMode.Changes, 185, 0)]
+    public void The_times_that_come_during_a_sort_are_used_up_by_it(ScheduleMode mode, int minutes, int countsAs)
+    {
+        var plan = new SchedulePlan { Mode = mode, IntervalMinutes = 60 };
+
+        Assert.Equal(Now.AddMinutes(countsAs), SortSchedule.CountsAsUtc(plan, Now, Now.AddMinutes(minutes)));
+    }
+
+    [Theory]
+    [InlineData("15m", RunTrigger.Scheduled, true, 35, 50)]
+    [InlineData("15m", RunTrigger.Scheduled, true, 5, 15)]
+    [InlineData("15m", RunTrigger.Scheduled, false, 35, 50)]
+    [InlineData("15m", RunTrigger.Manual, false, 35, 50)]
+    [InlineData("daily 12:00", RunTrigger.Scheduled, true, 25 * 60, 48 * 60)]
+    [InlineData("daily 12:00", RunTrigger.Scheduled, false, 25 * 60, 48 * 60)]
+    [InlineData("daily 12:00", RunTrigger.Manual, false, 25 * 60, 48 * 60)]
+    [InlineData("weekly sunday 12:00", RunTrigger.Scheduled, true, 8 * 1440, 14 * 1440)]
+    public async Task A_sort_that_takes_longer_than_the_schedule_is_not_followed_by_another_at_once(
+        string schedule, RunTrigger trigger, bool isCanceled, int minutes, int nextAfterMinutes)
+    {
+        using var workspace = new TempWorkspace();
+        var time = new FakeTimeProvider(Now);
+        using var backend = Unlocked(workspace, workspace.WriteEndlessLibrary(isCanceled ? 300 : 200), time);
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
+        SetSchedule(backend, schedule);
+        MakeOverdue(backend);
+        if (trigger == RunTrigger.Manual)
+        {
+            Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out _));
+        }
+
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await (trigger == RunTrigger.Manual
+            ? WaitForSlotToJoin(backend)
+            : TestBackend.WaitUntil(() => backend.Sort.GetStatus().CurrentBook > 0, "the sort to start"));
+
+        time.Advance(TimeSpan.FromMinutes(minutes));
+        Assert.True(backend.Sort.IsSorting);
+        if (isCanceled)
+        {
+            backend.Sort.CancelSort();
+        }
+
+        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastRun is not null, "the sort to be recorded");
+        await Task.Delay(300);
+        Assert.False(backend.Sort.IsSorting);
+        Assert.Single(backend.History.Runs);
+        Assert.Equal(Now.AddMinutes(nextAfterMinutes), scheduler.GetStatus().NextRunUtc);
+        await scheduler.StopAsync(CancellationToken.None);
     }
 
     /// <summary>Waits until the scheduler, finding the manual sort running, has joined it.</summary>
@@ -1044,7 +1210,8 @@ public class SortScheduleTests
         ArmedAtUtc = startedUtc.AddYears(-1),
         ArmedCondition = backend.Settings.Effective.Schedule.Condition,
         LastAttemptUtc = startedUtc,
-        LastSuccessUtc = startedUtc
+        LastSuccessUtc = startedUtc,
+        WaitingForUtc = null
     };
 
     /// <summary>Has the backend's schedule due, as after a few days with the app closed.</summary>
@@ -1064,9 +1231,9 @@ public class SortScheduleTests
         SortSchedule.NextRunUtc(DailyAt(timeOfDay), state, now ?? Now, TimeZoneInfo.Utc);
 
     /// <summary>A backend with its paths chosen on the page, whose schedule can be changed.</summary>
-    private static TestBackend Unlocked(TempWorkspace workspace, string csvPath, TimeProvider time)
+    private static TestBackend Unlocked(TempWorkspace workspace, string csvPath, TimeProvider time, ServerConfig? config = null)
     {
-        var backend = new TestBackend(new ServerConfig(), time);
+        var backend = new TestBackend(config ?? new ServerConfig(), time);
         Assert.True(backend.Settings.TryUpdate(
             new AppSettingsPatch { CsvPath = csvPath, SourcePath = workspace.Source, DestinationPath = workspace.Destination }, out var error), error?.Message);
         return backend;

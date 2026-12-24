@@ -168,6 +168,9 @@ public sealed class SortScheduler : BackgroundService
             await ended;
         }
 
+        // A laptop that travels, or a change of the system's settings: .NET remembers the zone otherwise.
+        TimeZoneInfo.ClearCachedData();
+
         // Before anything else: a schedule the environment has changed starts from now.
         _settings.EnsureArmed();
         if (_run is null && !_sortService.IsSorting)
@@ -175,13 +178,10 @@ public sealed class SortScheduler : BackgroundService
             _settings.AcceptSetBackClock();
         }
 
-        // A laptop that travels, or a change of the system's settings: .NET remembers the zone otherwise.
-        TimeZoneInfo.ClearCachedData();
-
         // Also while a sort is running: waiting for new books may be chosen during one, and starts from what
         // is there then, not from what is there when the sort ends.
         var plan = _settings.Effective.Schedule;
-        var longestWait = MaxWait;
+        var longestWait = plan.Mode is ScheduleMode.Daily or ScheduleMode.Weekly ? SortSchedule.ZoneCheckInterval : MaxWait;
         if (plan.Mode == ScheduleMode.Changes)
         {
             await _watch.LookAsync(cancellationToken);
@@ -202,14 +202,14 @@ public sealed class SortScheduler : BackgroundService
         // Not when the wait was called off in the meantime: the schedule may be another one by now.
         if (dueUtc <= now && !cancellationToken.IsCancellationRequested)
         {
-            _run = RunAsync(plan.Mode);
+            _run = RunAsync();
             return longestWait;
         }
 
         return dueUtc - now is { } untilDue && untilDue < longestWait ? untilDue : longestWait;
     }
 
-    private async Task RunAsync(ScheduleMode mode)
+    private async Task RunAsync()
     {
         var startedUtc = UtcNow();
         var armedAtUtc = _settings.Schedule.ArmedAtUtc;
@@ -244,15 +244,13 @@ public sealed class SortScheduler : BackgroundService
         // the library, so it is tried again soon; one a person cancelled is left until next time.
         // Cancelling the manual sort this slot waited for is not declining the slot, though: the
         // rest of the library would otherwise wait a whole interval. Nor are new books sorted while
-        // some of them are not, as SortService has recorded.
+        // some of them are not, as SortService has recorded. That goes by the schedule there is now: to one
+        // by the clock, chosen meanwhile, a sort that got to the end is a sort.
         var succeeded = record.Error is null &&
                         !(joinedManualRun && record.IsCanceled) &&
-                        !(mode == ScheduleMode.Changes && record.LeftBooksUnsorted);
+                        !(_settings.Effective.Schedule.Mode == ScheduleMode.Changes && record.LeftBooksUnsorted);
 
-        // The retry is timed from when the run ended, which may be hours after it started or the slot
-        // joined it: timed from the start, it was due at once, and a person's Cancel started a whole new
-        // sort straight away.
-        _settings.RecordAttempt(record, armedAtUtc, succeeded ? startedUtc : UtcNow(), succeeded);
+        _settings.RecordAttempt(record, armedAtUtc, startedUtc, succeeded);
     }
 
     private void OnSettingsChanged(object? sender, EventArgs e)

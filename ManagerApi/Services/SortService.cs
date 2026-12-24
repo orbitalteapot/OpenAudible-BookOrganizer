@@ -273,7 +273,7 @@ public sealed class SortService : IHostedService
             {
                 // A person who cancels an automatic sort has said they can do without it, so what set it off
                 // must not set it off again at once. Canceling one they started themselves says no such thing.
-                _settings.RecordSorted(startedUtc, armedAtUtc, seen);
+                _settings.RecordSorted(startedUtc, armedAtUtc, seen, final.IsCanceled);
             }
         });
     }

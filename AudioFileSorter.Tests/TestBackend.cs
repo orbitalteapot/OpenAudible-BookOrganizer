@@ -14,13 +14,13 @@ namespace AudioFileSorter.Tests;
 /// </summary>
 public sealed class TestBackend : IDisposable
 {
-    public TestBackend(ServerConfig config, TimeProvider? time = null)
+    public TestBackend(ServerConfig config, TimeProvider? time = null, LibraryScanner? scanner = null)
     {
         Time = time ?? TimeProvider.System;
         Settings = new SettingsService(
             config, new SettingsStore(config.SettingsPath, NullLogger<SettingsStore>.Instance), Time);
         Library = new LibraryService(Settings);
-        Scanner = new LibraryScanner(config);
+        Scanner = scanner ?? new LibraryScanner(config);
         Preview = new PreviewService(Settings, Library, Time, Lifetime, NullLogger<PreviewService>.Instance);
         History = new RunHistory(config, NullLogger<RunHistory>.Instance);
         Webhook = new WebhookNotifier(config, new StubHttpClients(WebhookCalls), Time, NullLogger<WebhookNotifier>.Instance);

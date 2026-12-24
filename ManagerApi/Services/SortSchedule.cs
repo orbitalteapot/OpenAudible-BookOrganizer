@@ -31,6 +31,12 @@ public static partial class SortSchedule
     /// </summary>
     private static readonly TimeSpan ClockTolerance = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How often to look while a daily or weekly time is waited for. Nothing tells that the time zone has
+    /// changed, and the time may come in the new one right after.
+    /// </summary>
+    public static readonly TimeSpan ZoneCheckInterval = TimeSpan.FromMinutes(1);
+
     public static bool IsValidInterval(int minutes) => minutes >= MinimumIntervalMinutes;
 
     /// <summary>How soon the same books are tried again when they have failed so many times in a row.</summary>
@@ -47,7 +53,7 @@ public static partial class SortSchedule
     /// After a failed attempt it is <see cref="RetryDelay"/> after it, but never later than a regular
     /// time still to come. A time in the future counts as now (see <see cref="ClampToNow"/>).
     /// </summary>
-    /// <param name="zone">The time zone daily and weekly times are in.</param>
+    /// <param name="zone">The time zone daily and weekly times are in now.</param>
     public static DateTime? NextRunUtc(SchedulePlan plan, ScheduleState state, DateTime nowUtc, TimeZoneInfo zone)
     {
         if (plan.Mode is ScheduleMode.Off or ScheduleMode.Changes)
@@ -59,7 +65,7 @@ public static partial class SortSchedule
         var armedAt = state.ArmedAtUtc ?? nowUtc;
         var regular = plan.Mode == ScheduleMode.Interval
             ? IntervalDueUtc(plan.IntervalMinutes, state.LastSuccessUtc, armedAt)
-            : NextSlotUtc(plan, state.LastAttemptUtc > armedAt ? state.LastAttemptUtc.Value : armedAt, zone);
+            : SlotUtc(plan, state, nowUtc, zone);
         if (!LastAttemptFailed(state))
         {
             return regular;
@@ -82,6 +88,43 @@ public static partial class SortSchedule
         return lastSuccessUtc?.AddMinutes(intervalMinutes) is { } due && due > armedAtUtc
             ? due
             : armedAtUtc.AddMinutes(intervalMinutes);
+    }
+
+    /// <summary>
+    /// The moment a sort that did its job counts as, to work out the next one from: when it started, or when it
+    /// ended if regular times may have come in between. Those were its own. Counted as missed, they would start
+    /// another sort the moment this one ends, also when it ends because a person pressed Cancel.
+    /// </summary>
+    public static DateTime CountsAsUtc(SchedulePlan plan, DateTime startedUtc, DateTime endedUtc)
+    {
+        var countsAsEnded = plan.Mode switch
+        {
+            ScheduleMode.Interval => endedUtc - startedUtc >= TimeSpan.FromMinutes(plan.IntervalMinutes),
+            ScheduleMode.Daily or ScheduleMode.Weekly => endedUtc > startedUtc,
+            _ => false
+        };
+        return countsAsEnded ? endedUtc : startedUtc;
+    }
+
+    /// <summary>
+    /// The first daily or weekly time since the schedule was set and the last sort. The one waited for stands
+    /// once it has come. Until then it is worked out again, as the time zone may be another one by now, and
+    /// what would have been a time earlier in that zone never came and was not missed. Unless that was a moment
+    /// ago: it may have come after the zone changed and before this look.
+    /// </summary>
+    /// <returns>What is to be kept as <see cref="ScheduleState.WaitingForUtc"/>.</returns>
+    public static DateTime SlotUtc(SchedulePlan plan, ScheduleState state, DateTime nowUtc, TimeZoneInfo zone)
+    {
+        var armedAtUtc = state.ArmedAtUtc ?? nowUtc;
+        var usedUntil = new[] { armedAtUtc, state.LastAttemptUtc ?? armedAtUtc, state.LastSuccessUtc ?? armedAtUtc }.Max();
+        if (state.WaitingForUtc is not { } waitingFor || waitingFor <= usedUntil)
+        {
+            return NextSlotUtc(plan, usedUntil, zone);
+        }
+
+        // Twice the interval, as a look can be a little late.
+        var momentAgo = nowUtc - 2 * ZoneCheckInterval;
+        return waitingFor <= nowUtc ? waitingFor : NextSlotUtc(plan, usedUntil > momentAgo ? usedUntil : momentAgo, zone);
     }
 
     /// <summary>The first daily or weekly time after <paramref name="afterUtc"/>.</summary>
@@ -140,6 +183,8 @@ public static partial class SortSchedule
     /// A failed attempt stays failed, and one that worked stays that. When both the last success and the
     /// last attempt become the same time, they read as a success (see <see cref="LastAttemptFailed"/>), and
     /// when only the success is brought back, as a failure; so the success is then put where it belongs.
+    ///
+    /// The time that was waited for came after all of these, so it is worked out again.
     /// </summary>
     /// <param name="countAsUtc">What such a time is brought back to, no later than now. Now when not given.</param>
     public static ScheduleState ClampToNow(ScheduleState state, DateTime nowUtc, DateTime? countAsUtc = null)
@@ -153,7 +198,8 @@ public static partial class SortSchedule
         {
             ArmedAtUtc = NotAhead(state.ArmedAtUtc),
             LastAttemptUtc = NotAhead(state.LastAttemptUtc),
-            LastSuccessUtc = NotAhead(state.LastSuccessUtc)
+            LastSuccessUtc = NotAhead(state.LastSuccessUtc),
+            WaitingForUtc = null
         };
         var failed = LastAttemptFailed(state);
         return LastAttemptFailed(clamped) == failed
