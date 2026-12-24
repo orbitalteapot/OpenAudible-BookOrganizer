@@ -123,9 +123,15 @@ public sealed record ScheduleState
     /// <summary>
     /// How many automatic sorts in a row have left the same new books unsorted, or null when none are left.
     /// Those are no longer new, but still to be sorted: they are tried again, less and less often, as a file
-    /// that is damaged will not have mended itself. Zero when the last try did not get as far as the books.
+    /// that is damaged will not have mended itself. A try that did not get as far as the books is not counted.
     /// </summary>
     public int? UnsortedTries { get; init; }
+
+    /// <summary>
+    /// A digest of the books <see cref="UnsortedTries"/> is about, to tell whether the same ones failed again. Not
+    /// left to the history, which a person can clear and other runs come in between of.
+    /// </summary>
+    public string? UnsortedBooks { get; init; }
 
     /// <summary>
     /// The destination a finished sort last left its manifest in. Automatic sorts refuse it once the

@@ -281,14 +281,32 @@ public sealed class LibraryService(SettingsService settings)
         return cover is null ? null : new CoverFile(cover, ContentType(cover));
     }
 
-    /// <summary>One locator for a whole library, as it lists each folder only once.</summary>
+    /// <summary>
+    /// One locator for a whole library, as it lists each folder only once. One made while the source folder
+    /// cannot be seen is not kept, or a drive connected later would have no covers until the export is read again.
+    /// </summary>
     private CoverLocator CoversOf(LoadedLibrary library, string? source)
     {
         lock (_lock)
         {
+            if (library.Covers is { } covers && covers.Source == source)
+            {
+                return covers.Locator;
+            }
+        }
+
+        // Not under the lock: a network share that is gone can take long to say so.
+        var locator = new CoverLocator(source);
+        if (SortPathValidator.ValidateSource(source) is not null)
+        {
+            return locator;
+        }
+
+        lock (_lock)
+        {
             if (library.Covers is not { } covers || covers.Source != source)
             {
-                covers = (source, new CoverLocator(source));
+                covers = (source, locator);
                 library.Covers = covers;
             }
 

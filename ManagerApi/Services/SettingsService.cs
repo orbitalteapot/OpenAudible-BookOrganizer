@@ -219,7 +219,8 @@ public sealed class SettingsService
         LastAttemptUtc = null,
         WaitingForUtc = null,
         Baseline = null,
-        UnsortedTries = null
+        UnsortedTries = null,
+        UnsortedBooks = null
     };
 
     /// <summary>
@@ -255,6 +256,14 @@ public sealed class SettingsService
     {
         lock (_lock)
         {
+            if (!isCanceled && seen is not null && _schedule.ArmedAtUtc == armedAtUtc &&
+                _schedule.Baseline is { } known && seen.HasEmptySourceSince(known))
+            {
+                // The drive was away, so no book in the source was looked at. Nothing is settled by that: neither
+                // what is new, nor what is still to be tried again.
+                return;
+            }
+
             var atUtc = CountsAsUtc(startedUtc);
             _clock.CountFrom(atUtc);
             UpdateSchedule(state =>
@@ -264,7 +273,8 @@ public sealed class SettingsService
                 {
                     LastSuccessUtc = Latest(atUtc, state.LastSuccessUtc, state.LastAttemptUtc),
                     Baseline = isCanceled && baseline is not null ? baseline with { HoldsUntilNextLook = true } : baseline,
-                    UnsortedTries = null
+                    UnsortedTries = null,
+                    UnsortedBooks = null
                 };
             });
         }
@@ -276,8 +286,8 @@ public sealed class SettingsService
     /// </summary>
     /// <param name="armedAtUtc">As for <see cref="RecordSorted"/>. Under another schedule they are not its to try again.</param>
     /// <param name="seen">What the folders held before the run, or null when that could not be seen.</param>
-    /// <param name="isRepeat">The run ended just like the automatic one before it.</param>
-    public void RecordUnsorted(RunRecord run, DateTime? armedAtUtc, LibraryFingerprint? seen, bool isRepeat)
+    /// <param name="books">Which books they are (see <see cref="ScheduleState.UnsortedBooks"/>).</param>
+    public void RecordUnsorted(RunRecord run, DateTime? armedAtUtc, LibraryFingerprint? seen, string books)
     {
         lock (_lock)
         {
@@ -295,11 +305,13 @@ public sealed class SettingsService
             }
 
             var next = seen is null ? known : AsBaseline(seen, known);
-            var isSameBooks = isRepeat && known is not null && next!.HasNothingNewSince(known);
+            var isSameBooks =
+                run.Trigger == RunTrigger.Scheduled && _schedule.UnsortedBooks == books && known is not null && next!.HasNothingNewSince(known);
             UpdateSchedule(state => state with
             {
                 Baseline = next,
-                UnsortedTries = isSameBooks ? (state.UnsortedTries ?? 0) + 1 : 1
+                UnsortedTries = isSameBooks ? (state.UnsortedTries ?? 0) + 1 : 1,
+                UnsortedBooks = books
             });
         }
     }
@@ -338,9 +350,7 @@ public sealed class SettingsService
                 {
                     LastAttemptUtc = attempt,
                     LastSuccessUtc = succeeded ? Latest(atUtc, state.LastSuccessUtc, attempt) : state.LastSuccessUtc,
-                    LastRun = run,
-                    // A run that stopped altogether says nothing about single books, which are still to be sorted.
-                    UnsortedTries = run.Error is null || state.UnsortedTries is null ? state.UnsortedTries : 0
+                    LastRun = run
                 };
             });
         }
@@ -362,10 +372,11 @@ public sealed class SettingsService
 
     /// <summary>
     /// <paramref name="seen"/> as what the next look is compared with. Another export or source folder may have
-    /// been chosen during the run, and then what was there at that moment is where watching starts from.
+    /// been chosen during the run, and then what was there at that moment is where watching starts from. A source
+    /// that held nothing was a drive that is away, and its books are not new when it is back.
     /// </summary>
     private static LibraryFingerprint AsBaseline(LibraryFingerprint seen, LibraryFingerprint? current) =>
-        current is null ? seen : seen.Remembering(current).StartingOver(current);
+        current is null ? seen : seen.HasEmptySourceSince(current) ? current : seen.Remembering(current).StartingOver(current);
 
     /// <summary>
     /// Changes the schedule's history. Kept in memory even when it cannot be saved, or the

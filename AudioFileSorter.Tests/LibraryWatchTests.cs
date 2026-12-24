@@ -706,7 +706,7 @@ public class LibraryWatchTests
         var seen = library.Backend.Scanner.Scan(settings.Effective).Fingerprint;
         Assert.True(settings.TryUpdate(new AppSettingsPatch { CopyCovers = true }, out _));
         await library.Look();
-        settings.RecordUnsorted(settings.Schedule.LastRun!, settings.Schedule.ArmedAtUtc, seen, isRepeat: true);
+        settings.RecordUnsorted(settings.Schedule.LastRun!, settings.Schedule.ArmedAtUtc, seen, settings.Schedule.UnsortedBooks!);
         await library.Look(minutes: 3);
 
         Assert.Equal(5, settings.Schedule.UnsortedTries);
@@ -1035,6 +1035,89 @@ public class LibraryWatchTests
 
         Assert.Equal(1970, library.Backend.Settings.Schedule.ArmedAtUtc!.Value.Year);
         Assert.Equal(library.UtcNow.AddMinutes(2), library.Due);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_sort_by_hand_while_the_source_is_away_settles_nothing(bool bookKeepsFailing)
+    {
+        using var library = new WatchedLibrary();
+        await library.Look();
+        DateTime? due = bookKeepsFailing ? await library.FailUntilTriedDaily("Dune") : null;
+        var source = library.Workspace.Source;
+        Directory.Move(source, source + "-unplugged");
+        Directory.CreateDirectory(source);
+        await library.Look();
+        Assert.Equal(WatchState.Unavailable, library.Status.State);
+
+        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
+        Assert.Equal((bookKeepsFailing ? 2 : 1, 0), ((await run).Counts.NotFound, (await run).Counts.Failed));
+        await library.Look();
+        Assert.Equal(WatchState.Unavailable, library.Status.State);
+
+        Directory.Delete(source);
+        Directory.Move(source + "-unplugged", source);
+        await library.Look(minutes: 10);
+        Assert.Equal((WatchState.Waiting, due), (library.Status.State, library.Due));
+
+        library.Workspace.WriteSourceFile("emma.m4b");
+        await library.Look();
+        Assert.Equal(library.UtcNow.AddMinutes(2), library.Due);
+    }
+
+    [Theory]
+    [InlineData("nothing", 5)]
+    [InlineData("the history is cleared", 5)]
+    [InlineData("the history is cleared and the app restarted", 5)]
+    [InlineData("the destination is away for a try", 5)]
+    [InlineData("a sort by hand", 2)]
+    public async Task How_often_a_book_has_failed_is_forgotten_for_a_sort_by_hand_only(string what, int triesAfter)
+    {
+        using var library = new WatchedLibrary(new ServerConfig { WebhookUrl = new Uri("https://hooks.example.com/x") }, keepsSettings: true);
+        await library.Look();
+        var due = await library.FailUntilTriedDaily("Dune");
+        if (what.Contains("cleared"))
+        {
+            library.Backend.History.Clear();
+        }
+
+        if (what.Contains("restarted"))
+        {
+            library.Restart();
+        }
+
+        await library.Backend.Webhook.StartAsync(CancellationToken.None);
+        library.Time.Advance(due - library.UtcNow - TimeSpan.FromMinutes(3));
+        using var scheduler = library.Backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        if (what.Contains("destination"))
+        {
+            Directory.Move(library.Workspace.Destination, library.Workspace.Destination + "-unplugged");
+            await AdvanceUntil(library.Time, () => library.Backend.Settings.Schedule.LastRun?.Error is not null, "the try that cannot start");
+            Directory.Move(library.Workspace.Destination + "-unplugged", library.Workspace.Destination);
+            await TestBackend.WaitUntil(() => scheduler.GetStatus().NextRunUtc is { } next && next <= library.UtcNow.AddMinutes(15), "the retry to be planned");
+        }
+        else if (what.Contains("by hand"))
+        {
+            Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
+            await run;
+            Assert.Equal(1, library.Backend.Settings.Schedule.UnsortedTries);
+        }
+
+        var before = library.Backend.Settings.Schedule.LastAttemptUtc;
+        await AdvanceUntil(library.Time, () => library.Backend.Settings.Schedule.LastAttemptUtc > before, "the next try");
+        await TestBackend.WaitUntil(() => scheduler.GetStatus().NextRunUtc > library.UtcNow, "the one after it to be planned");
+        await scheduler.StopAsync(CancellationToken.None);
+        await library.Backend.Webhook.StopAsync(CancellationToken.None);
+
+        Assert.Equal((null, triesAfter), (library.Backend.Settings.Schedule.LastRun!.Error, library.Backend.Settings.Schedule.UnsortedTries));
+        if (what == "the history is cleared")
+        {
+            // Told once, when it first failed.
+            Assert.Single(library.Backend.WebhookCalls.Requests);
+            Assert.Single(library.Backend.History.Runs);
+        }
     }
 
     /// <summary>The computer slept while the folders were looked at, and its timer counts that.</summary>

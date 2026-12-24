@@ -354,6 +354,7 @@ public sealed class SettingsStore(string? path, ILogger<SettingsStore> logger, b
             LastRun = ReadObject<RunRecord>(element, "lastRun"),
             Baseline = WithMarks(ReadObject<LibraryFingerprint>(element, "baseline")),
             UnsortedTries = ReadInt(element, "unsortedTries"),
+            UnsortedBooks = ReadString(element, "unsortedBooks"),
             MarkedDestinationPath = ReadString(element, "markedDestinationPath")
         };
     }

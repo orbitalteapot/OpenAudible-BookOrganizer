@@ -110,7 +110,10 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
         if (last.ReadyAtUtc is not { } readyAt ||
             (state.Baseline is { } baseline && (baseline.HoldsUntilNextLook || last.Changed!.HasNothingNewSince(baseline))))
         {
-            return state.UnsortedTries is { } tries ? state.LastAttemptUtc + SortSchedule.RetryDelayAfter(tries) : null;
+            // A run that stopped altogether did not get as far as those books, so it is no reason to put them off.
+            return state.UnsortedTries is { } tries
+                ? state.LastAttemptUtc + (state.LastRun?.Error is null ? SortSchedule.RetryDelayAfter(tries) : SortSchedule.RetryDelay)
+                : null;
         }
 
         var alreadyTried = SortSchedule.LastAttemptFailed(state) || last.StillSinceUtc <= state.LastAttemptUtc;
@@ -218,7 +221,7 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
             var isOtherSource = baseline is not null && baseline.SourcePath != next.SourcePath;
             settings.UpdateSchedule(state =>
                 state.ArmedAtUtc == armedAt && ReferenceEquals(state.Baseline, baseline)
-                    ? state with { Baseline = next, UnsortedTries = isOtherSource ? null : state.UnsortedTries }
+                    ? state with { Baseline = next, UnsortedTries = isOtherSource ? null : state.UnsortedTries, UnsortedBooks = isOtherSource ? null : state.UnsortedBooks }
                     : state);
         }
 

@@ -78,7 +78,7 @@ import functools, http.server, os, sys
 class Handler(http.server.SimpleHTTPRequestHandler):
     """Serves files, and breaks the connection halfway through any that has a ".cut" file beside it."""
     def copyfile(self, source, output):
-        if os.path.exists(source.name + ".cut"):
+        if os.path.exists(getattr(source, "name", "") + ".cut"):
             output.write(source.read(os.path.getsize(source.name) // 2))
             self.close_connection = True
         else:
@@ -218,6 +218,45 @@ before=$(everything_in "$home")
 install --server --yes
 unchanged "somebody else's folder where the program goes"
 rm -r "$home/.local"
+
+# ── The background service ────────────────────────────────────────────────────
+# As on a Mac, because that needs no more than these stand-ins. Nothing is started.
+mkdir "$work/mac"
+printf '#!/bin/sh\ncase $1 in -s) echo Darwin ;; *) exec %s "$@" ;; esac\n' "$(command -v uname)" > "$work/mac/uname"
+printf '#!/bin/sh\necho "$1" >> "%s"\n' "$work/launchctl-calls" > "$work/mac/launchctl"
+printf '#!/bin/sh\n' > "$work/mac/sleep"
+chmod 755 "$work"/mac/*
+started() { grep -c '^bootstrap$' "$work/launchctl-calls" || true; }
+
+linux_rid=$rid
+rid=osx-${rid#linux-}
+make_release 4.0.0 "$(program 4.0.0)"
+make_release 4.1.0 "$(program 4.1.0)"
+make_latest 4.0.0
+test_path=$work/mac:$PATH
+free_port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+
+install --server --yes --service --port "$free_port"
+expect "it sets up the background service" "$status:$(started)" 0:1
+make_latest 4.1.0
+settings=$home/.config/book-organizer/server.env
+sed -i "s/:$free_port\$/:${url##*:}/" "$settings"
+install
+expect "a service whose port is taken is not started" "$status:$(started)" 1:1
+says "and it says what to do" "Set another one in $settings, then run this again."
+sed -i "s/:${url##*:}\$/:$free_port/" "$settings"
+install
+expect "doing that starts it" "$status:$(started):$("$installed" version)" "0:2:Book Organizer 4.1.0"
+install
+expect "and after that there is nothing left to do" "$status:$(started)" 0:2
+says "as it says" "Nothing to do"
+install --uninstall --delete-settings
+expect "removing it leaves nothing" "$status:$(find "$home" -type f)" 0:
+
+rm -rf "${home:?}"/{.config,.local,Library}
+rid=$linux_rid
+make_latest 4.0.0
+test_path=$PATH
 
 # ── Docker ────────────────────────────────────────────────────────────────────
 real_docker=$(command -v docker) || { echo "No Docker here, so that part was not checked."; exit 0; }

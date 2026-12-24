@@ -11,15 +11,11 @@ public sealed class RunJournal(RunHistory history, WebhookNotifier webhook)
 
     public void Begin(RunStatus run) => history.Begin(run);
 
-    /// <returns>False when the run failed just like the one before it.</returns>
-    public bool Record(RunStatus run)
+    public void Record(RunStatus run)
     {
-        var isNews = history.Add(run);
-        if (isNews)
+        if (history.Add(run))
         {
             webhook.Notify(run);
         }
-
-        return isNews;
     }
 }

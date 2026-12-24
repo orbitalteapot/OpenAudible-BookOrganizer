@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { healthCheck } from '../../api';
 import { clothStyle } from '../../cloth';
 import { BACK_POLL_MS } from '../../hooks/useRetryWhenBack';
@@ -8,6 +8,25 @@ import { BACK_POLL_MS } from '../../hooks/useRetryWhenBack';
  * new element, and would ask, and be told no, every time.
  */
 const missing = new Set();
+
+/** Counts how often `missing` was forgotten, so that the covers on screen ask again as well. */
+let look = 0;
+const covers = new Set();
+
+/**
+ * Has every cover without a picture ask for it again: there is another source folder, or its drive is back.
+ * The pictures already shown stay.
+ */
+export function lookForCoversAgain() {
+  missing.clear();
+  look++;
+  covers.forEach((redraw) => redraw());
+}
+
+function subscribe(redraw) {
+  covers.add(redraw);
+  return () => covers.delete(redraw);
+}
 
 let answering = null;
 
@@ -111,21 +130,24 @@ function Lettering({ title, author, number }) {
  * read out as `alt`.
  */
 export default function BookCover({ book, size, alt = '', className = '' }) {
+  const currentLook = useSyncExternalStore(subscribe, () => look);
   const src = book.coverUrl && !missing.has(book.coverUrl) ? book.coverUrl : null;
   const [loaded, setLoaded] = useState(null);
   const [failed, setFailed] = useState(null);
   const title = book.title?.trim() || 'Untitled';
-  const showsPicture = src !== null && failed !== src;
+  const attempt = `${currentLook} ${src}`;
+  const showsPicture = src !== null && failed !== attempt;
 
   const handleError = async () => {
-    setFailed(src);
+    setFailed(attempt);
     if (await isAnswering()) {
-      missing.add(src);
+      // An answer from before the source folder changed says nothing about the one there is now.
+      if (look === currentLook) missing.add(src);
       return;
     }
     await whenBack();
     // Drawn again, which asks again, unless another book has taken this one's place meanwhile.
-    setFailed((current) => (current === src ? null : current));
+    setFailed((current) => (current === attempt ? null : current));
   };
 
   return (

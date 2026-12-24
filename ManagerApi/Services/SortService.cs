@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using AudioFileSorter;
 using AudioFileSorter.Model;
 
@@ -260,14 +262,14 @@ public sealed class SortService : IHostedService
         return Finish(run, finish, final =>
         {
             _logger.LogInformation("{Summary}", RunSummary.Describe(final));
-            var isRepeat = !_journal.Record(final);
+            _journal.Record(final);
 
             var record = RunRecord.From(final);
             if (settings.Schedule.Mode == ScheduleMode.Changes && record.LeftBooksUnsorted)
             {
                 // By the clock, the next sort sees to a book that could not be sorted. When new books are what
                 // sets a sort off, it has to be noted that there is one, or it would never be sorted.
-                _settings.RecordUnsorted(record, armedAtUtc, seen, isRepeat);
+                _settings.RecordUnsorted(record, armedAtUtc, seen, DigestOfFailed(final));
             }
             else if (final.Error is null && (!final.IsCanceled || trigger == RunTrigger.Scheduled))
             {
@@ -296,6 +298,19 @@ public sealed class SortService : IHostedService
             // only the check for an empty stand-in is lost.
             _logger.LogWarning("The sort left no {File} in the destination {Path}", LibraryManifest.FileName, destinationPath);
         }
+    }
+
+    /// <summary>
+    /// Which books failed, and why. Not all of them are kept when there are very many, and books finish in any
+    /// order, so past that only how many there were can be told.
+    /// </summary>
+    private static string DigestOfFailed(RunStatus run)
+    {
+        var failed = run.Problems.Where(problem => problem.Kind == SortProblemKind.Failed).ToList();
+        var books = failed.Count < run.Counts.Failed
+            ? $"{run.Counts.Failed}"
+            : string.Join('\n', failed.Select(problem => problem.ToString()).Order(StringComparer.Ordinal));
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(books)))[..32];
     }
 
     private bool IsClosingApp(ActiveRun run)

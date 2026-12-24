@@ -71,6 +71,25 @@ async function listOrName(path) {
 }
 
 /**
+ * The folder at `path`, or, when that is the path of an export, the folder it is in with the export as
+ * `file`. Added to the entries when it is not among them: a folder can hold more than are listed.
+ */
+async function listOrFile(path) {
+  try {
+    return await listFolder(path, 'export');
+  } catch (err) {
+    const wanted = splitPath(path);
+    if (err.code || isUnanswered(err) || !wanted || !/\.(csv|json)$/i.test(wanted.name)) throw err;
+    const { listing } = await listFolder(wanted.folder, 'export').catch(() => ({}));
+    if (!listing) throw err;
+    const file = listing.entries.find((entry) => entry.kind === 'file' && entry.name === wanted.name);
+    if (file) return { listing, file: file.path };
+    const added = { name: wanted.name, path: pathInside(listing.path, wanted.name), kind: 'file' };
+    return { listing: { ...listing, entries: [...listing.entries, added] }, file: added.path };
+  }
+}
+
+/**
  * Why no folder can be made at `path`, or null when one can. The listing does not say: it has no files, no
  * hidden folders, and only so many of the others. Rejects when the organizer did not answer.
  */
@@ -132,18 +151,21 @@ function ServerPathDialog({ pathField, currentPath, sortsOnItsOwn, onChosen, onC
       setLoading(true);
       setError(null);
       try {
-        const files = choosesFile ? 'export' : 'none';
-        const { listing: next, name } = await (orNew ? listOrName(path) : listFolder(path, files));
+        const { listing: next, name, file = null } = await (choosesFile
+          ? listOrFile(path)
+          : orNew
+            ? listOrName(path)
+            : listFolder(path, 'none'));
         if (id !== latest.current) return;
         // A name typed as one goes along to another folder. One taken from a path was for that path only, and
         // a path says all there is to say.
         setNewFolder((current) => (name ? { name, isTyped: false } : !orNew && current?.isTyped ? current : null));
-        const index = Math.max(0, next.entries.findIndex((entry) => entry.path === comingFrom));
-        if (takeFocus) focusNext.current = index;
+        const index = Math.max(0, next.entries.findIndex((entry) => entry.path === (file ?? comingFrom)));
+        if (takeFocus || file) focusNext.current = index;
         setStop(index);
         setListing(next);
         setTyped(next.path);
-        setSelected(null);
+        setSelected(file);
         setLoading(false);
       } catch (err) {
         if (id !== latest.current) return;

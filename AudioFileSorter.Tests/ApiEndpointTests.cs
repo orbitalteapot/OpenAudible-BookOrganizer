@@ -704,6 +704,25 @@ public class ApiEndpointTests
     }
 
     [Fact]
+    public async Task Covers_are_found_once_the_source_folder_is_connected()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("the-hobbit.jpg", "picture");
+        var csv = workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit");
+        await using var app = new ApiFactory(Locked(workspace, csv));
+        using var client = app.CreateClient();
+        var parsed = await ExpectStatus(await client.PostAsync("/api/books/parse", EmptyJson()), HttpStatusCode.OK);
+        var address = $"/api/books/cover?index=0&v={parsed.GetProperty("coverToken").GetString()}";
+
+        var away = workspace.Source + "-away";
+        Directory.Move(workspace.Source, away);
+        await ExpectStatus(await client.GetAsync(address), HttpStatusCode.NotFound);
+
+        Directory.Move(away, workspace.Source);
+        Assert.Equal("picture", await client.GetStringAsync(address));
+    }
+
+    [Fact]
     public async Task The_servers_folders_can_be_looked_through_by_name()
     {
         using var workspace = new TempWorkspace();

@@ -53,6 +53,9 @@ public sealed class RunHistory
 
     private IReadOnlyList<HistoryRun> _runs;
 
+    /// <summary>The run a new one may be a repeat of. Known until a restart also when a person has cleared the history.</summary>
+    private HistoryRun? _last;
+
     /// <summary>The run that is going. Saved, so that it leaves a trace even if nothing is there to finish it.</summary>
     private RunningSort? _running;
 
@@ -64,6 +67,7 @@ public sealed class RunHistory
         _path = config.HistoryPath;
         _logger = logger;
         _runs = Load(out var cutOff);
+        _last = _runs.FirstOrDefault();
         if (cutOff is { StartedUtc: { } startedUtc, Trigger: { } trigger })
         {
             Interrupted = RunStatus.Interrupted(trigger, startedUtc);
@@ -109,12 +113,12 @@ public sealed class RunHistory
         lock (_lock)
         {
             _running = null;
-            var last = _runs.Count == 0 ? null : _runs[0];
-            var isRepeat = last is not null && IsRepeat(last, status);
+            var isRepeat = _last is not null && IsRepeat(_last, status);
 
-            _runs = isRepeat
-                ? [last! with { FinishedUtc = status.FinishedUtc, Repeats = last.Repeats + 1 }, .. _runs.Skip(1)]
+            _runs = isRepeat && _runs.Count > 0
+                ? [_runs[0] with { FinishedUtc = status.FinishedUtc, Repeats = _runs[0].Repeats + 1 }, .. _runs.Skip(1)]
                 : [ToRun(status), .. _runs.Take(MaxRuns - 1)];
+            _last = _runs[0];
             Save();
             return !isRepeat;
         }

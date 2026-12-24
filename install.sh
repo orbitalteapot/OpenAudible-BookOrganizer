@@ -29,6 +29,9 @@ installer=$releases/latest/download/install.sh
 compose_marker='# OpenAudible Book Organizer, written by its install.sh.'
 label=com.openaudible.bookorganizer.server
 
+# In the program's folder while an installation is not finished, so that running this again goes on with it.
+unfinished=.unfinished
+
 usage() {
     cat << 'USAGE'
 Installs, updates or removes the OpenAudible Book Organizer. Run it again to update.
@@ -285,6 +288,13 @@ home_paths() {
     config=$HOME/.config/book-organizer
     unit=$HOME/.config/systemd/user/book-organizer.service
     agent=$HOME/Library/LaunchAgents/$label.plist
+
+    # Where "systemctl --user" finds the systemd of this user. sudo and cron leave it out, and "su" may
+    # leave the one of somebody else.
+    runtime=/run/user/$(id -u)
+    if [ -d "$runtime" ] && [ ! -w "${XDG_RUNTIME_DIR:-/run/user/nobody}" ]; then
+        export XDG_RUNTIME_DIR="$runtime"
+    fi
 }
 
 # The version of the program in $1, or nothing.
@@ -486,7 +496,7 @@ install_in_home() {
 
     if [ "$old_version" != "$new_version" ]; then
         put_in_place
-    elif [ -z "$service" ]; then
+    elif [ -z "$service" ] && { [ ! -e "$lib/$unfinished" ] || ! has_service; }; then
         # Leaves the service alone, which may be in the middle of a sort.
         say "Version $new_version is already installed. Nothing to do."
         return 0
@@ -502,7 +512,12 @@ install_in_home() {
         fi
     fi
 
-    if [ "$service" = yes ]; then
+    if [ "$service" = yes ] && has_service && [ "$system" = Linux ] && [ ! -d "$runtime" ]; then
+        # Nobody is signed in, as in a cron job at night, so the service does not run either.
+        say "The background service starts with it when you sign in."
+    elif [ "$service" = yes ]; then
+        can_run_service || ! has_service ||
+            die "It is installed, but the background service there is cannot be reached, and may still run the version before it. Sign in as $(id -un) and run this again, or restart the computer."
         can_run_service || die "It is installed, but there is no systemd for your user here to run it in the background. Start it with: book-organizer serve --data \"$data\""
         set_up_service
     else
@@ -513,6 +528,8 @@ install_in_home() {
         say "Start it with:  book-organizer serve --data \"$data\""
         say "then open http://127.0.0.1:5123. \"book-organizer help\" lists the other commands."
     fi
+    # With --no-service, the one there is may still run the version before it.
+    if [ "$service" = yes ] || ! has_service; then rm -f -- "$lib/$unfinished"; fi
 
     case ":$PATH:" in
         *":$HOME/.local/bin:"*) ;;
@@ -553,6 +570,8 @@ put_in_place() {
         [ -f "$lib/book-organizer" ] || die "$lib is there already and is not ours. Move it away first."
         mv -- "$lib" "$staging/old"
     fi
+    # Until the service runs the new version as well.
+    : > "$unpacked/$unfinished"
     if ! mv -- "$unpacked" "$lib"; then
         [ ! -e "$staging/old" ] || mv -- "$staging/old" "$lib"
         die "Could not write to $lib. The version that was there is back."
@@ -1001,6 +1020,7 @@ find_installed() {
 }
 
 uninstall() {
+    system=$(uname -s)
     find_installed
     case $found in
         '') die "Nothing to remove was found${dir:+ in $dir}." ;;
@@ -1014,10 +1034,15 @@ uninstall() {
 }
 
 uninstall_from_home() {
+    unreached=
     if [ -f "$unit" ]; then
-        systemctl --user disable --now book-organizer.service || true
-        rm -f -- "$unit"
-        systemctl --user daemon-reload || true
+        if can_run_service; then
+            systemctl --user disable --now book-organizer.service || true
+        elif [ -d "$runtime" ]; then
+            unreached=yes
+        fi
+        rm -f -- "$unit" "$(dirname "$unit")/default.target.wants/book-organizer.service"
+        if can_run_service; then systemctl --user daemon-reload || true; fi
     fi
     if [ -f "$agent" ]; then
         launchctl bootout "gui/$(id -u)/$label" 2> /dev/null || true
@@ -1027,6 +1052,9 @@ uninstall_from_home() {
     if [ "$(readlink "$link" 2> /dev/null || true)" = "$lib/book-organizer" ]; then rm -f -- "$link"; fi
     if [ -f "$lib/book-organizer" ]; then rm -rf -- "$lib"; fi
     say "Removed the program."
+    if [ -n "$unreached" ]; then
+        warn "The background service could not be reached to stop it. If the web page still opens, restart the computer."
+    fi
 
     if [ "$delete_settings" = yes ]; then
         delete_settings "$data"

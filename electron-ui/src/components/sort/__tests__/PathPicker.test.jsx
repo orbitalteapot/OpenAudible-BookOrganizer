@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, browseFolder } from '../../../api';
 import { CSV_FIELD, PATH_FIELDS } from '../../../paths';
@@ -54,6 +54,25 @@ describe('the folder picker in a browser', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(browseFolder).mockImplementation(browse);
+  });
+
+  it('takes the path of an export for that file, also when the list leaves it out', async () => {
+    for (const path of ['/books/books.csv', '/books/hidden.json']) {
+      vi.mocked(browseFolder).mockImplementation((request) =>
+        request.path === path ? Promise.reject(new ApiError(`This is a file, not a folder: ${path}`, { status: 400 })) : browse(request)
+      );
+      const { dialog, onAnswer } = await openPicker({ field: CSV_FIELD, currentPath: '' });
+      fireEvent.change(dialog.getByRole('textbox', { name: 'Folder' }), { target: { value: path } });
+      fireEvent.click(dialog.getByRole('button', { name: 'Open' }));
+      await waitFor(() => expect(folderShown(dialog)).toBe('/books'));
+      expect(dialog.queryByRole('alert')).toBeNull();
+      const file = dialog.getByRole('button', { name: path.slice(7) });
+      expect(file.getAttribute('aria-pressed')).toBe('true');
+      expect(document.activeElement).toBe(file);
+      fireEvent.click(dialog.getByRole('button', { name: 'Use this file' }));
+      await waitFor(() => expect(onAnswer).toHaveBeenCalledWith(path));
+      cleanup();
+    }
   });
 
   it('opens at the folder in use, goes into another and uses it', async () => {

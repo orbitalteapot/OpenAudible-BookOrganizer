@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { healthCheck } from '../../../api';
 import { BACK_POLL_MS } from '../../../hooks/useRetryWhenBack';
-import BookCover from '../BookCover';
+import BookCover, { lookForCoversAgain } from '../BookCover';
 
 vi.mock('../../../api', async (original) => (await import('../../../test/mockApi')).mockApi(original));
 
@@ -62,6 +62,26 @@ describe('BookCover', () => {
     // The export was read again, which may well have found it.
     again.rerender(<BookCover book={{ ...missing, coverUrl: '/api/books/cover?index=2&v=b' }} />);
     expect(picture(again.container)).toBeTruthy();
+  });
+
+  it('asks again for the missing pictures once there is another source folder, and keeps the others', async () => {
+    const [first, second, third] = [21, 22, 23].map((index) => book({ coverUrl: `/api/books/cover?index=${index}&v=a` }));
+    const covers = [first, second, third].map((each) => render(<BookCover book={each} />));
+    await act(async () => fireEvent.error(picture(covers[0].container)));
+    fireEvent.load(picture(covers[1].container));
+    const shown = picture(covers[1].container);
+    const asked = picture(covers[2].container);
+    expect(picture(covers[0].container)).toBeNull();
+
+    act(() => lookForCoversAgain());
+    expect(picture(covers[0].container)).toBeTruthy();
+    expect(picture(covers[1].container)).toBe(shown);
+    expect(shown.className).toContain('opacity-100');
+    expect(picture(covers[2].container)).toBe(asked);
+
+    // Still not there, which is remembered again.
+    await act(async () => fireEvent.error(picture(covers[0].container)));
+    expect(picture(render(<BookCover book={first} />).container)).toBeNull();
   });
 
   it('asks again for a picture it could not get because the organizer was away', async () => {
