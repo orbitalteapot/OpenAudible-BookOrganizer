@@ -92,7 +92,7 @@ async function closes(app) {
 async function start() {
   const child = spawn(program, [`--remote-debugging-port=${PORT}`, ...appOptions], { stdio: 'inherit' });
   const page = await until('the window to open', async () => {
-    assert.equal(child.exitCode, null, 'The app stopped while starting');
+    assert.equal(child.exitCode ?? child.signalCode, null, 'The app stopped while starting');
     const targets = await fetch(`http://127.0.0.1:${PORT}/json/list`).then((r) => r.json(), () => []);
     return targets.find((target) => target.type === 'page');
   });
@@ -155,7 +155,7 @@ async function until(what, check) {
 }
 
 function exitOf(child) {
-  if (child.exitCode !== null) return child.exitCode;
+  if ((child.exitCode ?? child.signalCode) !== null) return child.exitCode ?? child.signalCode;
   return new Promise((resolve, reject) => {
     child.once('exit', (code, signal) => resolve(code ?? signal));
     child.once('error', reject);

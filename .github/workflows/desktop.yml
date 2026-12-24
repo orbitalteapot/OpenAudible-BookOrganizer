@@ -78,8 +78,10 @@ jobs:
         shell: bash
         working-directory: electron-ui
         env:
-          # The builds are not code-signed.
+          # Without a certificate there is nothing to look for, and nothing to keep from a pull request. The
+          # Mac app is signed "ad hoc" (mac.identity in package.json), which names nobody but seals its files.
           CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_FOR_PULL_REQUEST: true
         run: |
           npm run "publish:backend:${{ matrix.backend }}"
           npm run build
@@ -128,9 +130,10 @@ jobs:
           cp -R "$mounted/OpenAudible Book Organizer.app" /Applications/
           hdiutil detach "$mounted"
           app="/Applications/OpenAudible Book Organizer.app"
-          # Unsigned is one thing; a broken signature makes macOS call the app damaged, with no way to open it.
-          codesign --display --verbose=2 "$app"
+          # Signed by nobody is one thing: people can allow that. With a broken signature, macOS calls the app
+          # damaged and offers no way to open it.
           codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute --verbose=2 "$app" || true
           node scripts/smoke-test-desktop.js "$app/Contents/MacOS/OpenAudible Book Organizer" --screenshots looks
 
       - name: Install the deb, use it and remove it
@@ -146,10 +149,12 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum node scripts/smoke-test-desktop.js "$(echo "$PWD"/electron-ui/release/*.AppImage)"
 
-      # GitHub has no machines of this family.
+      # GitHub has no machines of this family. Fedora lets every user make the sandbox a browser needs; the
+      # Ubuntu around the container does not, until told to.
       - name: Install the rpm and use it
         if: runner.os == 'Linux'
         run: |
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
           docker run --rm --privileged --shm-size 1g --volume "$PWD:/repo:ro" --workdir /repo fedora:latest sh -euxc '
             dnf install --assumeyes nodejs xorg-x11-server-Xvfb /repo/electron-ui/release/*.rpm
             useradd --create-home somebody

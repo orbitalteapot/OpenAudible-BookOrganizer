@@ -275,6 +275,12 @@ public class CommandLineTests
     [InlineData("http://bücher.example:5123")]
     public void Any_other_address_is_left_to_the_web_server(string urls)
     {
+        if (OperatingSystem.IsWindows() && urls.Contains("unix:"))
+        {
+            // Such a path is no path there.
+            return;
+        }
+
         Assert.Null(BookOrganizerServer.AddressProblem(urls));
     }
 

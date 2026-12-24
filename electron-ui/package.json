@@ -167,6 +167,8 @@
         }
       ],
       "category": "public.app-category.utilities",
+      "identity": "-",
+      "hardenedRuntime": false,
       "extraResources": [
         {
           "from": "backend-bin/osx-${arch}",
