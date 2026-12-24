@@ -43,9 +43,14 @@ public class SortServiceTests
         // service hands down is the only thing that decides whether this book is replaced.
         var (original, edited) = TempWorkspace.SameSizeEditedPair();
 
-        workspace.WriteSourceFile("the-hobbit.m4b", edited);
-        var destination = workspace.WriteDestinationFile(Path.Combine("Tolkien", "The Hobbit", "The Hobbit.m4b"), original);
+        workspace.WriteSourceFile("the-hobbit.m4b", original);
+        var destination = Path.Combine(workspace.Destination, "Tolkien", "The Hobbit", "The Hobbit.m4b");
         using var backend = TestBackend.LockedTo(workspace, workspace.WriteCsv("The Hobbit,Tolkien,the-hobbit"));
+
+        // Sorted once, so that the copy is known to be the book's: nothing else is ever replaced.
+        Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var firstRun));
+        Assert.Equal(1, (await firstRun).Counts.New);
+        workspace.WriteSourceFile("the-hobbit.m4b", edited);
 
         Assert.True(backend.Sort.TryStartSort(
             RunTrigger.Manual, new SortOptions { ComparisonMode = FileComparisonMode.Quick }, out var quickRun));

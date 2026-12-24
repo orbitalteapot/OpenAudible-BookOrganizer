@@ -17,11 +17,13 @@ public sealed class NoDataLossPropertyCollection;
 
 /// <summary>
 /// Sorts thousands of random libraries, several times each, and checks after every run that no file
-/// already in the destination was lost or filed with another book (see FileSorter.FileOwnership):
+/// already in the destination was lost or filed with another book (see FileOwnership):
 /// <list type="bullet">
 /// <item>
 /// every content the destination held before a run is still somewhere in it afterwards, unless it was
-/// a book's own copy, recorded for it in the manifest, that the book's changed download replaced;
+/// a book's own copy, recorded for it in the manifest, that the book's changed download replaced. That
+/// goes for what a person changed most of all, before the run or in the middle of it, and also when the size
+/// and all the quick check reads stayed the same (see <see cref="IsPastTelling"/> for the one exception);
 /// </item>
 /// <item>
 /// a file that moved went to a folder the manifest records for the book whose content it is, never
@@ -49,11 +51,12 @@ public sealed class NoDataLossPropertyCollection;
 /// and leave the export, change title, author, series and number, gain or lose an ASIN or a PDF, are
 /// downloaded again with new content, change format, go missing or are left empty in the source; the
 /// folder layout changes, covers and details are turned on and off, and a person edits those or puts
-/// files of their own under their names; the manifest is deleted or damaged, and runs are cancelled part way. Half start from the loose layout
+/// files of their own under their names, or changes any file, before a run or while it is going; the manifest is deleted,
+/// damaged or one of version 3.1.4, and runs are cancelled part way. Half start from the loose layout
 /// the version on main left (see <see cref="WriteMainLayout"/>).
 ///
 /// Every file's content says whose it is ("audio|3|1|.m4b" is version 1 of book 3's audio), which is
-/// what makes "its own copy" checkable. Scenarios are generated from fixed seeds, and each sort runs one
+/// what makes "its own copy" checkable. Some are big enough to be changed between the quick check's samples. Scenarios are generated from fixed seeds, and each sort runs one
 /// book at a time, so a failure repeats exactly; a failing scenario is minimised before it is reported.
 ///
 /// Set OABO_PROPERTY_SCENARIOS (and OABO_PROPERTY_SEED, the first seed) to run more than the committed
@@ -69,7 +72,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     private const int ReportedPerGroup = 3;
 
     private static readonly string[] Authors = ["Ann Author", "ann author", "Bob Writer"];
-    private static readonly string[] Titles = ["Foo", "foo", "Foo 2", "Bar", "Saga", "Book 1", "Alpha"];
+    private static readonly string[] Titles = ["Foo", "foo", "Foo 2", "Bar", "Saga", "Book 1", "Alpha", "Vol. 1.5", "Vol. 15", "Foo: One", "Foo: Two"];
     private static readonly string[] SeriesNames = ["Saga", "The Saga Series", "saga", "Foo"];
     private static readonly string[] Sequences = ["1", "2"];
 
@@ -269,6 +272,10 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     /// <param name="AudioVersion">Which download of the audio the source holds; a new one has new content.</param>
     /// <param name="Pdf">Which download of the PDF the source holds, or null for none.</param>
     /// <param name="Cover">Which cover the source holds, or null for none.</param>
+    /// <param name="Reissue">
+    /// Null for a small file. Otherwise the audio is big enough for the quick check to pass over parts of it,
+    /// and this is which issue of one download it is: they differ only there.
+    /// </param>
     private sealed record BookState(
         int Id,
         bool Asin,
@@ -280,20 +287,31 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         int AudioVersion,
         SourceState Audio,
         int? Pdf,
-        int? Cover);
+        int? Cover,
+        int? Reissue);
+
+    /// <summary>A file changed by the person.</summary>
+    /// <param name="File">Which one, by its index in the destination.</param>
+    /// <param name="Hidden">Where the quick check does not look, when the file is big enough for that.</param>
+    /// <param name="AtReport">In the middle of the run, at this progress report, or before it when null.</param>
+    private sealed record Edit(int File, bool Hidden, int? AtReport);
 
     /// <summary>One sort: the export's rows in order (a book listed twice is a repeat), and what happens before and during it.</summary>
     /// <param name="CancelAtReport">Cancel the run at this progress report: 1 is the one made once planning is done.</param>
     /// <param name="UserFile">Put a file of the person's own in the destination folder with this index, before the run.</param>
     /// <param name="LoseRecord">The run's record never reaches the disk, as when the app is killed or the power goes: the one before it stays.</param>
+    /// <param name="OldRecord">The record is one of version 3.1.4, with no more than the size and sample of each file.</param>
+    /// <param name="Edit">Have the person change any file.</param>
     /// <param name="EditedCourtesyFile">Have the person change the cover or details file with this index, before the run.</param>
     private sealed record RunSpec(
         IReadOnlyList<BookState> Rows,
         bool DeleteManifest,
         bool DamageManifest,
+        bool OldRecord,
         int? CancelAtReport,
         int? UserFile,
         int? EditedCourtesyFile,
+        Edit? Edit,
         bool LoseRecord,
         FolderLayout Layout,
         bool Covers,
@@ -370,9 +388,11 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 rows,
                 DeleteManifest: run > 0 && Chance(random, 0.15),
                 DamageManifest: run > 0 && Chance(random, 0.04),
+                OldRecord: run > 0 && Chance(random, 0.15),
                 CancelAtReport: Chance(random, 0.2) ? random.Next(1, rows.Count + 2) : null,
                 UserFile: Chance(random, 0.1) ? random.Next(1000) : null,
                 EditedCourtesyFile: Chance(random, 0.1) ? random.Next(1000) : null,
+                Edit: Chance(random, 0.3) ? new Edit(random.Next(1000), Chance(random, 0.6), Chance(random, 0.6) ? random.Next(1, rows.Count + 2) : null) : null,
                 LoseRecord: Chance(random, 0.1),
                 Layout: layout,
                 Covers: Chance(random, 0.4),
@@ -397,7 +417,8 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             AudioVersion: 0,
             Audio: SourceState.Present,
             Pdf: Chance(random, 0.35) ? 0 : null,
-            Cover: Chance(random, 0.6) ? 0 : null);
+            Cover: Chance(random, 0.6) ? 0 : null,
+            Reissue: Chance(random, 0.4) ? 0 : null);
     }
 
     /// <summary>What can change about a book between two sorts.</summary>
@@ -435,6 +456,11 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         if (Chance(random, 0.15))
         {
             book = book with { AudioVersion = book.AudioVersion + 1 };
+        }
+
+        if (book.Reissue is { } issue && Chance(random, 0.08))
+        {
+            book = book with { Reissue = issue + 1 };
         }
 
         if (Chance(random, 0.04))
@@ -481,6 +507,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     {
         ASIN = book.Asin ? $"B{book.Id:D9}" : null,
         Title = book.Title,
+        ShortTitle = book.Title.Split(':')[0],
         Author = book.Author,
         Filename = $"src-{book.Id}",
         NarratedBy = $"narrator-{book.Id}",
@@ -492,7 +519,26 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
     // ----- Contents: every file says whose it is -------------------------------------------------
 
-    private static string AudioContent(BookState book) => $"audio|{book.Id}|{book.AudioVersion}|{book.Extension}";
+    /// <summary>How much the quick check reads in one go. Of a file of five such blocks it reads the first, the third and the last.</summary>
+    private const int Block = 4096;
+
+    private static string AudioContent(BookState book)
+    {
+        var content = $"audio|{book.Id}|{book.AudioVersion}|{book.Extension}";
+        return book.Reissue is { } issue ? $"{content}|".PadRight(Block, '.') + $"|issue {issue}".PadRight(4 * Block, '.') : content;
+    }
+
+    /// <summary><paramref name="content"/> as a person's edit leaves it: something else altogether, or changed in the fourth block of a big file.</summary>
+    private static string Edited(string content, Edit edit, string by)
+    {
+        return edit.Hidden && content.Length == 5 * Block
+            ? content[..(3 * Block)] + $"|{by}|".PadRight(Block, '.') + content[(4 * Block)..]
+            : by;
+    }
+
+    private static readonly Regex EditPattern = new(@"user\|edited\|[^|]+", RegexOptions.CultureInvariant);
+
+    private static bool IsEdited(string content) => EditPattern.IsMatch(content);
 
     private static string PdfContent(int id, int version) => $"pdf|{id}|{version}";
 
@@ -522,7 +568,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         var parts = content.Split('|');
         return parts[0] switch
         {
-            "audio" when parts.Length == 4 => new Owner(int.Parse(parts[1]), FileKind.Audio, parts[3]),
+            "audio" when parts.Length >= 4 => new Owner(int.Parse(parts[1]), FileKind.Audio, parts[3]),
             "pdf" when parts.Length == 3 => new Owner(int.Parse(parts[1]), FileKind.Pdf, ".pdf"),
             "cover" when parts.Length == 3 => new Owner(int.Parse(parts[1]), FileKind.Cover, ".jpg"),
             _ => null
@@ -535,6 +581,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         return parts[0] switch
         {
             "audio" when parts.Length == 4 => $"book {parts[1]} audio v{parts[2]}",
+            "audio" when parts.Length > 4 => $"book {parts[1]} audio v{parts[2]}, {parts[5].TrimEnd('.')}{(IsEdited(content) ? $", {EditPattern.Match(content).Value}" : "")}",
             "pdf" when parts.Length == 3 => $"book {parts[1]} pdf v{parts[2]}",
             "cover" when parts.Length == 3 => $"book {parts[1]} cover v{parts[2]}",
             _ when ContentOwner(content) is { } details => $"book {details.Id} details, {content.GetHashCode(StringComparison.Ordinal):x}",
@@ -704,11 +751,19 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         };
     }
 
+    /// <summary>What a person's change of a file in the middle of a run made of it.</summary>
+    private sealed record EditMade(string Path, string Was, string Now);
+
     /// <summary>What the destination and the record were before and after one run, and what the run was given.</summary>
+    /// <param name="Before">What was there before the run, and once the person changed a file in the middle of it, that.</param>
+    /// <param name="Written">When each file of <paramref name="Before"/> was last written.</param>
+    /// <param name="EditMade">What the person changed in the middle of the run, or null.</param>
     private sealed record RunFacts(
         string Destination,
         Dictionary<string, string> Before,
+        Dictionary<string, DateTime> Written,
         Dictionary<string, string> After,
+        EditMade? EditMade,
         LibraryManifest RecordBefore,
         Dictionary<string, HashSet<int>> FolderOwnersAfter,
         Dictionary<int, Downloads> Downloads,
@@ -745,7 +800,13 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 EditCourtesyFile(destination, edited, index);
             }
 
+            if (run.Edit is { AtReport: null } early)
+            {
+                EditFile(destination, early, $"user|edited|{index}");
+            }
+
             var before = Snapshot(destination);
+            var written = before.Keys.ToDictionary(path => path, path => File.GetLastWriteTimeUtc(Path.Combine(destination, path)), PathComparer);
             var recordBefore = LibraryManifest.Load(destination);
             var savedRecord = ReadRecord(destination);
             var books = run.Rows.Select(ToRow).ToList();
@@ -758,6 +819,11 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             }
 
             using var cancellation = new CancellationTokenSource();
+            EditMade? editMade = null;
+            var progress = new CancelAtReport(run.CancelAtReport, cancellation)
+            {
+                AtReport = report => editMade ??= run.Edit is { } late && late.AtReport == report ? EditFile(destination, late, $"user|edited|{index}, midway") : null
+            };
             SortSummary? summary = null;
             Exception? failure = null;
             try
@@ -767,7 +833,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                     destination,
                     books,
                     run.Options,
-                    new CancelAtReport(run.CancelAtReport, cancellation),
+                    progress,
                     cancellation.Token);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -779,7 +845,13 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 failure = ex;
             }
 
-            var facts = new RunFacts(destination, before, Snapshot(destination), recordBefore, FolderOwners(destination), downloads, preview, summary);
+            if (editMade is not null)
+            {
+                before[editMade.Path] = editMade.Now;
+                written[editMade.Path] = DateTime.MaxValue;
+            }
+
+            var facts = new RunFacts(destination, before, written, Snapshot(destination), editMade, recordBefore, FolderOwners(destination), downloads, preview, summary);
             stats?.Add(facts);
 
             var violation = failure is not null
@@ -861,7 +933,14 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             DeleteKeptRecords(destination);
             File.WriteAllText(manifest, "{ \"format\": \"openaudible-organizer-manifest\", \"books\": ");
         }
+        else if (run.OldRecord && File.Exists(manifest))
+        {
+            File.WriteAllText(manifest, NewerPartsPattern.Replace(File.ReadAllText(manifest), string.Empty));
+        }
     }
+
+    /// <summary>What version 3.1.4 did not write about a file.</summary>
+    private static readonly Regex NewerPartsPattern = new(@"\s*,\s*""(hash|written)"": ""[^""]*""", RegexOptions.CultureInvariant);
 
     /// <summary>A sort keeps a damaged record aside under a name with the time in it, which must be free for the next.</summary>
     private static void DeleteKeptRecords(string destination)
@@ -916,6 +995,24 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         {
             File.WriteAllText(files[slot % files.Count], $"user|edited|{run}");
         }
+    }
+
+    /// <summary>Has the person change a file, some time after it was last written; null when there is none.</summary>
+    private static EditMade? EditFile(string destination, Edit edit, string by)
+    {
+        var files = Snapshot(destination).OrderBy(file => file.Key, StringComparer.Ordinal).ToList();
+        if (files.Count == 0)
+        {
+            return null;
+        }
+
+        var (relative, was) = files[edit.File % files.Count];
+        var path = Path.Combine(destination, relative);
+        var written = File.GetLastWriteTimeUtc(path);
+        var made = new EditMade(relative, was, Edited(was, edit, by));
+        File.WriteAllText(path, made.Now);
+        File.SetLastWriteTimeUtc(path, written.AddMinutes(1));
+        return made;
     }
 
     /// <summary>Everything in the destination, folders and the sort's own files too, with what it holds and when it was written.</summary>
@@ -993,14 +1090,17 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     private static bool IsInside(string path, string folder) =>
         path.StartsWith(folder + "/", PathSanitizer.PathComparison);
 
-    /// <summary>Cancels the run at the given progress report (counting from 1).</summary>
+    /// <summary>Cancels the run at the given progress report (counting from 1), and has something else done at each.</summary>
     private sealed class CancelAtReport(int? report, CancellationTokenSource cancellation) : IProgress<SortProgressInfo>
     {
         private int _reports;
 
+        public Action<int>? AtReport { get; init; }
+
         public void Report(SortProgressInfo value)
         {
-            if (++_reports == report)
+            AtReport?.Invoke(++_reports);
+            if (_reports == report)
             {
                 cancellation.Cancel();
             }
@@ -1048,7 +1148,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         var remaining = facts.After.Values.ToHashSet(StringComparer.Ordinal);
         foreach (var (path, content) in facts.Before.OrderBy(file => file.Key, StringComparer.Ordinal))
         {
-            if (!remaining.Contains(content) && !IsOwnCopyBeingUpdated(facts, path, content))
+            if (!remaining.Contains(content) && facts.EditMade?.Was != content && !IsOwnCopyBeingUpdated(facts, path, content))
             {
                 return $"\"{path}\" ({Label(content)}) is gone, and its content is nowhere in the destination.";
             }
@@ -1068,6 +1168,11 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             return false;
         }
 
+        if (IsEdited(content) && !IsPastTelling(facts, path))
+        {
+            return false;
+        }
+
         return facts.OwnersOf(content).Any(id =>
             facts.Downloads.TryGetValue(id, out var download) &&
             download.Of(kind.Kind) is { } current &&
@@ -1076,6 +1181,21 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             facts.RecordBefore.Books.Any(pair =>
                 KeyOwner(pair.Key) == id &&
                 pair.Value.Files.Any(name => PathComparer.Equals(Relative(facts.Destination, Path.Combine(pair.Value.Folder, name)), path))));
+    }
+
+    /// <summary>
+    /// Whether nothing the run was given could tell that a file, the same to the quick check as what went on record, was
+    /// changed since: there is no hash of it, nor a time it was written before the change. So it is in a library last
+    /// sorted by version 3.1.4, or when the changed file is what went on record, for a book found again by the
+    /// quick check once the record was lost. Refusing those would leave such libraries without any new download.
+    /// </summary>
+    private static bool IsPastTelling(RunFacts facts, string path)
+    {
+        var file = Path.Combine(facts.Destination, path);
+        return facts.RecordBefore.Books.Values
+            .Where(entry => PathComparer.Equals(entry.Folder, Path.GetDirectoryName(file)))
+            .Any(entry => entry.Stamps.TryGetValue(Path.GetFileName(file), out var stamp) && stamp.Hash is null &&
+                          (stamp.WrittenUtc is not { } recorded || FileComparison.SameTime(recorded, facts.Written[path])));
     }
 
     /// <summary>
@@ -1134,7 +1254,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         var folders = facts.After.Keys.Select(Parent).Where(folder => folder.Length > 0).Distinct(PathComparer).Order(StringComparer.Ordinal);
         foreach (var folder in folders)
         {
-            if (!HoldsBookFolders(facts.After, folder))
+            if (!HoldsBookFoldersAsPlanned(facts, folder))
             {
                 continue;
             }
@@ -1160,7 +1280,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         return facts.Summary is null
             ? null
             : facts.After
-                .Where(file => IsAudio(file.Key) && !(facts.Before.TryGetValue(file.Key, out var was) && was == file.Value) && HoldsBookFolders(facts.After, Parent(file.Key)))
+                .Where(file => IsAudio(file.Key) && !(facts.Before.TryGetValue(file.Key, out var was) && was == file.Value) && HoldsBookFoldersAsPlanned(facts, Parent(file.Key)))
                 .Select(file => $"\"{file.Key}\" ({Label(file.Value)}) was put in a folder that holds book folders.")
                 .Order(StringComparer.Ordinal)
                 .FirstOrDefault();
@@ -1196,7 +1316,8 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
     private static string? PreviewDiffers(RunFacts facts)
     {
-        if (facts.Summary is not { } summary)
+        // It could not foretell what the person was still to change.
+        if (facts.Summary is not { } summary || facts.EditMade is not null)
         {
             return null;
         }
@@ -1243,6 +1364,13 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     /// <summary>Whether a folder below <paramref name="folder"/> holds audio: a book's folder, or a series of them.</summary>
     private static bool HoldsBookFolders(Dictionary<string, string> files, string folder) =>
         files.Keys.Any(path => IsAudio(path) && IsInside(Parent(path), folder));
+
+    /// <summary>
+    /// As <see cref="HoldsBookFolders"/>, after the run, but for a file the person changed in the middle of it: that is left
+    /// where it is from then on, though the sort had planned to move it out of the way.
+    /// </summary>
+    private static bool HoldsBookFoldersAsPlanned(RunFacts facts, string folder) =>
+        facts.After.Keys.Any(path => IsAudio(path) && IsInside(Parent(path), folder) && !PathComparer.Equals(path, facts.EditMade?.Path));
 
     private static bool Unchanged(RunFacts facts, string folder)
     {
@@ -1322,6 +1450,25 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             if (run.DamageManifest)
             {
                 yield return WithRun(scenario, r, run with { DamageManifest = false });
+            }
+
+            if (run.OldRecord)
+            {
+                yield return WithRun(scenario, r, run with { OldRecord = false });
+            }
+
+            if (run.Edit is { } edit)
+            {
+                yield return WithRun(scenario, r, run with { Edit = null });
+                if (edit.AtReport is { } at)
+                {
+                    yield return WithRun(scenario, r, run with { Edit = edit with { AtReport = at > 1 ? at - 1 : null } });
+                }
+
+                if (edit.Hidden)
+                {
+                    yield return WithRun(scenario, r, run with { Edit = edit with { Hidden = false } });
+                }
             }
 
             if (run.CancelAtReport is { } report)
@@ -1417,6 +1564,8 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         book => book with { Asin = false },
         book => book with { Audio = SourceState.Present },
         book => book with { Extension = ".m4b" },
+        book => book with { Reissue = null },
+        book => book with { Reissue = book.Reissue is { } issue ? Math.Max(0, issue - 1) : null },
         book => book with { AudioVersion = Math.Max(0, book.AudioVersion - 1) },
         book => book with { Pdf = book.Pdf is { } pdf ? Math.Max(0, pdf - 1) : null },
         book => book with { Author = Authors[0] },
@@ -1493,6 +1642,17 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 notes.Add("its record never saved");
             }
 
+            if (run.OldRecord)
+            {
+                notes.Add("manifest as version 3.1.4 wrote it");
+            }
+
+            if (run.Edit is { } edit)
+            {
+                notes.Add($"file #{edit.File} changed by the person{(edit.Hidden ? " where the quick check does not look" : "")}" +
+                          (edit.AtReport is { } at ? $" at progress report {at}" : " before it"));
+            }
+
             if (run.EditedCourtesyFile is { } edited)
             {
                 notes.Add($"cover or details file #{edited} changed by the person");
@@ -1521,7 +1681,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         {
             SourceState.Missing => "audio missing from the source",
             SourceState.Empty => "audio 0 bytes in the source",
-            _ => $"audio v{book.AudioVersion}"
+            _ => $"audio v{book.AudioVersion}{(book.Reissue is { } issue ? $", big, issue {issue}" : "")}"
         };
         return $"book {book.Id}: \"{book.Title}\" by {book.Author}{series}{(book.Asin ? ", ASIN" : ", no ASIN")}, " +
                $"{audio} {book.Extension}{(book.Pdf is { } pdf ? $", pdf v{pdf}" : string.Empty)}{(book.Cover is { } cover ? $", cover v{cover}" : string.Empty)}";
@@ -1578,6 +1738,8 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         private long _failed;
         private long _ownCopiesUpdated;
         private long _filesMoved;
+        private long _hiddenEdits;
+        private long _hiddenEditsPastTelling;
 
         public void Add(RunFacts facts)
         {
@@ -1596,6 +1758,12 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 Interlocked.Add(ref _failed, summary.Counts.Failed);
             }
 
+            // Where only looking harder than the quick check does saves the person's work.
+            var hidden = facts.Before.Where(file => IsEdited(file.Value) && ContentOwner(file.Value) is { Kind: FileKind.Audio } owner &&
+                facts.Downloads.TryGetValue(owner.Id, out var download) && download.Audio is not null).ToList();
+            Interlocked.Add(ref _hiddenEdits, hidden.Count);
+            Interlocked.Add(ref _hiddenEditsPastTelling, hidden.Count(file => !facts.After.ContainsValue(file.Value)));
+
             var remaining = facts.After.Values.ToHashSet(StringComparer.Ordinal);
             Interlocked.Add(ref _ownCopiesUpdated, facts.Before.Count(file => !remaining.Contains(file.Value)));
             Interlocked.Add(ref _filesMoved, facts.Before.Count(file =>
@@ -1605,6 +1773,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
         public override string ToString() =>
             $"{_runs} runs ({_cancelled} cancelled); books new {_new}, updated {_updated}, moved {_moved}, up to date {_upToDate}, " +
-            $"not found {_notFound}, failed {_failed}; own copies replaced by a new download {_ownCopiesUpdated}, files moved {_filesMoved}";
+            $"not found {_notFound}, failed {_failed}; own copies replaced by a new download {_ownCopiesUpdated}, files moved {_filesMoved}, " +
+            $"books with an edit the quick check misses {_hiddenEdits}, replaced as nothing could tell {_hiddenEditsPastTelling}";
     }
 }

@@ -20,8 +20,16 @@ public static class BookNaming
     private static readonly string[] KnownNonAuthorSegments =
         ["the great courses", "crystal lake publishing", "crystal lake audio"];
 
-    private static readonly Regex SequenceValueRegex =
-        new(@"(?<value>\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?)", RegexOptions.Compiled);
+    /// <summary>
+    /// A number, and what makes it a half one or a range. ".5" is one half, but the dot of "Vol.5" is only a dot. "1 - 3" and
+    /// "1\u20133" are omnibus editions like "1-3", unless it is "1 - 2nd edition". "1,5" is how much of Europe writes 1.5, but
+    /// "1,2" is as likely books 1 and 2, so a comma only counts before a lone 5, and "4,5" is left alone.
+    /// </summary>
+    private static readonly Regex SequenceValueRegex = new(
+        @"(?<=^|[\s#])[.,](?<fraction>\d+)" +
+        @"|(?!4,5)(?<first>\d+),(?<fraction>5)(?![\d.,])" +
+        @"|(?<first>\d+(?:\.\d+)?)(?:-(?<last>\d+(?:\.\d+)?)|\s*[-\u2013\u2014]\s*(?<last>\d+(?:\.\d+)?)(?!\p{L}|\d|\.\d))?",
+        RegexOptions.Compiled);
 
     public const string UnknownAuthor = "Unknown";
     public const string UnknownTitle = "Unknown";
@@ -48,7 +56,7 @@ public static class BookNaming
     /// The folders a book is filed in below the destination, outermost first, in <paramref name="layout"/>:
     /// its author's, its series' when the layout has series folders and the book is in one, and its own.
     /// The names before a sort looks at the disk: it keeps to a folder already there that means the same,
-    /// and tells same-named books apart with " (2)".
+    /// and tells same-named books apart with " (2)", or by their full titles where only the short ones are the same.
     /// </summary>
     public static IReadOnlyList<string> FolderNames(BookSortPlan plan, FolderLayout layout)
     {
@@ -147,22 +155,23 @@ public static class BookNaming
         return authorSegments.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    /// <summary>Extracts the numeric part of a series sequence ("Book 3", "3.5", "2-3").</summary>
+    /// <summary>
+    /// Extracts the numeric part of a series sequence ("Book 3", "3.5", "2-3"), from the text as the export has it: made safe
+    /// for a folder name first, ".5" would have lost its dot and be book 5.
+    /// </summary>
     public static string? ResolveSeriesSequence(string? rawSequence)
     {
-        var sanitized = PathSanitizer.SanitizeSegment(rawSequence);
-        if (sanitized is null)
+        var match = SequenceValueRegex.Match(rawSequence?.Trim() ?? string.Empty);
+        if (!match.Success)
         {
             return null;
         }
 
-        if (sanitized.StartsWith("Book ", StringComparison.OrdinalIgnoreCase))
-        {
-            sanitized = sanitized[5..].Trim();
-        }
-
-        var match = SequenceValueRegex.Match(sanitized);
-        return match.Success ? match.Groups["value"].Value : null;
+        var (first, fraction, last) = (match.Groups["first"].Value, match.Groups["fraction"], match.Groups["last"]);
+        var number = fraction.Success ? $"{(first.Length == 0 ? "0" : first)}.{fraction.Value}"
+            : last.Success ? $"{first}-{last.Value}"
+            : first;
+        return PathSanitizer.SanitizeSegment(number);
     }
 
     /// <summary>

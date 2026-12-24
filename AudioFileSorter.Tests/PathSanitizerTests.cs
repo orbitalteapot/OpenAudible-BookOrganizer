@@ -140,6 +140,27 @@ public class PathSanitizerTests
         Assert.Equal(PathSanitizer.NormalizeSeriesKey(first), PathSanitizer.NormalizeSeriesKey(second));
     }
 
+    [Theory]
+    [InlineData("Slime, Vol. 1.5", "Slime, Vol. 15")]
+    [InlineData("9-11", "911")]
+    [InlineData("9\u201311", "911")]
+    public void Keys_keep_the_mark_between_two_digits(string first, string second)
+    {
+        Assert.NotEqual(PathSanitizer.NormalizeComparisonKey(first), PathSanitizer.NormalizeComparisonKey(second));
+        Assert.NotEqual(PathSanitizer.NormalizeSeriesKey(first), PathSanitizer.NormalizeSeriesKey(second));
+    }
+
+    [Theory]
+    [InlineData("20,000 Leagues", "20000 Leagues")]
+    [InlineData("9-11", "9\u201311")]
+    [InlineData("Vol. 1", "Vol 1")]
+    [InlineData("Book 1 - 1984.", "Book 1 1984")]
+    public void Keys_still_ignore_every_other_mark(string first, string second)
+    {
+        Assert.Equal(PathSanitizer.NormalizeComparisonKey(first), PathSanitizer.NormalizeComparisonKey(second));
+        Assert.Equal(PathSanitizer.NormalizeSeriesKey(first), PathSanitizer.NormalizeSeriesKey(second));
+    }
+
     [Fact]
     public void NormalizeSeriesKey_keeps_distinct_series_distinct()
     {

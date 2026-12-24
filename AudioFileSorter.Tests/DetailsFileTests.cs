@@ -10,6 +10,24 @@ public class DetailsFileTests
     private static readonly XNamespace Opf = "http://www.idpf.org/2007/opf";
 
     [Fact]
+    public async Task A_name_XML_cannot_hold_does_not_stop_the_sort()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("\uffffx.m4b", "a-book");
+        workspace.WriteSourceFile("good.m4b", "good-book");
+
+        var summary = await new FileSorter().SortAudioFiles(
+            workspace.Source, workspace.Destination,
+            [TempWorkspace.Book(title: null, filename: "\uffffx"), TempWorkspace.Book("Good", filename: "good")],
+            new SortOptions { WriteDetails = true });
+
+        Assert.Equal(SortCounts.Empty with { New = 2 }, summary.Counts);
+        var titles = Directory.GetFiles(workspace.Destination, "*.opf", SearchOption.AllDirectories)
+            .Select(file => XDocument.Parse(File.ReadAllText(file)).Descendants(Dc + "title").Single().Value);
+        Assert.Equal(["Good", "x"], titles.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void Everything_the_export_says_is_in_it()
     {
         var text = Encoding.UTF8.GetString(DetailsFile.Build(new OpenAudible

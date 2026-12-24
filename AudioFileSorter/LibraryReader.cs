@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using AudioFileSorter.Model;
@@ -87,9 +88,13 @@ public static class LibraryReader
             throw new FileNotFoundException($"The library export was not found: {path}", path);
         }
 
-        return await StartsLikeJsonAsync(path, cancellationToken)
-            ? ReadJson(await File.ReadAllTextAsync(path, cancellationToken), cancellationToken)
-            : await new CsvParser().ParseAsync(path, cancellationToken);
+        if (!await StartsLikeJsonAsync(path, cancellationToken))
+        {
+            return await new CsvParser().ParseAsync(path, cancellationToken);
+        }
+
+        var (encoding, warning) = await ExportEncoding.DetectAsync(path, cancellationToken);
+        return ReadJson(await File.ReadAllTextAsync(path, encoding, cancellationToken), warning, cancellationToken);
     }
 
     private static async Task<bool> StartsLikeJsonAsync(string path, CancellationToken cancellationToken)
@@ -107,16 +112,16 @@ public static class LibraryReader
         return false;
     }
 
-    private static CsvParseResult ReadJson(string json, CancellationToken cancellationToken)
+    private static CsvParseResult ReadJson(string json, string? encodingWarning, CancellationToken cancellationToken)
     {
         try
         {
             using var document = JsonDocument.Parse(json, JsonOptions);
-            return ReadBooks(FindBooks(document.RootElement), cancellationToken);
+            return ReadBooks(FindBooks(document.RootElement), encodingWarning, cancellationToken);
         }
         catch (JsonException ex)
         {
-            throw new InvalidDataException($"The JSON file could not be read: {ex.Message}", ex);
+            throw new InvalidDataException("The JSON file is damaged or not complete. Export the book list from OpenAudible again.", ex);
         }
     }
 
@@ -142,10 +147,10 @@ public static class LibraryReader
         "This file does not look like an OpenAudible export: it holds no list of books with a title, author, " +
         "file name or ASIN. Export your library from OpenAudible with File > Export and try again.");
 
-    private static CsvParseResult ReadBooks(JsonElement list, CancellationToken cancellationToken)
+    private static CsvParseResult ReadBooks(JsonElement list, string? encodingWarning, CancellationToken cancellationToken)
     {
         var books = new List<OpenAudible>();
-        var warnings = new List<string>();
+        var warnings = new[] { encodingWarning }.OfType<string>().ToList();
         var position = 0;
         foreach (var element in list.EnumerateArray())
         {
@@ -209,7 +214,8 @@ public static class LibraryReader
             case JsonValueKind.String:
                 return string.IsNullOrWhiteSpace(value.GetString()) ? null : value.GetString()!.Trim();
             case JsonValueKind.Number:
-                return value.GetRawText();
+                // A tool that rewrites an export may make "1" a 1.0, which would be "Book 1.0".
+                return value.TryGetDecimal(out var number) ? number.ToString("0.############################", CultureInfo.InvariantCulture) : value.GetRawText();
             case JsonValueKind.True:
                 return "true";
             case JsonValueKind.Array:

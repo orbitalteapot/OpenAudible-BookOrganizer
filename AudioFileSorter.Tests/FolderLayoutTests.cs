@@ -280,6 +280,83 @@ public class FolderLayoutTests
         ];
     }
 
+    [Theory]
+    [InlineData(FolderLayout.SeriesTitle, "An Author/Slime/")]
+    [InlineData(FolderLayout.AuthorTitle, "An Author/")]
+    public async Task A_half_volume_is_not_filed_as_a_second_copy_of_another(FolderLayout layout, string parent)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("15.m4b", "volume 15");
+        workspace.WriteSourceFile("1.5.m4b", "volume 1.5");
+        var books = new[]
+        {
+            TempWorkspace.Book("Vol. 15", filename: "15", seriesName: "Slime", seriesSequence: "15", asin: "15"),
+            TempWorkspace.Book("Vol. 1.5", filename: "1.5", seriesName: "Slime", seriesSequence: "1.5", asin: "1-5")
+        };
+
+        // As an earlier version filed the second.
+        var (was, wanted) = ($"{parent}Vol. 15 (2)", $"{parent}Vol. 1.5");
+        workspace.WriteDestinationFile($"{was}/Vol. 1.5.m4b", "volume 1.5");
+        var record = LibraryManifest.Load(workspace.Destination);
+        record.Set("1-5", new ManifestEntry(Path.Combine(workspace.Destination, was), ["Vol. 1.5.m4b"], "Vol. 1.5"));
+        record.Save();
+
+        Assert.Equal(SortCounts.Empty with { New = 1, Moved = 1 }, (await Sort(workspace, layout, books)).Counts);
+        Assert.Equal([$"{wanted}/Vol. 1.5.m4b", $"{parent}Vol. 15/Vol. 15.m4b"], workspace.DestinationFiles());
+        Assert.Equal(SortCounts.Empty with { UpToDate = 2 }, (await Sort(workspace, layout, books)).Counts);
+    }
+
+    [Theory]
+    [InlineData(FolderLayout.BookNumber, true, "An Author/Star Wars/Book 1/Star Wars.m4b", "An Author/Star Wars/Book 2/Star Wars.m4b")]
+    [InlineData(FolderLayout.SeriesTitle, true, "An Author/Star Wars/Star Wars Thrawn/Star Wars Thrawn.m4b", "An Author/Star Wars/Star Wars Treason/Star Wars Treason.m4b")]
+    [InlineData(FolderLayout.AuthorTitle, true, "An Author/Star Wars Thrawn/Star Wars Thrawn.m4b", "An Author/Star Wars Treason/Star Wars Treason.m4b")]
+    [InlineData(FolderLayout.BookNumber, false, "An Author/Star Wars Thrawn/Star Wars Thrawn.m4b", "An Author/Star Wars Treason/Star Wars Treason.m4b")]
+    public async Task Books_that_share_a_short_title_go_by_their_full_ones(FolderLayout layout, bool isSeries, string thrawnFile, string treasonFile)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("thrawn.m4b", "thrawn");
+        workspace.WriteSourceFile("treason.m4b", "treason");
+        OpenAudible Book(string name, string number) => TempWorkspace.Book(
+            $"Star Wars: {name}", filename: name.ToLowerInvariant(), shortTitle: "Star Wars",
+            seriesName: isSeries ? "Star Wars" : null, seriesSequence: isSeries ? number : null, asin: name);
+        var (thrawn, treason) = (Book("Thrawn", "1"), Book("Treason", "2"));
+
+        // Alone it keeps its short title; the second book bought, it is renamed once and never again.
+        await Sort(workspace, layout, thrawn);
+        var summary = await Sort(workspace, layout, thrawn, treason);
+        Assert.Equal([thrawnFile, treasonFile], workspace.DestinationFiles());
+        Assert.Equal(0, summary.ProblemCount);
+
+        // Whichever comes first, and whether or not its download is still there.
+        File.Delete(Path.Combine(workspace.Source, "treason.m4b"));
+        Assert.Equal(SortCounts.Empty with { UpToDate = 1, NotFound = 1 }, (await Sort(workspace, layout, treason, thrawn)).Counts);
+        Assert.Equal([thrawnFile, treasonFile], workspace.DestinationFiles());
+    }
+
+    [Fact]
+    public async Task Changing_the_layout_finds_books_named_by_their_other_title_without_the_record()
+    {
+        using var workspace = new TempWorkspace();
+        var books = Enumerable.Range(1, 3).Select(number =>
+        {
+            workspace.WriteSourceFile($"{number}.m4b", $"book-{number}");
+            return TempWorkspace.Book(
+                $"Star Wars: Part {number}", filename: $"{number}", shortTitle: "Star Wars", seriesName: "Thrawn", seriesSequence: $"{number}", asin: $"{number}");
+        }).ToArray();
+        await Sort(workspace, FolderLayout.BookNumber, books);
+        var original = workspace.DestinationFiles();
+
+        foreach (var layout in new[] { FolderLayout.SeriesTitle, FolderLayout.AuthorTitle, FolderLayout.BookNumber })
+        {
+            File.Delete(Path.Combine(workspace.Destination, LibraryManifest.FileName));
+            var summary = await Sort(workspace, layout, books);
+            Assert.Equal(SortCounts.Empty with { Moved = 3 }, summary.Counts);
+            Assert.Equal(0, summary.ProblemCount);
+        }
+
+        Assert.Equal(original, workspace.DestinationFiles());
+    }
+
     private static Task<SortSummary> Sort(TempWorkspace workspace, FolderLayout layout, params OpenAudible[] books)
     {
         return new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books, new SortOptions { Layout = layout });

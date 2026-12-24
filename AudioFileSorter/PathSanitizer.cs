@@ -107,7 +107,7 @@ public static class PathSanitizer
 
     /// <summary>
     /// Key used to decide whether two author (or file) names refer to the same thing, so that
-    /// "J.K. Rowling", "JK Rowling" and "J K Rowling" all land in one folder.
+    /// "J.K. Rowling", "JK Rowling" and "J K Rowling" all land in one folder, but "Vol. 1.5" not in that of "Vol. 15".
     /// </summary>
     public static string NormalizeComparisonKey(string? value)
     {
@@ -116,7 +116,7 @@ public static class PathSanitizer
             return string.Empty;
         }
 
-        return new string(FoldForComparison(value).Where(char.IsLetterOrDigit).ToArray());
+        return LettersAndDigits(FoldForComparison(value));
     }
 
     /// <summary>
@@ -150,7 +150,7 @@ public static class PathSanitizer
             }
         }
 
-        return new string(normalized.Where(char.IsLetterOrDigit).ToArray());
+        return LettersAndDigits(normalized);
     }
 
     /// <summary>
@@ -159,19 +159,43 @@ public static class PathSanitizer
     /// or ext4) give the same key. Otherwise the combining accent is dropped as "not a letter",
     /// the two never match, and an existing file or folder is copied again beside itself.
     /// </summary>
-    private static string FoldForComparison(string value)
+    private static string FoldForComparison(string value) => Composed(value.Trim()).ToLowerInvariant();
+
+    /// <summary><paramref name="value"/> with every accent composed with its letter, however it was written.</summary>
+    internal static string Composed(string value)
     {
-        var trimmed = value.Trim();
         try
         {
-            trimmed = trimmed.Normalize(NormalizationForm.FormC);
+            return value.Normalize(NormalizationForm.FormC);
         }
         catch (ArgumentException)
         {
             // A lone surrogate cannot be normalised; compare the name as it is rather than fail the sort.
+            return value;
+        }
+    }
+
+    /// <summary>
+    /// The letters and digits of <paramref name="value"/>, and a dot or a dash directly between two digits: it is no mere
+    /// punctuation there, "Vol. 1.5" is not "Vol. 15". A comma is, as "20,000 Leagues" is "20000 Leagues".
+    /// </summary>
+    private static string LettersAndDigits(string value)
+    {
+        var key = new StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (char.IsLetterOrDigit(value[i]))
+            {
+                key.Append(value[i]);
+            }
+            else if (value[i] is '.' or '-' or '\u2013' or '\u2014' &&
+                     i > 0 && char.IsDigit(value[i - 1]) && i + 1 < value.Length && char.IsDigit(value[i + 1]))
+            {
+                key.Append(value[i] == '.' ? '.' : '-');
+            }
         }
 
-        return trimmed.ToLowerInvariant();
+        return key.ToString();
     }
 
     /// <summary>

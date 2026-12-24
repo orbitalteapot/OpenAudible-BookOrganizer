@@ -140,6 +140,10 @@ changed one, so it is best to change tags before the book is sorted, or in a cop
 A small change in the middle of a file can go unseen by **Quick**. The file then stays as it is, also when a new
 download arrives. That book then counts as **Failed**, with a message that names your file.
 
+Version 3 kept less of a record. In a library it sorted, such a small change may not be noticed, and a new download then
+replaces the file. If you changed files there, run your first sort with **Verify contents**. It reads every book, finds
+the ones you changed, and leaves them alone.
+
 **A PDF, cover or details file you changed** is left as it is.
 
 **If you move or rename a book in the library,** the next sort does not find it in its folder, and copies it again. Yours

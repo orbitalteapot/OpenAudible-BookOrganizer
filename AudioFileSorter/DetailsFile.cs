@@ -59,7 +59,7 @@ public static class DetailsFile
             xml.WriteAttributeString("xmlns", "dc", null, DublinCoreNamespace);
             xml.WriteAttributeString("xmlns", "opf", null, PackageNamespace);
 
-            Write(xml, "title", Clean(book.Title) ?? Clean(book.ShortTitle) ?? naming.FileStem);
+            Write(xml, "title", Clean(book.Title) ?? Clean(book.ShortTitle) ?? Clean(naming.FileStem) ?? BookNaming.UnknownTitle);
             foreach (var author in People(string.Join(", ", BookNaming.SplitAuthors(Clean(book.Author) ?? string.Empty))))
             {
                 Write(xml, "creator", author, ("role", "aut"));

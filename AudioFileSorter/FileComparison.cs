@@ -59,7 +59,7 @@ internal static class FileComparison
 
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (IsFileSystemError(ex))
         {
             return false; // Assume the files differ: a copy is retried, and an old file is not taken for the book.
         }
@@ -67,21 +67,23 @@ internal static class FileComparison
 
     /// <summary>
     /// What <see cref="AreSameQuick"/> compares of one file, to keep and compare with later: its size and a
-    /// hash of the same sampled chunks. Two files with equal stamps are the same to <see cref="AreSameQuick"/>.
-    /// Null when the file is not there or cannot be read right now.
+    /// hash of the same sampled chunks, and when it was last written. Two files of the same size and sample are
+    /// the same to <see cref="AreSameQuick"/>. Null when the file is not there or cannot be read right now.
     ///
     /// A details file (see <see cref="DetailsFile"/>) is hashed whole. It is small, and it is text a person may
     /// well edit: a word changed for one as long, between the chunks, would otherwise be lost to the next sort.
     /// </summary>
-    internal static ContentStamp? Stamp(string filePath)
+    /// <param name="storedAs">The name the file is to have, when it does not have it yet.</param>
+    internal static ContentStamp? Stamp(string filePath, string? storedAs = null)
     {
         try
         {
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, SampleSize);
             var length = stream.Length;
-            if (string.Equals(Path.GetExtension(filePath), DetailsFile.Extension, StringComparison.OrdinalIgnoreCase))
+            var written = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
+            if (IsDetailsFile(storedAs ?? filePath))
             {
-                return new ContentStamp(length, Convert.ToHexStringLower(SHA256.HashData(stream)));
+                return new ContentStamp(length, Convert.ToHexStringLower(SHA256.HashData(stream))) { WrittenUtc = written };
             }
 
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -93,12 +95,46 @@ internal static class FileComparison
                 hash.AppendData(buffer, 0, read);
             }
 
-            return new ContentStamp(length, Convert.ToHexStringLower(hash.GetHashAndReset()));
+            return new ContentStamp(length, Convert.ToHexStringLower(hash.GetHashAndReset())) { WrittenUtc = written };
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (IsFileSystemError(ex))
         {
             return null; // Proves nothing, so a file on record is not taken for the book's.
         }
+    }
+
+    /// <summary>Whether the sample in a file's stamp is a hash of all it holds, so there is nothing more to ask.</summary>
+    internal static bool IsSampledWhole(string filePath, long size) => size <= SampleSize || IsDetailsFile(filePath);
+
+    private static bool IsDetailsFile(string filePath) =>
+        string.Equals(Path.GetExtension(filePath), DetailsFile.Extension, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A hash of everything the file holds (see <see cref="ContentStamp.Hash"/>), or null when it cannot be read right now.</summary>
+    internal static async Task<string?> HashAsync(string filePath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var stream = OpenWhole(filePath);
+            return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancellationToken));
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether two times a file was last written are the same, as far as a disk can tell. FAT and exFAT keep them to
+    /// two seconds, and FAT in local time, so the same file is hours off once the clocks change, or on a computer in
+    /// another time zone: by whole quarters of an hour, which an edit is only by a rare chance.
+    /// </summary>
+    internal static bool SameTime(DateTime first, DateTime second)
+    {
+        var tolerance = TimeSpan.FromSeconds(2);
+        var quarter = TimeSpan.FromMinutes(15);
+        var apart = (first - second).Duration();
+        var offQuarter = TimeSpan.FromTicks(apart.Ticks % quarter.Ticks);
+        return apart <= TimeSpan.FromHours(26) && (offQuarter <= tolerance || quarter - offQuarter <= tolerance);
     }
 
     /// <summary>
@@ -110,7 +146,14 @@ internal static class FileComparison
     /// directly: this is the only unbounded loop in a sort, and on a large library it is where a
     /// cancelled run would otherwise keep grinding.
     /// </summary>
-    internal static async Task<bool> AreIdenticalAsync(string filePath1, string filePath2, CancellationToken cancellationToken)
+    internal static async Task<bool> AreIdenticalAsync(string filePath1, string filePath2, CancellationToken cancellationToken) =>
+        await HashIfIdenticalAsync(filePath1, filePath2, cancellationToken) is not null;
+
+    /// <summary>
+    /// As <see cref="AreIdenticalAsync"/>, giving the hash of what both files hold (see <see cref="ContentStamp.Hash"/>), as
+    /// every byte passes by anyway, or null when they differ.
+    /// </summary>
+    internal static async Task<string?> HashIfIdenticalAsync(string filePath1, string filePath2, CancellationToken cancellationToken)
     {
         byte[]? buffer1 = null;
         byte[]? buffer2 = null;
@@ -122,23 +165,15 @@ internal static class FileComparison
 
             if (!fileInfo1.Exists || !fileInfo2.Exists || fileInfo1.Length != fileInfo2.Length)
             {
-                return false;
+                return null;
             }
 
-            if (fileInfo1.Length == 0)
-            {
-                return true;
-            }
-
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             buffer1 = ArrayPool<byte>.Shared.Rent(ComparisonBufferSize);
             buffer2 = ArrayPool<byte>.Shared.Rent(ComparisonBufferSize);
 
-            await using var stream1 = new FileStream(
-                filePath1, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, ComparisonBufferSize,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            await using var stream2 = new FileStream(
-                filePath2, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, ComparisonBufferSize,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using var stream1 = OpenWhole(filePath1);
+            await using var stream2 = OpenWhole(filePath2);
 
             while (true)
             {
@@ -156,27 +191,29 @@ internal static class FileComparison
                 {
                     // The lengths matched a moment ago, so one of the files is being written to
                     // right now. Treat it as different and copy again on this or the next run.
-                    return false;
+                    return null;
                 }
 
                 if (read1 == 0)
                 {
-                    return true;
+                    return Convert.ToHexStringLower(hash.GetHashAndReset());
                 }
 
                 if (!buffer1.AsSpan(0, read1).SequenceEqual(buffer2.AsSpan(0, read2)))
                 {
-                    return false;
+                    return null;
                 }
+
+                hash.AppendData(buffer1, 0, read1);
             }
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (IsFileSystemError(ex))
         {
-            return false; // Assume the files differ so the copy is retried.
+            return null; // Assume the files differ so the copy is retried.
         }
         finally
         {
@@ -200,11 +237,19 @@ internal static class FileComparison
             return new FileInfo(filePath) is { Exists: true } file && file.Length == content.Length &&
                    File.ReadAllBytes(filePath).AsSpan().SequenceEqual(content);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (IsFileSystemError(ex))
         {
             return false;
         }
     }
+
+    /// <summary>Opened to be read from start to end.</summary>
+    private static FileStream OpenWhole(string filePath) => new(
+        filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, ComparisonBufferSize,
+        FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+    private static bool IsFileSystemError(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 
     private static IEnumerable<long> GetSampleOffsets(long length)
     {

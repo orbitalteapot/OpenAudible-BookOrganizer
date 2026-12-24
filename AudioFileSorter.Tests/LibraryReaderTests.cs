@@ -119,7 +119,8 @@ public class LibraryReaderTests
     {
         var refused = await Assert.ThrowsAsync<InvalidDataException>(() => Read("""[{ "title": "x" """));
 
-        Assert.StartsWith("The JSON file could not be read: ", refused.Message);
+        Assert.Equal("The JSON file is damaged or not complete. Export the book list from OpenAudible again.", refused.Message);
+        Assert.NotNull(refused.InnerException);
     }
 
     [Fact]
@@ -155,6 +156,93 @@ public class LibraryReaderTests
         Assert.Equal(new DateTime(2020, 5, 1), book.PurchaseDate);
         Assert.Equal(DateTimeKind.Unspecified, book.PurchaseDate!.Value.Kind);
         Assert.Equal(new DateTime(2020, 5, 1), book.ReleaseDate);
+    }
+
+    [Theory]
+    [InlineData("1.0", "1")]
+    [InlineData("1.50", "1.5")]
+    [InlineData("10", "10")]
+    [InlineData("1e1", "10")]
+    [InlineData("1e99", "1e99")]
+    [InlineData("\"1.0\"", "1.0")]
+    public async Task A_number_is_read_without_the_zeros_a_tool_adds(string value, string expected)
+    {
+        var book = Assert.Single((await Read($$"""[{ "title": "x", "series_name": "Saga", "series_sequence": {{value}} }]""")).Books);
+
+        Assert.Equal(expected, book.SeriesSequence);
+    }
+
+    [Fact]
+    public async Task A_file_name_that_has_its_extension_already_is_found()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("Foo.m4b", "foo");
+        workspace.WriteSourceFile("Bar.m4b.m4b", "bar");
+        workspace.WriteSourceFile("Bar.m4b", "another book");
+        var books = (await Read("""[{ "title": "Foo", "author": "A", "asin": "1", "filename": "Foo.m4b" }, { "title": "Bar", "author": "A", "asin": "2", "filename": "Bar.m4b" }]""")).Books;
+
+        await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books);
+
+        Assert.Equal(["A/Bar/Bar.m4b", "A/Foo/Foo.m4b"], workspace.DestinationFiles());
+
+        // A file really called so still comes first.
+        Assert.Equal("bar", File.ReadAllText(Path.Combine(workspace.Destination, "A", "Bar", "Bar.m4b")));
+    }
+
+    /// <summary>JSON when <paramref name="isJson"/>, or the same export as CSV: both are decoded alike.</summary>
+    private static async Task<CsvParseResult> ReadEncoded(bool isJson, Encoding encoding, string title, string author, byte[]? extra = null)
+    {
+        using var workspace = new TempWorkspace();
+        var path = Path.Combine(workspace.Root, "library.export");
+        var text = isJson
+            ? $$"""[{ "title": "{{title}}", "author": "{{author}}", "publisher": "MARK" }]"""
+            : $"Title,Author,Publisher\n{title},{author},MARK\n";
+        var bytes = text.Split("MARK").Select(encoding.GetBytes).ToArray();
+        await File.WriteAllBytesAsync(path, [.. encoding.GetPreamble(), .. bytes[0], .. extra ?? [], .. bytes[1]]);
+        return await LibraryReader.ParseAsync(path, CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_export_saved_as_Windows_text_keeps_its_accents_and_says_so(bool isJson)
+    {
+        // The apostrophe is no letter in Latin-1, and with the letter before it looks like one of UTF-8's.
+        var windows = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+
+        var result = await ReadEncoded(isJson, windows, "Der Proze\u00df\u2019s", "J\u00fcrgen M\u00fcller");
+
+        var book = Assert.Single(result.Books);
+        Assert.Equal(("Der Proze\u00df\u2019s", "J\u00fcrgen M\u00fcller"), (book.Title, book.Author));
+        Assert.Contains("UTF-8", Assert.Single(result.Warnings));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task One_damaged_letter_does_not_cost_the_others_their_accents(bool isJson)
+    {
+        var result = await ReadEncoded(isJson, new UTF8Encoding(false), "Zo\u00eb \U0001F600", "J\u00fcrgen", extra: [0xFC]);
+
+        var book = Assert.Single(result.Books);
+        Assert.Equal(("Zo\u00eb \U0001F600", "J\u00fcrgen", "\uFFFD"), (book.Title, book.Author, book.Publisher));
+        Assert.Contains("damaged", Assert.Single(result.Warnings));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unicode_in_any_form_is_read_without_a_warning(bool isJson)
+    {
+        // Long enough that a letter is cut in two by any buffer it is read through.
+        var title = "x" + string.Concat(Enumerable.Repeat("\u00eb\U0001F600", 60_000));
+        foreach (var encoding in new Encoding[] { new UTF8Encoding(false), new UTF8Encoding(true), new UnicodeEncoding(false, true), new UnicodeEncoding(true, true) })
+        {
+            var result = await ReadEncoded(isJson, encoding, title, "J\u00fcrgen");
+
+            Assert.Equal(title, Assert.Single(result.Books).Title);
+            Assert.Empty(result.Warnings);
+        }
     }
 
     private static async Task<CsvParseResult> Read(string content)

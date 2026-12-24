@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using AudioFileSorter.Model;
 
 namespace AudioFileSorter.Tests;
@@ -412,6 +415,65 @@ public class LibraryManifestTests
         Assert.False(manifest.Set("root", new ManifestEntry(workspace.Destination, ["a-book.m4b"], "A Book")));
         Assert.False(manifest.Set("climbing", new ManifestEntry(Path.Combine(workspace.Destination, "Author"), ["../a-book.m4b"], "A Book")));
         Assert.Empty(manifest.Books);
+    }
+
+    [Theory]
+    [InlineData("Jose\u0301", "Jos\u00e9")]
+    [InlineData("Jos\u00e9", "Jose\u0301")]
+    public void A_name_is_known_again_when_the_disk_spells_its_accent_otherwise(string onDisk, string recorded)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteDestinationFile($"{onDisk}/{onDisk}/{onDisk}.m4b", "audio");
+        WriteManifest(workspace, ("b1", $"{onDisk}/{onDisk}", [$"{onDisk}.m4b"]));
+        var path = Path.Combine(workspace.Destination, LibraryManifest.FileName);
+        File.WriteAllText(path, JsonSerializer.Serialize(JsonNode.Parse(File.ReadAllText(path)
+            .Replace(JsonEncodedText.Encode(onDisk).Value, JsonEncodedText.Encode(recorded).Value, StringComparison.Ordinal))));
+
+        var entry = LibraryManifest.Load(workspace.Destination).Get("b1");
+
+        Assert.Equal(Path.Combine(workspace.Destination, onDisk, onDisk), entry?.Folder);
+        Assert.Equal([$"{onDisk}.m4b"], entry?.Files);
+    }
+
+    [Fact]
+    public void Two_folders_that_differ_only_in_how_an_accent_is_spelled_stay_two()
+    {
+        using var workspace = new TempWorkspace();
+        var (composed, decomposed) = ("Jos\u00e9", "Jose\u0301");
+        workspace.WriteDestinationFile($"{composed}/A.m4b", "one");
+        workspace.WriteDestinationFile($"{decomposed}/A.m4b", "other");
+        if (Directory.GetDirectories(workspace.Destination).Length == 1)
+        {
+            return; // To this disk they are one.
+        }
+
+        WriteManifest(workspace, ("b1", composed, ["A.m4b"]), ("b2", decomposed, ["A.m4b"]));
+
+        var manifest = LibraryManifest.Load(workspace.Destination);
+
+        Assert.Equal(Path.Combine(workspace.Destination, composed), manifest.Get("b1")?.Folder);
+        Assert.Equal(Path.Combine(workspace.Destination, decomposed), manifest.Get("b2")?.Folder);
+    }
+
+    [Fact]
+    public async Task A_sort_records_the_hash_of_what_it_copies_and_keeps_it()
+    {
+        using var workspace = new TempWorkspace();
+        var content = new string('x', 10_000);
+        workspace.WriteSourceFile("a-book.m4b", content);
+        var expected = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+
+        // The second sort only looks at the samples, and must not forget what the first one knew.
+        for (var sort = 0; sort < 2; sort++)
+        {
+            await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, [TempWorkspace.Book()]);
+            var record = JsonNode.Parse(File.ReadAllText(Path.Combine(workspace.Destination, LibraryManifest.FileName)))!;
+            var file = Assert.Single(Assert.Single(record["books"]!.AsObject()).Value!["files"]!.AsArray())!;
+
+            Assert.Equal(expected, (string?)file["hash"]);
+            Assert.Null(file["written"]);
+            Assert.Equal(1, (int)record["version"]!);
+        }
     }
 
     [Fact]

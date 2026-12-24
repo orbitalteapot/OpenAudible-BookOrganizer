@@ -249,6 +249,10 @@ public sealed class SortService : IHostedService
             {
                 _logger.LogError(ex, "Sort failed");
             }
+            else if (ex.InnerException is { } cause)
+            {
+                _logger.LogWarning("{Problem} ({Cause})", failure.Error, cause.Message);
+            }
 
             finish = status => status.Failed(failure, UtcNow());
         }

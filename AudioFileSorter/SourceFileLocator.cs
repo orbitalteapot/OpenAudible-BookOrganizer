@@ -131,6 +131,18 @@ public static class SourceFileLocator
                 }
             }
         }
+
+        // An export edited by hand or by another tool may name the file in full, "Foo.m4b".
+        if (IsAudioExtension(Path.GetExtension(book.Filename?.Trim())))
+        {
+            foreach (var candidate in ExpandSourceCandidates(book.Filename!, sourceRoot))
+            {
+                if (seen.Add(candidate))
+                {
+                    yield return candidate;
+                }
+            }
+        }
     }
 
     private static IEnumerable<string> GetPdfCandidates(OpenAudible book, string sourceRoot)

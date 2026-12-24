@@ -112,6 +112,10 @@ public static class ApiEndpoints
                         failure = new RunFailure(
                             $"Could not read the library export: {ex.Message}", RunErrors.CsvInvalid, RunErrors.CsvPathField);
                     }
+                    else if (ex.InnerException is { } cause)
+                    {
+                        logger.LogWarning("{Problem} ({Cause})", failure.Error, cause.Message);
+                    }
 
                     return Results.BadRequest(ErrorResponse.From(failure));
                 }

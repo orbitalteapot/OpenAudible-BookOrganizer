@@ -1,4 +1,7 @@
+using System.Buffers;
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using AudioFileSorter.Model;
 
 namespace AudioFileSorter;
 
@@ -18,6 +21,7 @@ internal abstract class DestinationFiles
     public long BytesWritten { get; protected set; }
 
     /// <exception cref="IOException">It cannot be created.</exception>
+    /// <exception cref="SortPathException">The destination is no longer the folder the sort began with.</exception>
     public abstract void CreateFolder(string folder);
 
     public abstract bool Exists(string file);
@@ -25,14 +29,24 @@ internal abstract class DestinationFiles
     /// <summary>Where on the disk what <paramref name="file"/> holds can be read, given that it <see cref="Exists"/>.</summary>
     public abstract string Readable(string file);
 
-    /// <summary>Renames within the destination. Never replaces a file.</summary>
-    public abstract void Move(string from, string to);
+    /// <summary>Moves a file within the destination. Never replaces one.</summary>
+    /// <param name="source">The book's file in the source folder that <paramref name="from"/> is a copy of, if any.</param>
+    /// <returns>
+    /// False when <paramref name="from"/> turned out to be <paramref name="source"/> itself, reached another way,
+    /// as through a second mount of the source folder. It is left where it was.
+    /// </returns>
+    public abstract Task<bool> MoveAsync(string from, string to, string? source, CancellationToken cancellationToken);
 
-    /// <summary>Copies a file of the source folder over <paramref name="destination"/>, or into its place.</summary>
-    public abstract Task CopyAsync(string source, string destination, CancellationToken cancellationToken);
+    /// <summary>Copies a file of the source folder into place.</summary>
+    /// <param name="mayReplace">
+    /// Asked once the copy is made, which can take minutes, whether the file at <paramref name="destination"/> is still the
+    /// one the sort may replace. Null when nothing was there.
+    /// </param>
+    /// <returns>What was written, or null when there is a file by now that may not be replaced: it is left alone.</returns>
+    public abstract Task<ContentStamp?> CopyAsync(string source, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken);
 
-    /// <summary>Writes <paramref name="content"/> over <paramref name="destination"/>, or into its place.</summary>
-    public abstract Task WriteAsync(byte[] content, string destination, CancellationToken cancellationToken);
+    /// <summary>Writes <paramref name="content"/> into place. Otherwise as <see cref="CopyAsync"/>.</summary>
+    public abstract Task<ContentStamp?> WriteAsync(byte[] content, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken);
 
     /// <summary>Whether a folder in <paramref name="folder"/>, other than <paramref name="except"/>, holds audio.</summary>
     public bool HoldsBookFolders(string folder, string? except)
@@ -44,21 +58,97 @@ internal abstract class DestinationFiles
 }
 
 /// <summary>Does it.</summary>
-internal sealed class LiveFiles : DestinationFiles
+/// <param name="manifest">The destination's record, on the disk since before the sort began.</param>
+internal sealed class LiveFiles(LibraryManifest manifest) : DestinationFiles
 {
     private const int CopyBufferSize = 81920;
     private const string PartialFileSuffix = ".oabo-partial";
 
-    public override void CreateFolder(string folder) => Directory.CreateDirectory(folder);
+    /// <summary>What Linux and macOS alike answer when asked to rename a file into another file system.</summary>
+    private const int CrossDeviceLink = 18;
+
+    /// <summary>Takes the bytes of a new file, in order.</summary>
+    private delegate ValueTask Append(ReadOnlyMemory<byte> bytes);
+
+    /// <summary>
+    /// Looks first that the destination is still the one the sort began with. A drive that goes in the middle of a
+    /// sort can leave the empty folder it was mounted on, and creating the book's folder there would sort
+    /// the rest of the library onto the system disk.
+    /// </summary>
+    public override void CreateFolder(string folder)
+    {
+        manifest.ThrowIfGoneFromDisk();
+        Directory.CreateDirectory(folder);
+    }
 
     public override bool Exists(string file) => File.Exists(file);
 
     public override string Readable(string file) => file;
 
-    public override void Move(string from, string to)
+    public override async Task<bool> MoveAsync(string from, string to, string? source, CancellationToken cancellationToken)
     {
-        File.Move(from, to, overwrite: false);
+        var hadSource = File.Exists(source);
+        await RenameOrMoveAcrossAsync(from, to, cancellationToken);
+        if (hadSource && !File.Exists(source))
+        {
+            // The same file under another name: moving it took it out of the source, which is only ever read.
+            await RenameOrMoveAcrossAsync(to, from, CancellationToken.None);
+            return false;
+        }
+
         LeftFolders.Add(Path.GetDirectoryName(Path.GetFullPath(from))!);
+        return true;
+    }
+
+    private static async Task RenameOrMoveAcrossAsync(string from, string to, CancellationToken cancellationToken)
+    {
+        if (!TryRename(from, to))
+        {
+            await MoveAcrossAsync(from, to, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Renames a file, and says false when it would have to go to another file system, as when an author's folder is a
+    /// mount of its own. <see cref="File.Move(string, string)"/> then copies straight to the final name, and a disk
+    /// that fills up part way, or an app that is killed, leaves half a book under it that passes for the book.
+    /// </summary>
+    private static bool TryRename(string from, string to)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // Windows deletes what a failed copy of its own has left.
+            File.Move(from, to, overwrite: false);
+            return true;
+        }
+
+        try
+        {
+            // It moves files too, and only ever renames.
+            Directory.Move(from, to);
+            return true;
+        }
+        catch (IOException ex) when (ex.HResult == CrossDeviceLink)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Copies the file as a book is copied, and deletes the original once the copy is safely in place.</summary>
+    private static async Task MoveAcrossAsync(string from, string to, CancellationToken cancellationToken)
+    {
+        var before = FileStamp(from);
+        var copied = await ReplaceAsync(
+            to, append => ReadAsync(from, append, "It changed while it was being moved.", cancellationToken), mayReplace: null, before.LastWriteUtc);
+        if (copied is null)
+        {
+            throw new IOException($"The file '{to}' already exists.");
+        }
+
+        if (FileStamp(from) == before)
+        {
+            File.Delete(from);
+        }
     }
 
     /// <summary>
@@ -66,31 +156,52 @@ internal sealed class LiveFiles : DestinationFiles
     /// while it changed is only part of a book, so it never replaces anything: the book is copied
     /// again on the next sort, once the file has settled.
     /// </summary>
-    public override Task CopyAsync(string source, string destination, CancellationToken cancellationToken)
+    public override async Task<ContentStamp?> CopyAsync(string source, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken)
     {
-        return ReplaceAsync(destination, async stream =>
-        {
-            var before = FileStamp(source);
-            await using (var sourceStream = new FileStream(
-                             source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, CopyBufferSize,
-                             FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                await sourceStream.CopyToAsync(stream, CopyBufferSize, cancellationToken);
-            }
+        const string changed = "The file in the source folder changed while it was being copied, as it does while OpenAudible " +
+                               "is still writing it. It is copied again on the next sort.";
 
-            await stream.FlushAsync(cancellationToken);
-            if (stream.Length != before.Length || FileStamp(source) != before)
-            {
-                throw new IOException(
-                    "The file in the source folder changed while it was being copied, as it does while OpenAudible " +
-                    "is still writing it. It is copied again on the next sort.");
-            }
-        }, cancellationToken);
+        return Counted(await ReplaceAsync(destination, append => ReadAsync(source, append, changed, cancellationToken), mayReplace));
     }
 
-    public override Task WriteAsync(byte[] content, string destination, CancellationToken cancellationToken)
+    public override async Task<ContentStamp?> WriteAsync(byte[] content, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken)
     {
-        return ReplaceAsync(destination, stream => stream.WriteAsync(content, cancellationToken).AsTask(), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Counted(await ReplaceAsync(destination, append => append(content).AsTask(), mayReplace));
+    }
+
+    private ContentStamp? Counted(ContentStamp? written)
+    {
+        BytesWritten += written?.Size ?? 0;
+        return written;
+    }
+
+    /// <exception cref="IOException">The file changed while it was read, with <paramref name="changedMessage"/>.</exception>
+    private static async Task ReadAsync(string file, Append append, string changedMessage, CancellationToken cancellationToken)
+    {
+        var before = FileStamp(file);
+        var length = 0L;
+        var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        try
+        {
+            await using var stream = new FileStream(
+                file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 0,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            while (await stream.ReadAsync(buffer, cancellationToken) is var read and > 0)
+            {
+                await append(buffer.AsMemory(0, read));
+                length += read;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        if (length != before.Length || FileStamp(file) != before)
+        {
+            throw new IOException(changedMessage);
+        }
     }
 
     /// <summary>
@@ -98,33 +209,88 @@ internal sealed class LiveFiles : DestinationFiles
     /// interrupted run (cancel, crash, full disk) can never leave a half written book behind that
     /// a later run would mistake for a complete one.
     /// </summary>
-    private async Task ReplaceAsync(string destination, Func<FileStream, Task> write, CancellationToken cancellationToken)
+    /// <param name="write">Appends what the file is to hold.</param>
+    /// <param name="lastWriteUtc">When the file is to have been last written, or null for now.</param>
+    /// <returns>What was written, or null when a file is there by now that may not be replaced.</returns>
+    private static async Task<ContentStamp?> ReplaceAsync(string destination, Func<Append, Task> write, Func<bool>? mayReplace, DateTime? lastWriteUtc = null)
     {
         var partialFile = destination + PartialFileSuffix;
 
         try
         {
-            long written;
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await using (var stream = new FileStream(
-                             partialFile, FileMode.Create, FileAccess.Write, FileShare.None, CopyBufferSize,
+                             partialFile, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 0,
                              FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                await write(stream);
+                await write(bytes =>
+                {
+                    hash.AppendData(bytes.Span);
+                    return stream.WriteAsync(bytes);
+                });
 
                 // On the disk before the rename replaces the old copy: without it, a power cut or an
                 // unplugged drive can leave an empty or truncated book where the good copy was on
                 // file systems that do not order the two (exFAT, NTFS-3g, XFS, many network shares).
                 stream.Flush(flushToDisk: true);
-                written = stream.Length;
             }
 
-            File.Move(partialFile, destination, overwrite: true);
-            BytesWritten += written;
+            if (lastWriteUtc is { } time)
+            {
+                TrySetLastWriteTime(partialFile, time);
+            }
+
+            // Before it gets the name a person may find it by: what it holds from then on may be theirs.
+            var written = FileComparison.Stamp(partialFile, storedAs: destination)
+                          ?? throw new IOException("The copy could not be read back.");
+            if (!TryPutInPlace(partialFile, destination, mayReplace))
+            {
+                TryDelete(partialFile);
+                return null;
+            }
+
+            return written with { Hash = Convert.ToHexStringLower(hash.GetHashAndReset()) };
         }
         catch
         {
             TryDelete(partialFile);
             throw;
+        }
+    }
+
+    private static void TrySetLastWriteTime(string file, DateTime timeUtc)
+    {
+        try
+        {
+            File.SetLastWriteTimeUtc(file, timeUtc);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Some network shares keep no time but their own, which is no reason to leave the book where it was.
+        }
+    }
+
+    /// <summary>
+    /// Whatever was found at <paramref name="destination"/> before, a person or another program may have put a file there,
+    /// or changed the one that was, in the minutes the copy took. So it only replaces the very file it was to
+    /// replace, and otherwise takes the place only when it is free.
+    /// </summary>
+    private static bool TryPutInPlace(string partialFile, string destination, Func<bool>? mayReplace)
+    {
+        if (mayReplace?.Invoke() == true)
+        {
+            File.Move(partialFile, destination, overwrite: true);
+            return true;
+        }
+
+        try
+        {
+            File.Move(partialFile, destination, overwrite: false);
+            return true;
+        }
+        catch (IOException) when (File.Exists(destination))
+        {
+            return false;
         }
     }
 
@@ -180,37 +346,40 @@ internal sealed class PreviewFiles(ConcurrentDictionary<string, bool> movedAway)
 
     public override string Readable(string file) => _arrived.GetValueOrDefault(file, file);
 
-    public override void Move(string from, string to)
+    public override Task<bool> MoveAsync(string from, string to, string? source, CancellationToken cancellationToken)
     {
         RefuseFolder(to);
         _arrived[to] = Readable(from);
         _arrived.Remove(from);
         movedAway[from] = true;
         LeftFolders.Add(Path.GetDirectoryName(Path.GetFullPath(from))!);
+        return Task.FromResult(true);
     }
 
-    public override Task CopyAsync(string source, string destination, CancellationToken cancellationToken)
+    public override Task<ContentStamp?> CopyAsync(string source, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         RefuseFolder(destination);
 
         // Opened, so a file that cannot be read shows up now and not when the sort gets to it.
-        using (var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 1))
-        {
-            BytesWritten += stream.Length;
-        }
-
+        using var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 1);
         _arrived[destination] = source;
-        return Task.CompletedTask;
+        return Written(stream.Length);
     }
 
-    public override Task WriteAsync(byte[] content, string destination, CancellationToken cancellationToken)
+    public override Task<ContentStamp?> WriteAsync(byte[] content, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         RefuseFolder(destination);
-        BytesWritten += content.Length;
         _arrived[destination] = destination;
-        return Task.CompletedTask;
+        return Written(content.Length);
+    }
+
+    /// <summary>Nothing is kept of a preview, so what the file would hold is not worked out.</summary>
+    private Task<ContentStamp?> Written(long size)
+    {
+        BytesWritten += size;
+        return Task.FromResult<ContentStamp?>(new ContentStamp(size, string.Empty));
     }
 
     private static void RefuseFolder(string file)

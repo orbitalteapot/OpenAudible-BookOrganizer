@@ -38,7 +38,8 @@ public class CsvParser
             throw new FileNotFoundException($"CSV file not found: {fullPath}", fullPath);
         }
 
-        var warnings = new List<string>();
+        var (encoding, encodingWarning) = await ExportEncoding.DetectAsync(fullPath, token);
+        var warnings = new[] { encodingWarning }.OfType<string>().ToList();
         var skippedRows = 0;
 
         var configuration = new CsvConfiguration(CultureInfo.InvariantCulture)
@@ -62,7 +63,7 @@ public class CsvParser
 
         // A UTF-8 BOM in front of the first header would otherwise turn "Title" into "﻿Title"
         // and silently drop the column.
-        using var reader = new StreamReader(fullPath, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), detectEncodingFromByteOrderMarks: true);
+        using var reader = new StreamReader(fullPath, encoding, detectEncodingFromByteOrderMarks: true);
         using var csv = new CsvReader(reader, configuration);
         csv.Context.RegisterClassMap<AudiobookMap>();
 
@@ -99,7 +100,7 @@ public class CsvParser
         }
         catch (CsvHelperException ex)
         {
-            throw new InvalidDataException($"The CSV file could not be read: {ex.Message}", ex);
+            throw new InvalidDataException("The CSV file is damaged or not complete. Export the book list from OpenAudible again.", ex);
         }
 
         return new CsvParseResult

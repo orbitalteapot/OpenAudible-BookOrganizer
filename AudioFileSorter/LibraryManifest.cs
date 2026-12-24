@@ -1,5 +1,8 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AudioFileSorter.Model;
 
 namespace AudioFileSorter;
@@ -45,7 +48,8 @@ public sealed class LibraryManifest
         WriteIndented = true,
 
         // Titles and folder names as they are rather than as \u escapes, for anyone who opens the file.
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
     /// <summary>What <see cref="IsPlainName"/> refuses in a name.</summary>
@@ -109,7 +113,8 @@ public sealed class LibraryManifest
             var stamp = entry.Stamps.TryGetValue(name, out var recorded) ? recorded : FileComparison.Stamp(Path.Combine(entry.Folder, name));
             if (stamp is { } known)
             {
-                stamps[name] = known;
+                var needsTime = known.Hash is null && !FileComparison.IsSampledWhole(name, known.Size);
+                stamps[name] = needsTime ? known : known with { WrittenUtc = null };
             }
         }
 
@@ -119,26 +124,86 @@ public sealed class LibraryManifest
 
     /// <summary>
     /// Whether <paramref name="path"/> is a file on record as the book's that still holds what it held
-    /// when it went on record: only then is it provably the book's own copy, which a sort may move or
-    /// replace. Checked when asked, not only when the record was read, and false whenever it cannot be
-    /// told, as for a file that cannot be read right now.
+    /// when it went on record, as far as the quick content check sees: enough to move it, which costs nobody
+    /// anything, but not to replace it (see <see cref="FileOwnership"/>). Checked when asked, not only
+    /// when the record was read, and false whenever it cannot be told, as for a file that cannot be read right now.
     /// </summary>
-    public bool IsRecorded(string bookId, string path)
+    public bool IsRecorded(string bookId, string path) => FileComparison.Stamp(path) is { } now && RecordedStamp(bookId, path, now) is not null;
+
+    /// <summary>
+    /// What <paramref name="path"/> held when it went on record as the book's, given that it still does (see
+    /// <see cref="IsRecorded"/>) by what it holds <paramref name="now"/>, or null. Recorded by a version that kept no more
+    /// than a sample, it gets the time it was last written, by which an edit made from now on shows.
+    /// </summary>
+    internal ContentStamp? RecordedStamp(string bookId, string path, ContentStamp now)
     {
         if (Get(bookId) is not { } entry)
         {
-            return false;
+            return null;
         }
 
         var fullPath = Path.GetFullPath(path);
         var name = entry.Files.FirstOrDefault(name =>
             string.Equals(Path.GetFullPath(Path.Combine(entry.Folder, name)), fullPath, PathSanitizer.PathComparison));
 
-        return name is not null && entry.Stamps.TryGetValue(name, out var stamp) && FileComparison.Stamp(fullPath) == stamp;
+        return name is not null && entry.Stamps.TryGetValue(name, out var recorded) && now.LooksLike(recorded)
+            ? recorded with { WrittenUtc = recorded.WrittenUtc ?? now.WrittenUtc }
+            : null;
+    }
+
+    /// <summary>
+    /// Whether the record is no longer in the destination, where <see cref="Save"/> put it before the first book
+    /// was sorted: the drive went, and left an empty folder in its place. A record written there would make
+    /// later automatic sorts take that folder for the library. Only when it is certain, not when the disk does not answer.
+    /// </summary>
+    internal bool IsGoneFromDisk()
+    {
+        try
+        {
+            File.GetAttributes(Path.Combine(Root, FileName));
+            return false;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <exception cref="SortPathException">See <see cref="IsGoneFromDisk"/>.</exception>
+    internal void ThrowIfGoneFromDisk()
+    {
+        if (IsGoneFromDisk())
+        {
+            throw new SortPathException(new SortPathProblem(
+                SortPathField.Destination,
+                SortPathProblemCode.DestinationUnmounted,
+                $"The sort was stopped, as the destination folder {Root} no longer holds the {FileName} file it had when the sort began. " +
+                "Is the drive still connected? The books sorted until then are on it, and the next sort finds them there."));
+        }
     }
 
     public bool Remove(string bookId) => _books.Remove(bookId);
 
+    /// <summary>
+    /// What files that stay in <paramref name="folder"/> are recorded under once the book known by <paramref name="bookId"/>
+    /// is, or is to be, in another: the folder is still given to no book, and no book finds them by its id.
+    /// </summary>
+    internal string IdOfLeftBehind(string bookId, string folder) =>
+        $"{bookId} left in {Path.GetRelativePath(Root, folder).Replace(Path.DirectorySeparatorChar, '/')}";
+
+    /// <summary>Records what is recorded for <paramref name="bookId"/> under another id, as another book turned out to go by that one. Returns the new id.</summary>
+    internal string SetAside(string bookId)
+    {
+        var entry = _books[bookId];
+        var id = IdOfLeftBehind(bookId, entry.Folder);
+        _books.Remove(bookId);
+        _books[id] = entry;
+        return id;
+    }
 
     /// <summary>
     /// Reads the manifest in <paramref name="destinationRoot"/>. Never throws for what the file holds:
@@ -166,11 +231,6 @@ public sealed class LibraryManifest
 
         var root = Path.GetFullPath(destinationRoot);
         var path = Path.Combine(root, FileName);
-        if (!File.Exists(path))
-        {
-            return new LibraryManifest(root, existed: false, problem: null);
-        }
-
         try
         {
             using var stream = File.OpenRead(path);
@@ -182,9 +242,10 @@ public sealed class LibraryManifest
 
             var manifest = new LibraryManifest(root, existed: true, problem: null);
             var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var disk = new DiskNames();
             foreach (var book in books.EnumerateObject())
             {
-                if (manifest.ReadEntry(book.Value) is { } entry && folders.Add(entry.Folder))
+                if (manifest.ReadEntry(book.Value, disk) is { } entry && folders.Add(entry.Folder))
                 {
                     manifest._books.TryAdd(book.Name, entry);
                 }
@@ -195,6 +256,10 @@ public sealed class LibraryManifest
         catch (JsonException)
         {
             return Rebuilt(root, path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new LibraryManifest(root, existed: false, problem: null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -231,7 +296,7 @@ public sealed class LibraryManifest
         foreach (var (bookId, entry) in _books)
         {
             var files = entry.Files.Select(name => entry.Stamps.TryGetValue(name, out var stamp)
-                ? (object)new { name, size = stamp.Size, sample = stamp.Sample }
+                ? (object)new { name, size = stamp.Size, sample = stamp.Sample, hash = stamp.Hash, written = stamp.WrittenUtc }
                 : new { name });
             books[bookId] = new { folder = RelativeFolder(entry.Folder), files, title = entry.Title };
         }
@@ -269,7 +334,7 @@ public sealed class LibraryManifest
     }
 
     /// <summary>One book's entry, or null when it is malformed, leads outside the destination, or its files are gone.</summary>
-    private ManifestEntry? ReadEntry(JsonElement element)
+    private ManifestEntry? ReadEntry(JsonElement element, DiskNames disk)
     {
         if (element.ValueKind != JsonValueKind.Object ||
             !element.TryGetProperty("folder", out var folderElement) || folderElement.ValueKind != JsonValueKind.String ||
@@ -278,7 +343,8 @@ public sealed class LibraryManifest
             return null;
         }
 
-        var folder = FullFolder(folderElement.GetString()!);
+        var relative = folderElement.GetString()!;
+        var folder = FullFolder(relative) is null ? null : disk.Spelled(Root, relative);
         if (folder is null || IsGone(folder))
         {
             return null;
@@ -286,14 +352,19 @@ public sealed class LibraryManifest
 
         // A folder that cannot be looked into right now (its permissions, or its parent's, a network
         // hiccup) is not a book the person deleted: it stays the book's, with the files on record.
-        var canLook = Directory.Exists(folder) && ListNames(folder) is not null;
+        var canLook = Directory.Exists(folder) && disk.In(folder) is not null;
         var files = new List<string>();
         var stamps = new Dictionary<string, ContentStamp>(StringComparer.Ordinal);
         foreach (var file in filesElement.EnumerateArray())
         {
             // A file on record with nothing to tell it by (a hand edit, an earlier build's record) proves nothing.
-            if (ReadFile(file) is not var (name, stamp) || !IsPlainName(name) || !IsInside(Path.Combine(folder, name)) ||
-                stamps.ContainsKey(name) || (canLook && !StillHolds(Path.Combine(folder, name), stamp)))
+            if (ReadFile(file) is not var (recordedName, stamp) || !IsPlainName(recordedName) || !IsInside(Path.Combine(folder, recordedName)))
+            {
+                continue;
+            }
+
+            var name = disk.NameIn(folder, recordedName);
+            if (stamps.ContainsKey(name) || (canLook && !StillHolds(Path.Combine(folder, name), stamp)))
             {
                 continue;
             }
@@ -316,8 +387,13 @@ public sealed class LibraryManifest
                file.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String &&
                file.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var length) && length >= 0 &&
                file.TryGetProperty("sample", out var sample) && sample.ValueKind == JsonValueKind.String && sample.GetString() is { Length: > 0 } hash
-            ? (name.GetString()!, new ContentStamp(length, hash))
+            ? (name.GetString()!, new ContentStamp(length, hash) { Hash = Text("hash"), WrittenUtc = Time(Text("written")) })
             : null;
+
+        string? Text(string property) => file.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        static DateTime? Time(string? text) =>
+            DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) ? time : null;
     }
 
     /// <summary>
@@ -333,7 +409,7 @@ public sealed class LibraryManifest
             return false;
         }
 
-        return FileComparison.Stamp(path) is not { } now || now == stamp;
+        return FileComparison.Stamp(path) is not { } now || now.LooksLike(stamp);
     }
 
     /// <summary>
@@ -418,5 +494,48 @@ public sealed class LibraryManifest
     private static bool IsPlainName(string name)
     {
         return !string.IsNullOrWhiteSpace(name) && name is not ("." or "..") && name.IndexOfAny(ForbiddenNameCharacters) < 0;
+    }
+
+    /// <summary>
+    /// The names on the disk, each folder listed at most once. Some disks do not give a name back as it was
+    /// written: the Mac's HFS+ keeps "José" with the accent apart from the letter, and opens the folder under
+    /// either spelling. The planner goes by the names the disk lists, so the record has to as well, or
+    /// one folder is two to it, the book has moved out of the one into the other, and its only copy is told
+    /// of as an old one left behind.
+    /// </summary>
+    private sealed class DiskNames
+    {
+        private readonly Dictionary<string, string[]?> _listings = new(StringComparer.Ordinal);
+
+        /// <summary>The names in <paramref name="folder"/>, or null when it cannot be listed right now.</summary>
+        public string[]? In(string folder)
+        {
+            if (!_listings.TryGetValue(folder, out var names))
+            {
+                _listings[folder] = names = ListNames(folder);
+            }
+
+            return names;
+        }
+
+        /// <summary>The full path of <paramref name="relative"/>, "Author/Series/Book 1", with each name in it as the disk lists it.</summary>
+        public string Spelled(string root, string relative) =>
+            relative.Split('/').Aggregate(root, (parent, name) => Path.Combine(parent, NameIn(parent, name)));
+
+        /// <summary>
+        /// The one name in <paramref name="folder"/> that is <paramref name="name"/> with its accents composed otherwise. A
+        /// name listed exactly so comes first: to most disks the two are different files, maybe two books'.
+        /// </summary>
+        public string NameIn(string folder, string name)
+        {
+            if (Ascii.IsValid(name) || In(folder) is not { } names || names.Contains(name, StringComparer.Ordinal))
+            {
+                return name;
+            }
+
+            var composed = PathSanitizer.Composed(name);
+            var alike = names.Where(listed => PathSanitizer.Composed(listed) == composed).ToList();
+            return alike.Count == 1 ? alike[0] : name;
+        }
     }
 }

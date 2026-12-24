@@ -555,17 +555,41 @@ public class FileSorterTests
     }
 
     [Fact]
-    public async Task Sort_updates_a_moved_loose_book_that_only_the_full_check_finds_changed()
+    public async Task Sort_leaves_a_loose_book_alone_that_only_the_full_check_finds_changed()
     {
+        // An old download of the book, or the person's own edit of it: nothing on record tells which, and the
+        // quick check, which takes the two for one, must not be what gets the only copy replaced.
         using var workspace = new TempWorkspace();
         var (original, edited) = TempWorkspace.SameSizeEditedPair();
         workspace.WriteSourceFile("a-book.m4b", edited);
-        workspace.WriteDestinationFile(Path.Combine("An Author", "A Book.m4b"), original);
+        var loose = workspace.WriteDestinationFile(Path.Combine("An Author", "A Book.m4b"), original);
 
         var summary = await new FileSorter().SortAudioFiles(
             workspace.Source,
             workspace.Destination,
             [TempWorkspace.Book()],
+            SortOptions.Default with { ComparisonMode = FileComparisonMode.Full });
+
+        Assert.Equal(["An Author/A Book.m4b", "An Author/A Book/A Book.m4b"], workspace.DestinationFiles());
+        Assert.Equal(original, File.ReadAllText(loose));
+        Assert.Equal(edited, File.ReadAllText(Path.Combine(workspace.Destination, "An Author", "A Book", "A Book.m4b")));
+        Assert.Equal(SortCounts.Empty with { New = 1 }, summary.Counts);
+        Assert.Contains(loose, Assert.Single(summary.Problems).Message);
+    }
+
+    [Fact]
+    public async Task Sort_updates_a_moved_book_of_its_own_that_only_the_full_check_finds_changed()
+    {
+        using var workspace = new TempWorkspace();
+        var (original, edited) = TempWorkspace.SameSizeEditedPair();
+        workspace.WriteSourceFile("a-book.m4b", original);
+        await Sort(workspace, TempWorkspace.Book(title: "Old Title", asin: "B1"));
+        workspace.WriteSourceFile("a-book.m4b", edited);
+
+        var summary = await new FileSorter().SortAudioFiles(
+            workspace.Source,
+            workspace.Destination,
+            [TempWorkspace.Book(asin: "B1")],
             SortOptions.Default with { ComparisonMode = FileComparisonMode.Full });
 
         Assert.Equal(["An Author/A Book/A Book.m4b"], workspace.DestinationFiles());
