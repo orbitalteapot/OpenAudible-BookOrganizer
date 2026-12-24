@@ -164,7 +164,7 @@ jobs:
             useradd --create-home somebody
             runuser --user somebody -- xvfb-run --auto-servernum node scripts/smoke-test-desktop.js openaudible-book-organizer
             # As in an update, the script of the package that goes runs after that of the one that comes.
-            rpm --upgrade --replacepkgs /repo/electron-ui/release/*.rpm
+            dnf reinstall --assumeyes /repo/electron-ui/release/*.rpm
             command -v openaudible-book-organizer
             rpm --erase openaudible-book-organizer
             if command -v openaudible-book-organizer; then exit 1; fi'
