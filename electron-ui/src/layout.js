@@ -64,9 +64,50 @@ export function bookAuthors({ author }) {
   );
 }
 
+/**
+ * The rule of the backend's BookNaming (SequenceValueRegex), where a digit is one of any script. `(?<!\d…)` is
+ * only for going on through a list: no comma between two numbers of "1,2,5" is a decimal one.
+ */
+const SEQUENCE_NUMBER = new RegExp(
+  [
+    String.raw`(?<=^|[\s#])(?<!\d\s*)[.,](\d+)`,
+    String.raw`(?<!\d[\s.,]*)(?!4,5)(\d+),(5)(?![\d.,])`,
+    String.raw`(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?)|\s*[-\u2013\u2014]\s*(\d+(?:\.\d+)?)(?!\p{L}|\d|\.\d))?`,
+  ]
+    .join('|')
+    .replaceAll(String.raw`\d`, String.raw`\p{Nd}`),
+  'gu'
+);
+
+/** What stands between the numbers of a list: "1, 2 and 3". */
+const LIST_SEPARATOR = /^\s*(?:[,;&+]|[,;]?\s*(?:and|und|et|y|e))\s*$/i;
+
+/**
+ * The number or range a sequence starts with and those it lists after it, as `{ first, last }`; `last` is null
+ * for a single number. A number after anything else is not one of the book's: "1 of 5", "1 - 22nd edition".
+ */
+export function sequenceNumbers(sequence) {
+  const text = String(sequence ?? '').trim();
+  const numbers = [];
+  let end = 0;
+  for (const match of text.matchAll(SEQUENCE_NUMBER)) {
+    const [found, fraction, whole, half, first, last, spacedLast] = match;
+    const after = match.index + found.length;
+    const isListed = LIST_SEPARATOR.test(text.slice(end, match.index)) && !/^\p{L}/u.test(text.slice(after));
+    if (numbers.length > 0 && !isListed) break;
+    numbers.push({
+      first: fraction ? `0.${fraction}` : whole ? `${whole}.${half}` : first,
+      last: last ?? spacedLast ?? null,
+    });
+    end = after;
+  }
+  return numbers;
+}
+
 /** The number a book is filed under ("3", "2.5", "1-3"), or null when its sequence has none. */
 export function seriesNumber(sequence) {
-  return /\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?/.exec(String(sequence ?? ''))?.[0] ?? null;
+  const [number] = sequenceNumbers(sequence);
+  return number ? [number.first, number.last].filter(Boolean).join('-') : null;
 }
 
 /** What the book's file and, outside the numbered layouts, its folder are called. */

@@ -686,6 +686,21 @@ public class ApiEndpointTests
         {
             Assert.Equal("picture", await client.GetStringAsync($"/api/books/cover?{address}"));
         }
+
+        // The same goes for which books are downloaded.
+        foreach (var (query, reading, inSource) in new[]
+                 {
+                     ($"?v={token}", token, new[] { true, false }),
+                     ($"?v={newToken}", newToken, [false, true]),
+                     ("", newToken, [false, true])
+                 })
+        {
+            files = await client.GetFromJsonAsync<JsonElement>($"/api/books/files{query}");
+            Assert.Equal(inSource, files.GetProperty("inSource").EnumerateArray().Select(found => found.GetBoolean()));
+            Assert.Equal(reading, files.GetProperty("coverToken").GetString());
+        }
+
+        await ExpectStatus(await client.GetAsync("/api/books/files?v=old"), HttpStatusCode.NotFound);
     }
 
     [Fact]

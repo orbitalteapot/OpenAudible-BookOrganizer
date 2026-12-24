@@ -4,7 +4,7 @@ import { ApiError, browseFolder, getBookFiles, getRunStatus, getSettings, health
 import { IDLE_POLL_MS, LOST_CONTACT_MS } from '../../../hooks/useRunStatus';
 import { BACK_POLL_MS } from '../../../hooks/useRetryWhenBack';
 import { unreachableMessage } from '../../../mode';
-import { idleStatus, libraryResponse, settingsResponse } from '../../../test/fixtures';
+import { filesResponse, idleStatus, libraryResponse, settingsResponse } from '../../../test/fixtures';
 import { renderApp } from '../../../test/renderApp';
 
 vi.mock('../../../api', async (original) => (await import('../../../test/mockApi')).mockApi(original));
@@ -29,10 +29,14 @@ const BOOKS = [
   { title: "Abaddon's Gate", author: 'James S. A. Corey', seriesName: 'The Expanse', seriesSequence: '3', duration: '19:42:00', language: 'english', genre: 'Science Fiction' },
   { title: 'Emma', author: 'Jane Austen', narratedBy: 'Rosamund Pike', duration: '15:41:00', language: 'german', genre: 'Classics' },
 ];
-const FILES = { inSource: [true, false, true], count: 3 };
+const FILES = filesResponse([true, false, true]);
+
+const finishedStatus = () => ({ ...idleStatus(), state: 'finished', finishedUtc: new Date().toISOString() });
 
 /** The books on the page, by name, in the order they are read. */
 const shown = () => [...document.querySelectorAll('[data-item]')].map((item) => item.getAttribute('aria-label') ?? item.textContent);
+/** The line under a series' heading. */
+const factsOf = (series) => screen.getByRole('heading', { name: series }).nextElementSibling;
 const chooseView = (name) => fireEvent.click(screen.getByRole('radio', { name }));
 
 async function openLibrary(options = {}) {
@@ -71,7 +75,7 @@ describe('Library page', () => {
   ])('says that the source folder is %s, rather than that no book is downloaded', async (_, source, problem) => {
     const pathStatus = { csv: 'ok', source, destination: 'ok' };
     // What the organizer finds in a folder it cannot see.
-    await openLibrary({ settings: settingsResponse({ pathStatus }), files: { inSource: [false, false, false], count: 3 } });
+    await openLibrary({ settings: settingsResponse({ pathStatus }), files: filesResponse([false, false, false]) });
 
     const notice = screen.getByText(`${problem}, so the app can't tell which books are downloaded.`);
     expect(shown().some((name) => name.includes('not downloaded'))).toBe(false);
@@ -98,6 +102,26 @@ describe('Library page', () => {
       await act(() => vi.advanceTimersByTimeAsync(LOST_CONTACT_MS.idle + IDLE_POLL_MS * 2));
       expect(screen.getAllByText(unreachableMessage())).toHaveLength(1);
       expect(shown()).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says once, and at once, that the organizer wants its password', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openLibrary();
+      const message = 'This organizer needs a password. Reload the page to sign in.';
+      [parseLibrary, getSettings, getRunStatus].forEach((request) =>
+        vi.mocked(request).mockRejectedValue(new ApiError(message, { status: 401, code: 'signInNeeded' }))
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+      for (const wait of [IDLE_POLL_MS, LOST_CONTACT_MS.idle]) {
+        await act(() => vi.advanceTimersByTimeAsync(wait));
+        expect(screen.getAllByText(new RegExp(message))).toHaveLength(1);
+        expect(screen.queryByText(unreachableMessage())).toBeNull();
+      }
     } finally {
       vi.useRealTimers();
     }
@@ -154,8 +178,25 @@ describe('Library page', () => {
       '2 not in your library',
       "Abaddon's Gate",
     ]);
-    expect(screen.getByText('James S. A. Corey · 2 books · 1 gap · 41 hours')).toBeTruthy();
+    expect(factsOf('The Expanse').textContent).toBe('James S. A. Corey · 2 books · 1 gap · 41 hours');
     expect(within(screen.getByRole('list', { name: 'Not in a series' })).getByTitle('Emma')).toBeTruthy();
+  });
+
+  it('keeps a name written from right to left apart from the words and numbers after it', async () => {
+    const by = (author, seriesName, seriesSequence) => ({ title: `${seriesName} ${seriesSequence}`, author, seriesName, seriesSequence });
+    const books = [
+      by('نجيب محفوظ', 'Cairo', '1'),
+      ...[by('نجيب محفوظ', 'Pair', '1'), by('طه حسين', 'Pair', '2')],
+      ...[by('נחום גוטמן', 'Trio', '1'), by('Jane Austen', 'Trio', '2'), by('Andy Weir', 'Trio', '3')],
+    ];
+    await openLibrary({ library: libraryResponse([...books, { title: 'Emma' }]), files: filesResponse() });
+    chooseView('Series');
+
+    const names = (name) => [...factsOf(name).querySelectorAll('bdi')].map((each) => each.textContent);
+    expect([names('Cairo'), factsOf('Cairo').textContent]).toEqual([['نجيب محفوظ'], 'نجيب محفوظ · 1 book']);
+    expect([names('Pair'), factsOf('Pair').textContent]).toEqual([['نجيب محفوظ', 'طه حسين'], 'نجيب محفوظ and طه حسين · 2 books']);
+    expect([names('Trio'), factsOf('Trio').textContent]).toEqual([['נחום גוטמן'], 'נחום גוטמן and 2 others · 3 books']);
+    expect(factsOf('Not in a series').textContent).toBe('1 book');
   });
 
   describe('finding a book', () => {
@@ -188,10 +229,27 @@ describe('Library page', () => {
       expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search books' }));
     });
 
+    it('reads the export again once the organizer no longer knows the books on the page', async () => {
+      await openLibrary({ files: filesResponse([false, false, true]) });
+      fireEvent.click(await screen.findByRole('button', { name: /^Not downloaded/ }));
+      expect(shown()).toHaveLength(2);
+
+      // Restarted since, with a new export whose books are in another order.
+      vi.mocked(parseLibrary).mockResolvedValue(libraryResponse([...BOOKS].reverse(), { coverToken: 'token-2' }));
+      vi.mocked(getBookFiles).mockImplementation(async (token) => {
+        if (token === 'token-2') return filesResponse([true, true, false], { coverToken: token });
+        throw new ApiError('The library export has changed since this list of books was read.', { status: 404 });
+      });
+      vi.mocked(getRunStatus).mockResolvedValue(finishedStatus());
+
+      await waitFor(() => expect(shown()).toEqual([expect.stringMatching(/^Leviathan Wakes/)]));
+      expect(parseLibrary).toHaveBeenCalledTimes(2);
+    });
+
     it('offers only what there is a choice of, and no Downloaded filter until the files are known', async () => {
       await openLibrary({
         library: libraryResponse(BOOKS.map((book) => ({ ...book, language: 'english', genre: null }))),
-        files: { inSource: [], count: 0 },
+        files: new Promise(() => {}),
       });
       expect(screen.getByRole('combobox', { name: 'Author' })).toBeTruthy();
       expect(screen.queryByRole('combobox', { name: 'Language' })).toBeNull();
@@ -287,6 +345,44 @@ describe('Library page', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Close' }));
       expect(screen.queryByRole('dialog')).toBeNull();
       await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Leviathan Wakes/ })));
+    });
+
+    it('stays with its book, and its place, when a sort takes the book out of the list', async () => {
+      await openLibrary({ files: filesResponse([false, false, true]) });
+      fireEvent.click(await screen.findByRole('button', { name: /^Not downloaded/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Abaddon's Gate/ }));
+      const details = () => within(screen.getByRole('dialog'));
+      expect(details().getByText("Abaddon's Gate, 1 of 2")).toBeTruthy();
+      expect(details().getByText(/^Not downloaded/)).toBeTruthy();
+
+      vi.mocked(getBookFiles).mockResolvedValue(filesResponse([false, true, true]));
+      vi.mocked(getRunStatus).mockResolvedValue(finishedStatus());
+      await waitFor(() => expect(details().queryByText(/^Not downloaded/)).toBeNull());
+      expect(shown()).toHaveLength(1);
+      expect(details().getByText("Abaddon's Gate, 1 of 2")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next book' }));
+      expect(details().getByText('Leviathan Wakes, 2 of 2')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Leviathan Wakes/ })));
+
+      // Closed on a book that is no longer there to go back to.
+      fireEvent.click(document.activeElement);
+      vi.mocked(getBookFiles).mockResolvedValue(filesResponse([true, true, true]));
+      vi.mocked(getRunStatus).mockResolvedValue(finishedStatus());
+      expect(await screen.findByRole('heading', { name: 'No books match', hidden: true })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search books' })));
+    }, 20_000);
+
+    it('closes when the export is read again, as other books may be in their places', async () => {
+      await openLibrary();
+      fireEvent.click(screen.getByRole('button', { name: /^Emma/ }));
+      expect(screen.getByRole('dialog', { name: 'Details of Emma' })).toBeTruthy();
+
+      vi.mocked(parseLibrary).mockResolvedValue(libraryResponse([...BOOKS].reverse(), { coverToken: 'token-2' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Reload', hidden: true }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     });
 
     it('lets the keyboard into the part that scrolls', async () => {

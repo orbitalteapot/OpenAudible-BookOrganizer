@@ -97,6 +97,14 @@ export const libraryResponse = (books = [], overrides = {}) => ({
   ...overrides,
 });
 
+/** Which books of a `libraryResponse` are downloaded. */
+export const filesResponse = (inSource = [], overrides = {}) => ({
+  inSource,
+  count: inSource.length,
+  coverToken: 'token-1',
+  ...overrides,
+});
+
 export const idlePreview = () => ({
   state: 'idle',
   startedUtc: null,

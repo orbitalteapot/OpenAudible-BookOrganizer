@@ -145,9 +145,10 @@ function LayoutChoices({ value, example, disabled, describedBy, onChange }) {
  * Changing it on a library that is already sorted moves every book in it at the next sort, which is said
  * as soon as it is chosen, with a preview (`onPreview`) to see it first. `runStarted` tells sorts apart:
  * the notice has done its work once one has started since. `previewed` is whether a preview of the
- * settings as they are now is on the page, which shows the moves themselves.
+ * settings as they are now is on the page, which shows the moves themselves, and `previewing` whether one is
+ * being made.
  */
-export default function LayoutCard({ settings, update, saving, error, runActive, runStarted, books, previewed, onPreview }) {
+export default function LayoutCard({ settings, update, saving, error, runActive, runStarted, books, previewed, previewing, onPreview }) {
   const example = useMemo(() => pickExample(books), [books]);
   const hintId = useId();
   const layout = settings.folderLayout;
@@ -179,7 +180,7 @@ export default function LayoutCard({ settings, update, saving, error, runActive,
             tone="caution"
             actions={
               !runActive && (
-                <Button onClick={onPreview}>See what moves</Button>
+                <Button loading={previewing} onClick={onPreview}>See what moves</Button>
               )
             }
           >

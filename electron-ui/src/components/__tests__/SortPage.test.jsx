@@ -1,10 +1,21 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, browseFolder, cancelSort, getRunStatus, getSettings, healthCheck, startSort, updateSettings } from '../../api';
+import {
+  ApiError,
+  browseFolder,
+  cancelSort,
+  getPreview,
+  getRunStatus,
+  getSettings,
+  healthCheck,
+  startPreview,
+  startSort,
+  updateSettings,
+} from '../../api';
 import { IDLE_POLL_MS, LOST_CONTACT_MS, RUNNING_POLL_MS } from '../../hooks/useRunStatus';
 import { BACK_POLL_MS } from '../../hooks/useRetryWhenBack';
 import { unreachableMessage } from '../../mode';
-import { idleStatus, runningStatus, scheduleSetting, settingsResponse } from '../../test/fixtures';
+import { finishedPreview, idleStatus, runningStatus, scheduleSetting, settingsResponse } from '../../test/fixtures';
 import { renderApp } from '../../test/renderApp';
 
 vi.mock('../../api', async (original) => (await import('../../test/mockApi')).mockApi(original));
@@ -22,6 +33,15 @@ const progressCard = () => screen.getByRole('heading', { name: 'Progress' }).clo
 /** The card once there is a sort for it to show. */
 const progressCardShown = async (options) =>
   (await screen.findByRole('heading', { name: 'Progress' }, options)).closest('section');
+
+const withDestination = (destination, overrides) =>
+  settingsResponse({ pathStatus: { csv: 'ok', source: 'ok', destination }, ...overrides });
+const destinationMissing = () =>
+  new ApiError('The destination folder does not exist. Is the drive connected?', {
+    status: 400,
+    code: 'destinationMissing',
+    field: 'destinationPath',
+  });
 
 describe('SortPage', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -154,7 +174,7 @@ describe('SortPage', () => {
   });
 
   it('goes back to Start sorting when the create-folder question is dismissed', async () => {
-    await openSortPage();
+    await openSortPage({ settings: withDestination('notFound') });
     vi.mocked(startSort).mockRejectedValueOnce(
       new ApiError('The destination folder does not exist. Is the drive connected?', {
         status: 400,
@@ -168,6 +188,133 @@ describe('SortPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Start sorting' })));
+  });
+
+  describe('when a question is no longer one', () => {
+    const question = () => screen.queryByText("The destination folder doesn't exist. Is the drive connected?");
+    const start = () => screen.getByRole('button', { name: 'Start sorting' });
+
+    async function openWithQuestion(settings = withDestination('notFound')) {
+      await openSortPage({ settings });
+      vi.mocked(startSort).mockRejectedValueOnce(destinationMissing());
+      fireEvent.click(start());
+      await waitFor(() => expect(question()).toBeTruthy());
+    }
+
+    it('drops it when another folder is chosen, and leaves focus where it is', async () => {
+      await openWithQuestion();
+      const elsewhere = screen.getByRole('radio', { name: 'Gentle' });
+      elsewhere.focus();
+      vi.mocked(getSettings).mockResolvedValue(withDestination('notFound', { destinationPath: '/books/other' }));
+      fireEvent.focus(window);
+
+      await waitFor(() => expect(question()).toBeNull());
+      expect(start()).toBeTruthy();
+      expect(document.activeElement).toBe(elsewhere);
+    });
+
+    it('drops it when the folder is there after all, with focus on Start sorting in its place', async () => {
+      await openWithQuestion();
+      vi.mocked(getSettings).mockResolvedValue(withDestination('ok'));
+      fireEvent.focus(window);
+
+      await waitFor(() => expect(question()).toBeNull());
+      expect(document.activeElement).toBe(start());
+    });
+
+    it('drops it when a sort is started elsewhere', async () => {
+      await openWithQuestion();
+      vi.mocked(getRunStatus).mockResolvedValue(runningStatus());
+      await progressCardShown();
+      expect(question()).toBeNull();
+    });
+
+    it('keeps it while the page still says "Found" about a folder that has just gone, and once it has heard', async () => {
+      await openSortPage();
+      vi.mocked(startSort).mockRejectedValueOnce(destinationMissing());
+      let answer;
+      vi.mocked(getSettings).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+      fireEvent.click(start());
+
+      await waitFor(() => expect(answer).toBeTypeOf('function'));
+      expect(question()).toBeTruthy();
+      const hint = statusLine(screen.getByLabelText('Destination folder'));
+      expect(hint.textContent).toBe('Found');
+      await act(async () => answer(withDestination('notFound')));
+      expect(hint.textContent).toMatch(/^Folder not found/);
+      expect(question()).toBeTruthy();
+    });
+
+    it('takes no answer while another folder is on its way, which the answer is not about', async () => {
+      await openWithQuestion();
+      let answer;
+      vi.mocked(updateSettings).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+      fireEvent.click(screen.getByRole('radio', { name: 'Gentle' }));
+      await waitFor(() => expect(answer).toBeTypeOf('function'));
+
+      const confirm = screen.getByRole('button', { name: 'Create folder and sort' });
+      expect(confirm.getAttribute('aria-busy')).toBe('true');
+      fireEvent.click(confirm);
+      await act(async () => answer(withDestination('notFound', { copySpeed: 'gentle' })));
+      expect(confirm.getAttribute('aria-busy')).toBeNull();
+      expect(startSort).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('right after a setting has been changed', () => {
+    /** Chooses another layout, whose save is answered when the test says so, and presses `name`. */
+    async function changeAndPress(name) {
+      await openSortPage();
+      const save = {};
+      vi.mocked(updateSettings).mockImplementationOnce(
+        () => new Promise((resolve, reject) => Object.assign(save, { resolve, reject }))
+      );
+      fireEvent.click(screen.getByRole('radio', { name: /^Author and title/ }));
+      await waitFor(() => expect(save.resolve).toBeTypeOf('function'));
+      fireEvent.click(screen.getByRole('button', { name }));
+      return save;
+    }
+
+    it.each([
+      ['Start sorting', startSort, runningStatus()],
+      ['Preview', startPreview, finishedPreview()],
+    ])('holds %s back until the change is saved', async (name, request, answer) => {
+      vi.mocked(request).mockResolvedValue(answer);
+      const save = await changeAndPress(name);
+      expect(screen.getByRole('button', { name }).getAttribute('aria-busy')).toBe('true');
+      expect(request).not.toHaveBeenCalled();
+
+      await act(async () => save.resolve(settingsResponse({ folderLayout: 'authorTitle' })));
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    });
+
+    it.each([
+      ['Start sorting', startSort],
+      ['Preview', startPreview],
+    ])('starts nothing with %s when the change is refused, and says why it was', async (name, request) => {
+      const save = await changeAndPress(name);
+      await act(async () => save.reject(new ApiError('The settings file cannot be written.', { status: 500 })));
+
+      expect(await screen.findByText('The settings file cannot be written.')).toBeTruthy();
+      expect(screen.getByRole('button', { name }).getAttribute('aria-busy')).toBeNull();
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['Start sorting', "Couldn't start the sort"],
+      ['Preview', "Couldn't make the preview"],
+    ])('says beside %s that nothing started, until something else is changed', async (name, couldNot) => {
+      const save = await changeAndPress(name);
+      const reason = 'The folder layout is not one the organizer knows.';
+      await act(async () => save.reject(new ApiError(reason, { status: 400, field: 'folderLayout' })));
+
+      const said = await screen.findByText(`${couldNot}, because your last change wasn't saved: ${reason}`);
+      expect(said.closest('.overflow-y-auto')).toBeNull();
+
+      vi.mocked(updateSettings).mockResolvedValue(settingsResponse({ copySpeed: 'gentle' }));
+      fireEvent.click(screen.getByRole('radio', { name: 'Gentle' }));
+      await waitFor(() => expect(said.isConnected).toBe(false));
+    });
   });
 
   it('says what each folder is for, and that the source is only read', async () => {
@@ -378,6 +525,29 @@ describe('SortPage', () => {
       await act(() => vi.advanceTimersByTimeAsync(LOST_CONTACT_MS.idle + IDLE_POLL_MS * 2));
 
       expect(screen.getAllByText(unreachableMessage())).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says once, not twice, that a password is needed, while a preview runs too', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const preview = { ...finishedPreview(), state: 'running', finishedUtc: null };
+      await openSortPage({ preview });
+      const message = 'This organizer needs a password. Reload the page to sign in.';
+      [startSort, updateSettings, getSettings, getRunStatus, getPreview].forEach((request) =>
+        vi.mocked(request).mockRejectedValue(new ApiError(message, { status: 401, code: 'signInNeeded' }))
+      );
+
+      fireEvent.click(screen.getByRole('radio', { name: 'Gentle' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Start sorting' }));
+      await act(() => vi.advanceTimersByTimeAsync(IDLE_POLL_MS * 2));
+      expect(screen.getAllByText(new RegExp(message))).toHaveLength(1);
+      expect(screen.queryByText(unreachableMessage())).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Automation' }));
+      expect(screen.getAllByText(new RegExp(message))).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }

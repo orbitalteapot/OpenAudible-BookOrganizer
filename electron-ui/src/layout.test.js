@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { bookFileStem, bookFolderPath, bookFolders, cleanSegment, FOLDER_LAYOUTS, seriesNumber } from './layout';
+// The backend's own list of what the numbers in an export mean, which its tests go through too.
+import SERIES_NUMBERS from '../../AudioFileSorter.Tests/series-numbers.json';
+import { bookFileStem, bookFolderPath, bookFolders, cleanSegment, FOLDER_LAYOUTS, sequenceNumbers, seriesNumber } from './layout';
 
 const LEGION = {
   title: 'We Are Legion (We Are Bob)',
@@ -62,11 +64,31 @@ describe('names taken from an export', () => {
     expect(cleanSegment('ж'.repeat(150))).toBe('ж'.repeat(100));
   });
 
-  it('reads the number out of a sequence', () => {
-    expect(seriesNumber('Book 2.5')).toBe('2.5');
-    expect(seriesNumber('1-3')).toBe('1-3');
-    expect(seriesNumber('Omnibus')).toBeNull();
-    expect(seriesNumber(null)).toBeNull();
+  it.each(SERIES_NUMBERS)('reads the sequence %j as the number %j, as the backend does', (sequence, number) => {
+    expect(seriesNumber(sequence)).toBe(number);
+  });
+
+  it('reads every number of a list, with no comma between two of them taken for a decimal one', () => {
+    const numbers = (sequence) => sequenceNumbers(sequence).map(({ first, last }) => (last ? `${first}-${last}` : first));
+    expect(numbers('1, 2, 3')).toEqual(['1', '2', '3']);
+    expect(numbers('1,2,5')).toEqual(['1', '2', '5']);
+    expect(numbers('1, 2,5')).toEqual(['1', '2', '5']);
+    expect(numbers('1 ,5')).toEqual(['1', '5']);
+    expect(numbers('1 - 3 and 4,5')).toEqual(['1-3', '4', '5']);
+    expect(numbers('1,5')).toEqual(['1.5']);
+    expect(numbers('1; 2 & 3 + 4, and 5 und 6')).toEqual(['1', '2', '3', '4', '5', '6']);
+    expect(numbers(null)).toEqual([]);
+  });
+
+  it.each([
+    ['1 - 22nd edition', '1'],
+    ['1, 22nd edition', '1'],
+    ['1 of 5', '1'],
+    ['1/8', '1'],
+    ['Season 2 Book 1', '2'],
+    ['3 (2019)', '3'],
+  ])('takes nothing but the first number of %j, which is no list', (sequence, number) => {
+    expect(sequenceNumbers(sequence)).toEqual([{ first: number, last: null }]);
   });
 
   it('names the file after the first thing the export has', () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SearchX } from 'lucide-react';
-import { useDebounced, useElementWidth } from '../../hooks';
+import { useDebounced, useElementWidth, useLatest } from '../../hooks';
 import { pluralBooks } from '../../format';
 import { compareBooks, filterBooks, SORT_LABELS } from '../../sorting';
 import Button from '../ui/Button';
@@ -97,19 +97,28 @@ export default function LibraryBrowser({ books, inSource, settings, searchRef })
   const narrowed = countActive(filters) > 0 || query !== '';
   const filterKey = JSON.stringify([view, query, filters, sort]);
 
-  const [openPosition, setOpenPosition] = useState(null);
+  // The place of the open book in the list as it was when the details were opened: a sort that ends meanwhile
+  // can take the book out of a filtered list, and must not put another one in front of whoever is reading.
+  const [opened, setOpened] = useState(null);
+  const latestOrder = useLatest(inOrder);
   const viewRef = useRef(null);
   // An export read again may have fewer books, or others in their places.
-  useEffect(() => setOpenPosition(null), [books]);
-  const position = openPosition !== null && openPosition < inOrder.length ? openPosition : null;
+  const details = opened?.of === books ? opened : null;
 
-  const handleOpen = useCallback((at) => setOpenPosition(at), []);
+  const handleOpen = useCallback(
+    (position) => setOpened({ of: books, list: latestOrder.current, position }),
+    [books, latestOrder]
+  );
   const handleClose = () => {
     // Back to the book that was looked at last, wherever Next went on to from the one that was opened.
     // Once the page under the drawer can take focus again.
-    const last = position;
-    setOpenPosition(null);
-    setTimeout(() => viewRef.current?.focusItem(last));
+    const last = details.list[details.position];
+    setOpened(null);
+    setTimeout(() => {
+      const at = latestOrder.current.indexOf(last);
+      if (at >= 0) viewRef.current?.focusItem(at);
+      else searchRef.current?.focus();
+    });
   };
 
   const ownedInSeries = (book) =>
@@ -201,9 +210,9 @@ export default function LibraryBrowser({ books, inSource, settings, searchRef })
       )}
 
       <BookDrawer
-        books={inOrder}
-        position={position}
-        onMove={setOpenPosition}
+        books={details?.list ?? inOrder}
+        position={details?.position ?? null}
+        onMove={(position) => setOpened({ ...details, position })}
         onClose={handleClose}
         returnFocusRef={searchRef}
         ownedInSeries={ownedInSeries}

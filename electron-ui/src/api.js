@@ -43,6 +43,11 @@ export function isUnanswered(error) {
   return error?.code === 'unreachable' || error?.code === 'timeout';
 }
 
+/** Whether an error with this `code` is one the app says above every page itself once it has lost contact. */
+export function isSaidByApp(code) {
+  return code === 'unreachable' || code === 'signInNeeded';
+}
+
 /**
  * Answers a proxy gives for a server behind it that is not answering: nginx, Traefik and the NAS
  * proxies in front of a container send these while it restarts.
@@ -166,12 +171,12 @@ export function getBooks() {
 }
 
 /**
- * Which books have their audio in the source folder: `{ inSource: [bool…], count }`, in the order
- * `parseLibrary` last returned the books. `count` is how many books the backend had then, so a list
- * read since can be told from the one on screen.
+ * Which books have their audio in the source folder: `{ inSource: [bool…], count, coverToken }`, in the
+ * order `parseLibrary` returned them with this `coverToken`. Another device may have had a changed export
+ * read since, so the backend answers 404 when it can no longer tell which books those were.
  */
-export function getBookFiles() {
-  return request('/api/books/files');
+export function getBookFiles(coverToken) {
+  return request(`/api/books/files?v=${encodeURIComponent(coverToken)}`);
 }
 
 /**

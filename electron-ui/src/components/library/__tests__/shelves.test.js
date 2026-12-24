@@ -42,6 +42,31 @@ describe('a series shelf', () => {
     expect(reading([book('One', 'Bobiverse', ''), book('Two', 'Bobiverse', null)])).toEqual(['One', 'Two']);
   });
 
+  it('goes by the numbers a sort files the books under, however the export writes them', () => {
+    const readingOf = (...sequences) => [reading(series(...sequences)), shelvesOf(series(...sequences))[0].missingCount];
+
+    expect(readingOf('1 - 3', '4')).toEqual([['Book 1 - 3', 'Book 4'], 0]);
+    expect(readingOf('1\u20133', '4')).toEqual([['Book 1\u20133', 'Book 4'], 0]);
+    expect(readingOf('1', '2', '.5')).toEqual([['Book .5', 'Book 1', 'Book 2'], 0]);
+    expect(readingOf('3', '2', '1,5', '1')).toEqual([['Book 1', 'Book 1,5', 'Book 2', 'Book 3'], 0]);
+    expect(readingOf('1, 2, 3', '5')).toEqual([['Book 1, 2, 3', [4, 4], 'Book 5'], 1]);
+    // Digits nobody counts by here.
+    expect(readingOf('\u0663', '1')).toEqual([['Book 1', 'Book \u0663'], 0]);
+  });
+
+  it('makes up no gap from a number that is not one of the series', () => {
+    expect(reading(series('1 - 22nd edition', '2'))).toEqual(['Book 1 - 22nd edition', 'Book 2']);
+    expect(reading(series('1 of 5', '2 of 5'))).toEqual(['Book 1 of 5', 'Book 2 of 5']);
+    expect(reading(series('1/8'))).toEqual(['Book 1/8']);
+    expect(shelvesOf(series('1/8'))[0].missingCount).toBe(0);
+    expect(reading(series('1', '2-1', '3'))).toEqual(['Book 1', 'Book 2-1', 'Book 3']);
+  });
+
+  it('draws every gap it counts, also those before a number further on in a list', () => {
+    expect(reading(series('1, 5', '3'))).toEqual(['Book 1, 5', [2, 2], 'Book 3', [4, 4]]);
+    expect(shelvesOf(series('1, 5', '3'))[0].missingCount).toBe(2);
+  });
+
   it('puts a novella between the two missing books it comes between', () => {
     expect(reading(series('1', '2.5', '4'))).toEqual(['Book 1', [2, 2], 'Book 2.5', [3, 3], 'Book 4']);
   });

@@ -98,6 +98,7 @@ export default function App() {
     // Nothing to ask while the folder can't be seen: every book would count as not downloaded.
     sourcePath: canSeeSource(settings) ? settings?.sourcePath : null,
     runFinishedUtc,
+    onForgotten: library.reload,
   });
   // Here rather than on the Sort page, so looking something up in the Library meanwhile does not lose it.
   const previewState = usePreview({ settings, coverToken: library.coverToken, runFinishedUtc });

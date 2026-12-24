@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { isUnanswered } from '../../api';
+import { isSaidByApp, isUnanswered } from '../../api';
 import { summarisePreview } from '../../format';
 import { isRunning, useFocusFallback, useLatest, useRetryWhenBack } from '../../hooks';
 import { isFoundAgain, pathsBlockedReason } from '../../paths';
@@ -36,12 +36,13 @@ export default function SortPage({
   focusProgress,
   onProgressFocused,
 }) {
-  const { settings, update, refresh, saving, fieldErrors, error: settingsError, errorCode } = settingsState;
+  const { settings, update: save, saved, refresh, saving, fieldErrors, error: settingsError, errorCode } = settingsState;
   const { preview, start: startPreview, starting: previewStarting } = previewState;
   // The last refused start of a sort or a preview (`action`, `error`), whether the backend has looked at
   // the folders since (`checked`), and the settings on screen when it was refused (`settingsThen`). Until
   // the backend has looked, the statuses on screen are from before the refusal, up to 30 seconds old, and can
-  // still say "Found" about the drive that was just unplugged.
+  // still say "Found" about the drive that was just unplugged. `unsaved` marks one that was never asked for,
+  // because the change made just before it was refused.
   const [refusal, setRefusal] = useState(null);
   const startError = refusal?.error ?? null;
   const runActive = isRunning(run.status);
@@ -85,10 +86,32 @@ export default function SortPage({
     showTop();
   };
 
+  // A sort and a preview go by what the backend has saved, and a choice made a moment ago can still be on its
+  // way there. If that one is refused nothing starts, and the action bar says why: the setting itself can be
+  // out of sight by then. `waiting` says which actions are held back meanwhile.
+  const [waiting, setWaiting] = useState({ sort: false, preview: false });
+  const whenSaved = async (action) => {
+    setWaiting((current) => ({ ...current, [action]: true }));
+    const error = await saved();
+    setWaiting((current) => ({ ...current, [action]: false }));
+    if (error) setRefusal({ action, error, unsaved: true, settingsThen: latestSettings.current });
+    return !error;
+  };
+
+  // Another change is another chance, so what is said about the last one goes.
+  const update = useCallback(
+    (patch) => {
+      setRefusal((current) => (current?.unsaved ? null : current));
+      return save(patch);
+    },
+    [save]
+  );
+
   const { expectRun } = run;
   const handlePreview = async () => {
     setRefusal(null);
     showTop();
+    if (!(await whenSaved('preview'))) return;
     try {
       await startPreview();
     } catch (err) {
@@ -100,6 +123,7 @@ export default function SortPage({
 
   const previewShown = isPreviewShown(preview, run.status);
   const previewRunning = previewShown && isRunning(preview);
+  const previewing = previewStarting || previewRunning || waiting.preview;
   const previewButtonRef = useRef(null);
   const cancelPreviewProps = useFocusFallback(!previewRunning, previewButtonRef);
   const blocked = runActive ? 'A sort is already running.' : pathsBlockedReason(settings, isElectron);
@@ -124,7 +148,7 @@ export default function SortPage({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 pb-4 sm:pb-6">
       {/* Not the organizer being out of reach while the app's own notice already says so. */}
-      {settingsError && !(lostContact && errorCode === 'unreachable') && <Banner tone="critical">{settingsError}</Banner>}
+      {settingsError && !(lostContact && isSaidByApp(errorCode)) && <Banner tone="critical">{settingsError}</Banner>}
 
       <div ref={scrollRef} className="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-1">
         <PageHeader
@@ -135,7 +159,9 @@ export default function SortPage({
         {previewShown && (
           <PreviewCard
             previewState={previewState}
+            lostContact={lostContact}
             cancelProps={cancelPreviewProps}
+            previewing={previewing}
             onAgain={handlePreview}
             againBlocked={blocked}
           />
@@ -165,6 +191,7 @@ export default function SortPage({
             runStarted={run.status?.startedUtc}
             books={books}
             previewed={previewShown && !previewRunning && !preview.isStale}
+            previewing={previewing}
             onPreview={handlePreview}
           />
           <OptionsCard
@@ -184,8 +211,11 @@ export default function SortPage({
         run={run}
         reason={blocked}
         note={describePreview(preview, previewShown)}
-        refusal={lostContact && startError?.code === 'unreachable' ? null : refusal}
-        previewing={previewStarting || previewRunning}
+        refusal={lostContact && isSaidByApp(startError?.code) ? null : refusal}
+        previewing={previewing}
+        starting={run.starting || waiting.sort}
+        saving={saving}
+        whenSaved={() => whenSaved('sort')}
         previewRef={previewButtonRef}
         onPreview={handlePreview}
         onStart={handleStart}

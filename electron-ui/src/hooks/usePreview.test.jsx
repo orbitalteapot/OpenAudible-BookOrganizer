@@ -94,6 +94,16 @@ describe('usePreview', () => {
     expect(result.current.preview.state).toBe('finished');
   });
 
+  it('says at once that a running preview cannot be followed without the password', async () => {
+    vi.mocked(getPreview).mockResolvedValue(running);
+    const { result } = render();
+    await pass(0);
+    vi.mocked(getPreview).mockRejectedValue(new ApiError('A password is needed.', { status: 401, code: 'signInNeeded' }));
+
+    await pass(IDLE_POLL_MS);
+    expect(result.current.error).toBe('A password is needed.');
+  });
+
   it('takes a cancel that came too late for a finished preview', async () => {
     const { result } = render();
     await pass(0);

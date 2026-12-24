@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef } from 'react';
 import { BookOpen, FileUp, RefreshCw } from 'lucide-react';
+import { isSaidByApp } from '../../api';
 import { useFocusFallback } from '../../hooks';
 import { canChoosePaths, canSeeSource, CSV_FIELD, describePath, RUN_ACTIVE_PATH_REASON } from '../../paths';
 import Button from '../ui/Button';
@@ -113,7 +114,7 @@ function LibraryPage({
   // An export the backend cannot see is explained the way the Folders card does, which in the browser
   // names what the server sets it with; any other failure to read it is the backend's own words.
   const csvStatus = describePath(CSV_FIELD, settings, fieldErrors.csvPath, isElectron);
-  const alreadySaid = (code) => lostContact && code === 'unreachable';
+  const alreadySaid = (code) => lostContact && isSaidByApp(code);
   const error =
     refusalText && !alreadySaid(refusalCode)
       ? `Couldn't use this export: ${refusalText}`

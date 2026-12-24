@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
@@ -8,6 +8,7 @@ import {
   getRunStatus,
   getSettings,
   startPreview,
+  startSort,
   updateSettings,
 } from '../../../api';
 import {
@@ -65,6 +66,11 @@ describe('previewing a sort', () => {
     expect(screen.getByText('Preview ready: 1 new · 1 moved · 410 MB to copy').getAttribute('aria-live')).toBe('polite');
   });
 
+  it('counts a library of one book in the singular', async () => {
+    await openSortPage({ preview: { ...runningPreview(), currentBook: 1, totalBooks: 1 } });
+    expect(await (await previewCard()).findByText('1 of 1 book')).toBeTruthy();
+  });
+
   it('starts with the books that change, and filters by what happens to them', async () => {
     const preview = finishedPreview();
     preview.items.push(
@@ -112,6 +118,47 @@ describe('previewing a sort', () => {
     vi.mocked(startPreview).mockResolvedValue(runningPreview());
     fireEvent.click(card.getByRole('button', { name: 'Preview again' }));
     await waitFor(() => expect(startPreview).toHaveBeenCalledTimes(1));
+  });
+
+  it('shows every button that asked for one as busy while a change is being saved, and asks once', async () => {
+    await openSortPage({ preview: finishedPreview({ isStale: true }) });
+    vi.mocked(startPreview).mockResolvedValue(runningPreview());
+    vi.mocked(updateSettings).mockResolvedValueOnce(settingsResponse({ folderLayout: 'authorTitle' }));
+    fireEvent.click(screen.getByRole('radio', { name: /^Author and title/ }));
+    await screen.findByRole('button', { name: 'See what moves' });
+
+    let answer;
+    vi.mocked(updateSettings).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    fireEvent.click(screen.getByRole('radio', { name: 'Gentle' }));
+    await waitFor(() => expect(answer).toBeTypeOf('function'));
+
+    const names = ['Preview again', 'See what moves', 'Preview'];
+    for (const name of [...names, ...names]) fireEvent.click(screen.getByRole('button', { name }));
+    for (const name of names) expect(screen.getByRole('button', { name }).getAttribute('aria-busy')).toBe('true');
+    // Also when Start sorting is pressed as well, and waits for the same change.
+    vi.mocked(startSort).mockRejectedValue(new ApiError('The folder is not there.', { status: 400 }));
+    for (const name of ['Start sorting', 'Preview']) fireEvent.click(screen.getByRole('button', { name }));
+    expect(screen.getByRole('button', { name: 'Preview' }).getAttribute('aria-busy')).toBe('true');
+    expect(startPreview).not.toHaveBeenCalled();
+
+    await act(async () => answer(settingsResponse({ folderLayout: 'authorTitle', copySpeed: 'gentle' })));
+    await waitFor(() => expect(startPreview).toHaveBeenCalled());
+    await act(async () => {});
+    expect(startPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps each folder of a path apart, so that names written from right to left stay in their places', async () => {
+    const [author, series] = ['نجيب محفوظ', 'ثلاثية القاهرة'];
+    const [first] = finishedPreview().items;
+    const items = [{ ...first, action: 'moved', from: `${author}/Old`, to: `${author}/${series}/Book 1` }];
+    await openSortPage({ preview: finishedPreview({ items, counts: counts({ moved: 1 }) }) });
+
+    const card = await previewCard();
+    const folders = (element) => [...element.childNodes].filter(({ className }) => className !== 'sr-only').map((node) => [node.nodeName, node.textContent]);
+    const [from, to] = card.getAllByText(author).map((name) => name.parentElement);
+    expect(folders(from)).toEqual([['BDI', author], ['#text', '/'], ['BDI', 'Old']]);
+    expect(folders(to)).toEqual([['BDI', author], ['#text', '/'], ['BDI', series], ['#text', '/'], ['BDI', 'Book 1']]);
+    expect(to.title).toBe(`\u2068${author}\u2069/\u2068${series}\u2069/\u2068Book 1\u2069`);
   });
 
   it('goes once a sort has started, which made it history', async () => {

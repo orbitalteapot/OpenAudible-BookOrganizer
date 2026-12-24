@@ -103,16 +103,27 @@ function Gap({ gap, width }) {
   );
 }
 
-function listAuthors(authors) {
-  if (authors.length <= 2) return authors.join(' and ');
-  return `${authors[0]} and ${authors.length - 1} others`;
+/** Each name kept to itself: one written from right to left would take the words and numbers beside it along. */
+function Authors({ authors }) {
+  const [first, second] = authors;
+  return (
+    <>
+      <bdi>{first}</bdi>
+      {authors.length === 2 && (
+        <>
+          {' and '}
+          <bdi>{second}</bdi>
+        </>
+      )}
+      {authors.length > 2 && ` and ${(authors.length - 1).toLocaleString()} others`}
+    </>
+  );
 }
 
 /** What there is to know of a series at a glance: whose it is, how much of it there is, and what is not. */
 function ShelfHeading({ shelf }) {
   const whole = shelf.shown.length === shelf.books.length;
   const facts = [
-    listAuthors(shelf.authors),
     whole
       ? pluralBooks(shelf.books.length)
       : `${shelf.shown.length.toLocaleString()} of ${pluralBooks(shelf.books.length)}`,
@@ -125,7 +136,15 @@ function ShelfHeading({ shelf }) {
       <h2 className="title truncate text-lg" title={shelf.name}>
         {shelf.name}
       </h2>
-      <p className="tabular truncate text-xs text-fg-muted">{facts.join(' · ')}</p>
+      <p className="tabular truncate text-xs text-fg-muted">
+        {shelf.authors.length > 0 && (
+          <>
+            <Authors authors={shelf.authors} />
+            {' · '}
+          </>
+        )}
+        {facts.join(' · ')}
+      </p>
     </div>
   );
 }

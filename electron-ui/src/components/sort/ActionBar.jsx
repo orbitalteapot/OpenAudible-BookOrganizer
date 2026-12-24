@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Eye, FolderInput, FolderPlus, Play } from 'lucide-react';
+import { isRunning, useLatest } from '../../hooks';
 import Button from '../ui/Button';
 import { Banner, PANEL } from '../ui/Surface';
 
@@ -25,6 +26,16 @@ const QUESTIONS = {
   },
 };
 
+/**
+ * Whether a question no longer needs an answer: another folder has been chosen, this one is found after all,
+ * or a sort has started without one. What the page had heard of the folder before it asked does not count,
+ * as that can still be "Found".
+ */
+function isMoot({ settingsThen }, settings, status) {
+  const isFound = settings !== settingsThen && settings.pathStatus?.destination === 'ok';
+  return isFound || settings.destinationPath !== settingsThen.destinationPath || isRunning(status);
+}
+
 /** What a refused request was for, for the message about it. */
 const REFUSED = { sort: "Couldn't start the sort", preview: "Couldn't make the preview" };
 
@@ -33,10 +44,13 @@ const REFUSED = { sort: "Couldn't start the sort", preview: "Couldn't make the p
  * destination looks like a stand-in for a missing drive (see QUESTIONS).
  *
  * `reason` is why neither can be done now, and `note` what there is to say otherwise; with neither, the
- * bar says what a preview is, where there is room to. `refusal` (`{ action, error }`) is the last request
- * the backend refused, which the page also shows under the path it was about. `onStart` is told when a
+ * bar says what a preview is, where there is room to. `refusal` (`{ action, error, unsaved }`) is the last
+ * request the backend refused, which the page also shows under the path it was about, or with `unsaved` the one
+ * that was not made because a change before it was refused. `onStart` is told when a
  * start is asked for, and `onRefused` whenever the backend refuses one: with the error to show, or null
- * when this asks a question about the destination instead.
+ * when this asks a question about the destination instead. `whenSaved` resolves once what was changed on the
+ * page has been saved, to whether a sort can start with it; `starting` covers that wait, and `saving` is set
+ * while any change is on its way.
  */
 export default function ActionBar({
   settings,
@@ -45,12 +59,18 @@ export default function ActionBar({
   note,
   refusal,
   previewing,
+  starting,
+  saving,
+  whenSaved,
   previewRef,
   onPreview,
   onStart,
   onRefused,
 }) {
+  // What to ask, with the settings on screen when the start was refused (`settingsThen`).
   const [question, setQuestion] = useState(null);
+  const latestSettings = useLatest(settings);
+  if (question && isMoot(question, settings, run.status)) setQuestion(null);
   const asking = question !== null;
   const confirmRef = useRef(null);
   const startRef = useRef(null);
@@ -60,23 +80,25 @@ export default function ActionBar({
 
   // Move to the question, so keyboard and screen-reader users are not left on a button that
   // appears to have done nothing; and back to Start sorting once it is answered, since the
-  // question's buttons disappear with it and would drop focus to the top of the page.
+  // question's buttons disappear with it and would drop focus to the top of the page. Not when the
+  // question went by itself while focus was elsewhere, as when another folder is chosen.
   useEffect(() => {
     if (asking) confirmRef.current?.focus();
-    else if (wasConfirming.current) startRef.current?.focus();
+    else if (wasConfirming.current && document.activeElement === document.body) startRef.current?.focus();
     wasConfirming.current = asking;
   }, [asking]);
 
   const begin = async (options) => {
     setQuestion(null);
     onStart();
+    if (!(await whenSaved())) return;
     try {
       await run.start(options);
     } catch (err) {
       // A destination the server sets is a container mount, which the backend never creates: a
       // missing one is a mapping to fix, not a folder to make.
       const ask = err.code === 'destinationMissing' && settings.locks?.paths ? null : (QUESTIONS[err.code] ?? null);
-      setQuestion(ask);
+      setQuestion(ask && { ...ask, settingsThen: latestSettings.current });
       onRefused(ask ? null : err);
     }
   };
@@ -100,6 +122,8 @@ export default function ActionBar({
               ref={confirmRef}
               variant="primary"
               icon={question.icon}
+              // Another folder may be on its way, which this would answer for unasked.
+              loading={saving}
               aria-describedby={questionId}
               onClick={() => begin(question.options)}
             >
@@ -132,7 +156,7 @@ export default function ActionBar({
               variant="primary"
               icon={Play}
               className="flex-1 sm:flex-none sm:px-5"
-              loading={run.starting}
+              loading={starting}
               disabledReason={reason}
               reasonId={reasonId}
               onClick={() => begin({ createDestination: false })}
@@ -145,7 +169,8 @@ export default function ActionBar({
 
       {refusal && (
         <Banner tone="critical">
-          {REFUSED[refusal.action]}: {refusal.error.message}
+          {REFUSED[refusal.action]}
+          {refusal.unsaved && ", because your last change wasn't saved"}: {refusal.error.message}
         </Banner>
       )}
     </div>

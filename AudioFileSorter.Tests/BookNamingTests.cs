@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AudioFileSorter.Model;
 
 namespace AudioFileSorter.Tests;
@@ -29,38 +30,15 @@ public class BookNamingTests
         Assert.True(resolved.Length <= PathSanitizer.MaxSegmentLength);
     }
 
+    /// <summary>
+    /// What a number in an export means. The page reads them by the same rule, in JavaScript (seriesNumber in
+    /// layout.js), and its tests go through the same list, so that the two cannot drift apart.
+    /// </summary>
+    public static IEnumerable<object?[]> SeriesNumbers =>
+        JsonSerializer.Deserialize<string?[][]>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "series-numbers.json")))!;
+
     [Theory]
-    [InlineData("1", "1")]
-    [InlineData("Book 3", "3")]
-    [InlineData("book 3", "3")]
-    [InlineData("3.5", "3.5")]
-    [InlineData("2-3", "2-3")]
-    [InlineData("Volume 7 of the saga", "7")]
-    [InlineData("", null)]
-    [InlineData(null, null)]
-    [InlineData("N/A", null)]
-    [InlineData("no numbers here", null)]
-    [InlineData("01", "01")]
-    [InlineData(".5", "0.5")]
-    [InlineData("Book .5", "0.5")]
-    [InlineData("#.5", "0.5")]
-    [InlineData(",5", "0.5")]
-    [InlineData("0.5", "0.5")]
-    [InlineData("Vol.5", "5")]
-    [InlineData("No.5", "5")]
-    [InlineData("1,5", "1.5")]
-    [InlineData("12,5", "12.5")]
-    [InlineData("1,2", "1")]
-    [InlineData("1, 5", "1")]
-    [InlineData("4,5", "4")]
-    [InlineData("4,5,6", "4")]
-    [InlineData("1 - 3", "1-3")]
-    [InlineData("1\u20133", "1-3")]
-    [InlineData("Books 1 \u2014 3", "1-3")]
-    [InlineData("1.5 - 2.5", "1.5-2.5")]
-    [InlineData("1 - 2nd edition", "1")]
-    [InlineData("1 - 22nd edition", "1")]
-    [InlineData("1/2", "1")]
+    [MemberData(nameof(SeriesNumbers))]
     public void ResolveSeriesSequence_extracts_the_numeric_part(string? input, string? expected)
     {
         Assert.Equal(expected, BookNaming.ResolveSeriesSequence(input));

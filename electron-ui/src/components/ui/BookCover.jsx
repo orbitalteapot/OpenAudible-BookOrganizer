@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { healthCheck } from '../../api';
 import { clothStyle } from '../../cloth';
+import { BACK_POLL_MS } from '../../hooks/useRetryWhenBack';
 
 /**
  * Addresses the backend had no picture for. A cover scrolled out of a virtual list and back in is a
@@ -17,6 +18,24 @@ let answering = null;
 function isAnswering() {
   answering ??= healthCheck().finally(() => setTimeout(() => (answering = null), 1_000));
   return answering;
+}
+
+let returning = null;
+
+/** Resolves once an organizer that was away answers again: one watch for all the covers that wait for it. */
+function whenBack() {
+  returning ??= new Promise((resolve) => {
+    const look = async () => {
+      if (await healthCheck()) {
+        returning = null;
+        resolve();
+      } else {
+        setTimeout(look, BACK_POLL_MS);
+      }
+    };
+    setTimeout(look, BACK_POLL_MS);
+  });
+  return returning;
 }
 
 /** Room for the words on a cover, in hundredths of its width (cqw), clear of the hinge and the edge. */
@@ -98,6 +117,17 @@ export default function BookCover({ book, size, alt = '', className = '' }) {
   const title = book.title?.trim() || 'Untitled';
   const showsPicture = src !== null && failed !== src;
 
+  const handleError = async () => {
+    setFailed(src);
+    if (await isAnswering()) {
+      missing.add(src);
+      return;
+    }
+    await whenBack();
+    // Drawn again, which asks again, unless another book has taken this one's place meanwhile.
+    setFailed((current) => (current === src ? null : current));
+  };
+
   return (
     <span
       role={alt ? 'img' : undefined}
@@ -117,10 +147,7 @@ export default function BookCover({ book, size, alt = '', className = '' }) {
           decoding="async"
           draggable={false}
           onLoad={() => setLoaded(src)}
-          onError={() => {
-            setFailed(src);
-            isAnswering().then((isThere) => isThere && missing.add(src));
-          }}
+          onError={handleError}
           className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${loaded === src ? 'opacity-100' : 'opacity-0'}`}
         />
       )}

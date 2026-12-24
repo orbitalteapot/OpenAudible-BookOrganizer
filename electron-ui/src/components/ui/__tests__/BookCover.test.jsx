@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { healthCheck } from '../../../api';
+import { BACK_POLL_MS } from '../../../hooks/useRetryWhenBack';
 import BookCover from '../BookCover';
 
 vi.mock('../../../api', async (original) => (await import('../../../test/mockApi')).mockApi(original));
@@ -64,7 +65,7 @@ describe('BookCover', () => {
   });
 
   it('asks again for a picture it could not get because the organizer was away', async () => {
-    vi.mocked(healthCheck).mockClear().mockResolvedValueOnce(false);
+    vi.mocked(healthCheck).mockClear().mockResolvedValue(false);
     const books = [3, 4].map((index) => book({ coverUrl: `/api/books/cover?index=${index}&v=a` }));
     const covers = books.map((each) => render(<BookCover book={each} />));
     await act(async () => covers.forEach(({ container }) => fireEvent.error(picture(container))));
@@ -73,6 +74,32 @@ describe('BookCover', () => {
     expect(healthCheck).toHaveBeenCalledTimes(1);
 
     books.forEach((each) => expect(picture(render(<BookCover book={each} />).container)).toBeTruthy());
+    vi.mocked(healthCheck).mockResolvedValue(true);
+  });
+
+  it('shows the pictures it could not get once the organizer is back, without anyone scrolling', async () => {
+    vi.mocked(healthCheck).mockClear().mockResolvedValue(false);
+    const address = (index) => `/api/books/cover?index=${index}&v=away`;
+    const covers = [5, 6, 7].map((index) => render(<BookCover book={book({ coverUrl: address(index) })} />));
+    await act(async () => covers.forEach(({ container }) => fireEvent.error(picture(container))));
+    // One of them has come to show another book meanwhile.
+    covers[2].rerender(<BookCover book={book({ coverUrl: address(8) })} />);
+
+    await act(() => vi.advanceTimersByTimeAsync(2 * BACK_POLL_MS));
+    covers.slice(0, 2).forEach(({ container }) => expect(picture(container)).toBeNull());
+    // Asked for all of them together.
+    expect(healthCheck).toHaveBeenCalledTimes(3);
+
+    vi.mocked(healthCheck).mockResolvedValue(true);
+    await act(() => vi.advanceTimersByTimeAsync(BACK_POLL_MS));
+    expect(covers.map(({ container }) => picture(container)?.getAttribute('src'))).toEqual([5, 6, 8].map(address));
+
+    // Away again later, which is waited for again.
+    vi.mocked(healthCheck).mockResolvedValueOnce(false);
+    await act(async () => fireEvent.error(picture(covers[0].container)));
+    expect(picture(covers[0].container)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(BACK_POLL_MS));
+    expect(picture(covers[0].container)).toBeTruthy();
   });
 
   it('makes do with a book that has nearly nothing', () => {

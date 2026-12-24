@@ -135,13 +135,18 @@ public static class ApiEndpoints
             .WithSummary("The books as they were last read, without reading the export again.")
             .Produces<LibraryResponse>();
 
-        app.MapGet("/api/books/files", (LibraryService library, CancellationToken cancellationToken) =>
+        app.MapGet("/api/books/files", async (string? v, LibraryService library, CancellationToken cancellationToken) =>
             {
-                var shown = library.Shown;
                 try
                 {
-                    var inSource = library.FindInSource(shown, cancellationToken);
-                    return Results.Ok(new BookFilesResponse(inSource, inSource.Length, shown.Token));
+                    var books = v is null ? library.Shown : await library.ReadingOfAsync(v, cancellationToken);
+                    if (books is null)
+                    {
+                        return Results.NotFound(new ErrorResponse("The library export has changed since this list of books was read."));
+                    }
+
+                    var inSource = library.FindInSource(books, cancellationToken);
+                    return Results.Ok(new BookFilesResponse(inSource, inSource.Length, books.Token));
                 }
                 catch (OperationCanceledException)
                 {
@@ -150,7 +155,9 @@ public static class ApiEndpoints
             })
             .WithTags("Library")
             .WithSummary("Which books have their audio in the source folder, in the order of the books.")
-            .Produces<BookFilesResponse>();
+            .WithDescription("\"v\" is the coverToken that came with a list of books. Without it, the answer is about the list read last.")
+            .Produces<BookFilesResponse>()
+            .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
 
         app.MapGet("/api/books/cover", async (int? index, string? v, LibraryService library, HttpResponse response, CancellationToken cancellationToken) =>
             {

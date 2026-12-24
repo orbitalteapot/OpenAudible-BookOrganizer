@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ArrowRight, Check, CircleDashed, FolderInput, Plus, RefreshCw, X } from 'lucide-react';
-import { CHANGE_KEYS, formatBytes, formatDateTime, RUN_COUNTS, summarisePreview } from '../../format';
+import { CHANGE_KEYS, formatBytes, formatDateTime, pluralBooks, RUN_COUNTS, summarisePreview } from '../../format';
 import { isRunning, useElementWidth, useVirtualRows } from '../../hooks';
 import Button from '../ui/Button';
 import Disclosure from '../ui/Disclosure';
@@ -32,6 +32,19 @@ const FILTERS = {
   [ALL]: () => true,
 };
 
+/** Each folder kept to itself: names written from right to left would otherwise trade places. */
+function FolderPath({ path }) {
+  return path.split('/').map((name, index) => (
+    <Fragment key={index}>
+      {index > 0 && '/'}
+      <bdi>{name}</bdi>
+    </Fragment>
+  ));
+}
+
+/** The same for a tooltip, which takes no elements: each name between the characters that isolate it. */
+const isolatedPath = (path) => path.split('/').map((name) => `\u2068${name}\u2069`).join('/');
+
 /** Where a book goes, and where it comes from when it moves; or why it goes nowhere. */
 function Destination({ item }) {
   const { action, from, to, message } = item;
@@ -48,16 +61,16 @@ function Destination({ item }) {
   return (
     <>
       {leaves && (
-        <span className="block truncate text-fg-subtle" title={from}>
+        <span className="block truncate text-fg-subtle" title={isolatedPath(from)}>
           <span className="sr-only">From </span>
-          {from}
+          <FolderPath path={from} />
         </span>
       )}
       <span className="flex min-w-0 items-center gap-1">
         {leaves && <ArrowRight size={13} aria-hidden="true" className="shrink-0 text-fg-subtle" />}
-        <span className="truncate text-fg-muted" title={to}>
+        <span className="truncate text-fg-muted" title={isolatedPath(to)}>
           <span className="sr-only">{leaves ? 'to ' : 'In '}</span>
-          {to}
+          <FolderPath path={to} />
         </span>
       </span>
     </>
@@ -171,7 +184,7 @@ function filterOptions(counts, total, changes) {
   ];
 }
 
-function PreviewResult({ preview, onAgain, againBlocked, starting }) {
+function PreviewResult({ preview, onAgain, againBlocked, previewing }) {
   const { headline, details, changes } = summarisePreview(preview);
   const { items, counts, problems, startedUtc } = preview;
   const options = useMemo(() => filterOptions(counts, items.length, changes), [counts, items, changes]);
@@ -191,7 +204,7 @@ function PreviewResult({ preview, onAgain, againBlocked, starting }) {
         <Banner
           tone="caution"
           actions={
-            <Button icon={RefreshCw} loading={starting} disabledReason={againBlocked} onClick={onAgain}>
+            <Button icon={RefreshCw} loading={previewing} disabledReason={againBlocked} onClick={onAgain}>
               Preview again
             </Button>
           }
@@ -253,10 +266,11 @@ export function isPreviewShown(preview, runStatus) {
  * What a sort would do with each book, worked out without touching a file.
  *
  * `cancelProps` go on Cancel, which disappears with the end of the preview, as this card does when it is
- * canceled. `onAgain` asks for a new preview, unless `againBlocked` says why it cannot be.
+ * canceled. `lostContact` says that the app already tells why the preview cannot be followed. `onAgain`
+ * asks for a new preview, unless `againBlocked` says why it cannot be; `previewing` says that one is on its way.
  */
-export default function PreviewCard({ previewState, cancelProps, onAgain, againBlocked }) {
-  const { preview, cancel, starting, error } = previewState;
+export default function PreviewCard({ previewState, lostContact = false, cancelProps, previewing, onAgain, againBlocked }) {
+  const { preview, cancel, error } = previewState;
   const running = isRunning(preview);
   const [cancelFailure, setCancelFailure] = useState(null);
   const cancelError = cancelFailure && cancelFailure.preview === preview.startedUtc ? cancelFailure.message : null;
@@ -296,7 +310,7 @@ export default function PreviewCard({ previewState, cancelProps, onAgain, againB
             {!preparing && (
               <>
                 <span className="text-fg-subtle">
-                  {preview.currentBook.toLocaleString()} of {preview.totalBooks.toLocaleString()} books
+                  {preview.currentBook.toLocaleString()} of {pluralBooks(preview.totalBooks)}
                 </span>
                 <span className="ml-auto font-medium text-fg">{Math.round(preview.percentage)}%</span>
               </>
@@ -309,9 +323,9 @@ export default function PreviewCard({ previewState, cancelProps, onAgain, againB
           The preview could not be finished: {preview.error}
         </Banner>
       ) : (
-        <PreviewResult preview={preview} onAgain={onAgain} againBlocked={againBlocked} starting={starting} />
+        <PreviewResult preview={preview} onAgain={onAgain} againBlocked={againBlocked} previewing={previewing} />
       )}
-      {(error || cancelError) && (
+      {(cancelError || (error && !lostContact)) && (
         <Banner tone="critical" className="mt-4">
           {cancelError ? `Couldn't cancel: ${cancelError}` : error}
         </Banner>

@@ -279,6 +279,21 @@ describe('ScheduleCard', () => {
       expect([amount.value, unit.value]).toEqual(['2', 'day']);
     });
 
+    it.each([
+      // 4.1 × 60 is 245.99999999999997 to a computer.
+      ['4.1', 'hour', 246],
+      ['2.3', 'day', 3312],
+      ['1.33', 'hour', 80],
+    ])('takes %s %ss, to the minute', async (amount, unit, intervalMinutes) => {
+      render(<Harness setting={{ mode: 'interval', intervalMinutes: 2700 }} />);
+      type(screen.getByLabelText('Unit'), unit);
+      type(screen.getByLabelText('Amount'), amount);
+
+      expect(screen.queryByText('Choose between 15 minutes and 365 days.')).toBeNull();
+      await pass(DRAFT_SETTLE_MS);
+      expect(changes).toEqual([{ intervalMinutes }]);
+    });
+
     it('does not send an interval the backend would refuse, and says what is possible', async () => {
       render(<Harness setting={{ mode: 'interval', intervalMinutes: 2700 }} />);
       expect(isChosen('Custom')).toBe(true);

@@ -162,6 +162,35 @@ describe('useSettings', () => {
     expect(result.current.saving).toBe(false);
   });
 
+  it('says when everything on its way has been saved, and what was refused of it', async () => {
+    const { result } = await renderLoaded();
+    await expect(result.current.saved()).resolves.toBeNull();
+
+    const [first, second] = [deferred(), deferred()];
+    vi.mocked(updateSettings).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    // The folders do not answer, which is nothing a save has to do with.
+    vi.mocked(getSettings).mockReturnValue(new Promise(() => {}));
+    let outcome;
+    act(() => {
+      result.current.update({ copySpeed: 'gentle' });
+      result.current.saved().then((refused) => (outcome = refused));
+    });
+    // One more while the first is still being waited for.
+    act(() => {
+      result.current.update({ comparisonMode: 'full' });
+      result.current.refresh();
+    });
+
+    const refusal = new ApiError('The settings file cannot be written.', { status: 500 });
+    await act(async () => first.reject(refusal));
+    expect(outcome).toBeUndefined();
+    await act(async () => second.resolve(settingsResponse({ comparisonMode: 'full' })));
+    await waitFor(() => expect(outcome).toBe(refusal));
+
+    // Refused once is not refused for good.
+    await expect(result.current.saved()).resolves.toBeNull();
+  });
+
   it('keeps the saved value and records the error under its field when a save is refused', async () => {
     const { result } = await renderLoaded();
     const refusal = new ApiError('The destination folder cannot be the source folder or a folder inside it.', {

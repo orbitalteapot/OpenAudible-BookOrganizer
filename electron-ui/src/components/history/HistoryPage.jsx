@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, CircleSlash, History, Info, Trash2 } from 'lucide-react';
+import { isSaidByApp } from '../../api';
 import { formatDateTime, formatDay, formatElapsed, formatTime, pluralBooks, summariseRun } from '../../format';
 import { useHistory } from '../../hooks';
 import { describeProblems, MoreProblems, ProblemGroups } from '../sort/ProblemsList';
@@ -147,7 +148,7 @@ export default function HistoryPage({ runFinishedUtc, lostContact = false, onNav
           }
         />
 
-        {error && !(lostContact && errorCode === 'unreachable') && <Banner tone="critical">{error}</Banner>}
+        {error && !(lostContact && isSaidByApp(errorCode)) && <Banner tone="critical">{error}</Banner>}
 
         {runs !== null && count === 0 && (
           <EmptyState

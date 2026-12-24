@@ -139,7 +139,7 @@ public sealed class LibraryService(SettingsService settings)
     /// The reading <paramref name="token"/> stands for, made again when it is no longer in memory, as after a
     /// restart. Only when the export is still what it was, or the places in the list could be other books'.
     /// </summary>
-    private async Task<LoadedLibrary?> ReadingOfAsync(string token, CancellationToken cancellationToken)
+    public async Task<LoadedLibrary?> ReadingOfAsync(string token, CancellationToken cancellationToken)
     {
         if (InMemory() is { } library || !IsOfCurrentExport())
         {

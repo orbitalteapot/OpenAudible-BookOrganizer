@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cancelPreview, getPreview, startPreview } from '../api';
-import { unreachableMessage } from '../mode';
-import { IDLE_POLL_MS, isRunning, LOST_CONTACT_MS, RUNNING_POLL_MS } from './useRunStatus';
+import { describeLostContact, IDLE_POLL_MS, isRunning, RUNNING_POLL_MS } from './useRunStatus';
 
 /** The settings a preview is worked out from. A change to one makes the preview on screen out of date. */
 const BASIS = [
@@ -52,10 +51,11 @@ export default function usePreview({ settings, coverToken, runFinishedUtc }) {
         setPreview(next);
         setError(null);
         if (running) timer = setTimeout(ask, RUNNING_POLL_MS);
-      } catch {
+      } catch (err) {
         if (!active || id !== latest) return;
         failingSince ??= sentAt;
-        if (running && Date.now() - failingSince >= LOST_CONTACT_MS.running) setError(unreachableMessage());
+        const lostContact = running && describeLostContact(err, failingSince, running);
+        if (lostContact) setError(lostContact);
         timer = setTimeout(ask, IDLE_POLL_MS);
       }
     };

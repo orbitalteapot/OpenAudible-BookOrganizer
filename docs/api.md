@@ -335,18 +335,19 @@ nothing has been read since the server started.
 
 #### `GET /api/books/files`
 
-Which books are downloaded: `true` or `false` for each book, in the order of the list of books. This example is cut to the
-first three.
+Which books are downloaded: `true` or `false` for each book, in the order of the list of books. `v` is the `coverToken` that
+came with that list. Without it, the answer is about the list that was read last. This example is cut to the first three.
 
 ```sh
-curl http://127.0.0.1:5123/api/books/files
+curl 'http://127.0.0.1:5123/api/books/files?v=dde55e6cc0f6'
 ```
 
 ```json
 { "inSource": [true, true, true], "count": 46, "coverToken": "dde55e6cc0f6" }
 ```
 
-`coverToken` is the same as in the list of books it belongs to.
+`coverToken` is the same as in the list of books it belongs to. When the export has changed since and the server no longer
+has that list, the answer is status 404: read the export again.
 
 #### `GET /api/books/cover`
 

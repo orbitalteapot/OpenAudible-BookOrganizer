@@ -63,8 +63,8 @@ describe('HistoryPage', () => {
     expect(icon(/^Sort complete, but no book was found/)).toContain('text-critical');
   });
 
-  it('leaves it to the app to say that the organizer does not answer, once it does', async () => {
-    vi.mocked(getHistory).mockRejectedValue(new ApiError('No answer.', { code: 'unreachable' }));
+  it.each(['unreachable', 'signInNeeded'])('leaves it to the app to say that the organizer does not answer (%s), once it does', async (code) => {
+    vi.mocked(getHistory).mockRejectedValue(new ApiError('No answer.', { code }));
     const page = (lostContact) => <HistoryPage runFinishedUtc={null} lostContact={lostContact} onNavigate={vi.fn()} />;
     const { rerender } = render(page(false));
     expect(await screen.findByText('No answer.')).toBeTruthy();

@@ -59,11 +59,11 @@ function TimeField({ time, timeZone, onChange }) {
 /** An amount and its unit as one value, "6 hour", since neither means anything without the other. */
 const toMinutes = (interval) => {
   const [amount, unit] = interval.split(' ');
-  return amount === '' ? NaN : Number(amount) * INTERVAL_UNITS.find(({ value }) => value === unit).minutes;
+  return amount === '' ? NaN : Math.round(Number(amount) * INTERVAL_UNITS.find(({ value }) => value === unit).minutes);
 };
 const isInterval = (interval) => {
   const minutes = toMinutes(interval);
-  return Number.isInteger(minutes) && minutes >= SHORTEST_MINUTES && minutes <= LONGEST_MINUTES;
+  return minutes >= SHORTEST_MINUTES && minutes <= LONGEST_MINUTES;
 };
 
 function CustomInterval({ intervalMinutes, onChange }) {

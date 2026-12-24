@@ -1,3 +1,4 @@
+import { isSaidByApp } from '../../api';
 import PageHeader from '../ui/PageHeader';
 import { Banner, Card } from '../ui/Surface';
 import BackgroundCard from './BackgroundCard';
@@ -55,7 +56,7 @@ export default function AutomationPage({ settingsState, scheduleState, run, isEl
           description="Let the organizer sort on its own, with the folders and options from the Sort page."
         />
         {/* Not the organizer being out of reach while the app's own notice already says so. */}
-        {error && !(lostContact && errorCode === 'unreachable') && <Banner tone="critical">{error}</Banner>}
+        {error && !(lostContact && isSaidByApp(errorCode)) && <Banner tone="critical">{error}</Banner>}
         <ScheduleCard
           scheduleState={scheduleState}
           settings={settings}

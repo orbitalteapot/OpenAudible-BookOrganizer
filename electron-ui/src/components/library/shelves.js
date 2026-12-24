@@ -1,4 +1,4 @@
-import { bookAuthors, seriesNumber } from '../../layout';
+import { bookAuthors, sequenceNumbers, seriesNumber } from '../../layout';
 import { durationMinutes } from '../../format';
 import { collator, compareBooks } from '../../sorting';
 
@@ -7,8 +7,6 @@ import { collator, compareBooks } from '../../sorting';
  * number), and everything before such a number is not missing.
  */
 const HIGHEST_COUNTED = 300;
-
-const RANGE = /(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?/g;
 
 export const SHELF_SORTS = {
   name: { label: 'Name', spoken: 'name', dir: 'asc', key: (shelf) => shelf.name },
@@ -21,8 +19,9 @@ export const SHELF_SORTS = {
 /** The whole numbers a book fills in its series: 3 for "3", 1 to 3 for "1-3", none for "2.5". */
 function filledNumbers(book) {
   const numbers = [];
-  for (const [, first, last] of String(book.seriesSequence ?? '').matchAll(RANGE)) {
-    const to = Math.min(Number(last ?? first), HIGHEST_COUNTED);
+  for (const { first, last } of sequenceNumbers(book.seriesSequence)) {
+    // Not `last` alone: "5-3" is no range, but its book does stand at 5.
+    const to = Math.min(Math.max(Number(first), Number(last)), HIGHEST_COUNTED);
     for (let number = Math.ceil(Number(first)); number <= to; number++) numbers.push(number);
   }
   return numbers;
@@ -40,10 +39,10 @@ function missingRuns(books) {
   return runs;
 }
 
-/** Where a book stands on its shelf. One without a number goes after those that have one. */
+/** Where a book stands on its shelf. One without a number to count by goes after those that have one. */
 function place(book) {
-  const number = seriesNumber(book.seriesSequence);
-  return number === null ? Infinity : Number.parseFloat(number);
+  const number = Number.parseFloat(seriesNumber(book.seriesSequence));
+  return Number.isNaN(number) ? Infinity : number;
 }
 
 const byTitle = compareBooks('title', 'asc');
@@ -152,6 +151,8 @@ function shelfItems(shelf) {
     }
     items.push({ book, width: spineWidth(book) });
   }
+  // Those before a number further on in a list: "1, 5" stands at 1.
+  for (const gap of runs) items.push({ gap, width: SPINE.min });
   return items;
 }
 

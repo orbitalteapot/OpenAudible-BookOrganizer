@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { formatDateTime, RUN_COUNTS, summariseRun } from '../../format';
+import { formatDateTime, pluralBooks, RUN_COUNTS, summariseRun } from '../../format';
 import { isRunning, useFocusFallback } from '../../hooks';
 import Button from '../ui/Button';
 import { Banner, Card, ProgressBar, Stat } from '../ui/Surface';
@@ -130,7 +130,7 @@ export default function ProgressCard({ status, cancel, focusRequested = false, o
             <span className="font-medium text-fg">{phase}</span>
             {!preparing && status.totalBooks > 0 && (
               <span className="text-fg-subtle">
-                {(status.currentBook || 0).toLocaleString()} of {status.totalBooks.toLocaleString()} books
+                {(status.currentBook || 0).toLocaleString()} of {pluralBooks(status.totalBooks)}
               </span>
             )}
             {!preparing && <span className="ml-auto font-medium text-fg">{percentage.toFixed(0)}%</span>}
