@@ -150,7 +150,7 @@ public static class BookOrganizerServer
         {
             if (!LocalRequestGuard.IsKnownName(context.Request, config))
             {
-                var name = context.Request.Host.Host;
+                var name = LocalRequestGuard.NameOf(context.Request);
                 if (Interlocked.Exchange(ref hasLoggedName, 1) == 0)
                 {
                     app.Logger.LogWarning(
@@ -172,6 +172,12 @@ public static class BookOrganizerServer
             }
             else
             {
+                if (context.Request.HasJsonContentType())
+                {
+                    // It is UTF-8 by now, and the framework cannot read a charset in quotes, which HTTP allows.
+                    context.Request.ContentType = "application/json";
+                }
+
                 await next(context);
             }
         });

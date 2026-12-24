@@ -632,6 +632,8 @@ public class SettingsServiceTests
     [InlineData(" Books.Example.com. ,, nas ", "books.example.com nas")]
     [InlineData("https://books.example.com/, nas.local:5123", "books.example.com nas.local")]
     [InlineData("book_organizer,bücher.example", "book_organizer xn--bcher-kva.example")]
+    [InlineData("Bu\u0308cher.example,xn--bcher-kva.example,faß.example", "xn--bcher-kva.example xn--bcher-kva.example xn--fa-hia.example")]
+    [InlineData("xn--a", "xn--a")]
     public void Allowed_hosts_are_read_as_people_write_them(string value, string names)
     {
         var config = ServerConfig.FromEnvironment(Env(("ALLOWED_HOSTS", value)));

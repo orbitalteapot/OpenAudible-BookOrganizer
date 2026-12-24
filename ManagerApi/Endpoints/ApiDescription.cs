@@ -45,7 +45,7 @@ public static class ApiDescription
                 if (method != HttpMethod.Get)
                 {
                     AddRefusal(operation, StatusCodes.Status403Forbidden, "Sent by the page of another web site.");
-                    AddRefusal(operation, StatusCodes.Status415UnsupportedMediaType, "Not sent as application/json.");
+                    AddRefusal(operation, StatusCodes.Status415UnsupportedMediaType, "Not sent as application/json, in UTF-8.");
                     RequireJson(operation);
                 }
             }

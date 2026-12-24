@@ -456,17 +456,20 @@ public class ApiEndpointTests
     [InlineData(ServerConfig.DefaultBindUrl, null)]
     public async Task With_allowed_hosts_set_only_those_names_and_addresses_are_answered(string bindUrl, string? password)
     {
-        var config = ServerConfig.FromEnvironment(name => name == "ALLOWED_HOSTS" ? "books.example.com, NAS.local" : null);
+        var config = ServerConfig.FromEnvironment(name => name == "ALLOWED_HOSTS" ? "books.example.com, NAS.local, bücher.example" : null);
         await using var app = new ApiFactory(config with { BindUrl = bindUrl, Password = password });
+        // The test server cannot be sent a name like "xn--a", which decodes to nothing.
+        app.UseKestrel(0);
+        app.StartServer();
         using var client = app.CreateClient();
         var admitted = password is null ? HttpStatusCode.OK : HttpStatusCode.Unauthorized;
 
-        foreach (var host in new[] { "books.example.com", "Books.Example.com:8443", "nas.local.", "localhost:5123", "192.168.1.20:5123", "[fd00::20]:5123" })
+        foreach (var host in new[] { "books.example.com", "Books.Example.com:8443", "nas.local.", "xn--bcher-kva.example", "XN--BCHER-KVA.example:80", "localhost:5123", "192.168.1.20:5123", "[fd00::20]:5123" })
         {
             await ExpectStatus(await Get("/api/settings", host), admitted);
         }
 
-        foreach (var host in new[] { "evil.example", "books.example.com.evil.example", "example.com", "192.168.1.20.evil.example" })
+        foreach (var host in new[] { "evil.example", "books.example.com.evil.example", "example.com", "192.168.1.20.evil.example", "xn--mnchen-3ya.example", "xn--a" })
         {
             foreach (var path in new[] { "/api/settings", "/", "/api/openapi.json" })
             {
@@ -497,16 +500,20 @@ public class ApiEndpointTests
     [Fact]
     public async Task A_page_under_an_allowed_name_may_send_changes_to_a_server_only_its_proxy_can_reach()
     {
-        await using var app = new ApiFactory(new ServerConfig { AllowedHosts = ["books.example.com"] });
+        await using var app = new ApiFactory(new ServerConfig { AllowedHosts = ["books.example.com", "xn--bcher-kva.example"] });
         using var client = app.CreateClient();
 
-        await ExpectStatus(await Save("https://books.example.com"), HttpStatusCode.OK);
-        await ExpectStatus(await Save("https://evil.example"), HttpStatusCode.Forbidden);
+        foreach (var name in new[] { "books.example.com", "xn--bcher-kva.example" })
+        {
+            await ExpectStatus(await Save(name, $"https://{name}"), HttpStatusCode.OK);
+            await ExpectStatus(await Save(name, "https://evil.example"), HttpStatusCode.Forbidden);
+            await ExpectStatus(await Save(name, "https://xn--a"), HttpStatusCode.Forbidden);
+        }
 
-        Task<HttpResponseMessage> Save(string origin)
+        Task<HttpResponseMessage> Save(string host, string origin)
         {
             var request = new HttpRequestMessage(HttpMethod.Put, "/api/settings") { Content = JsonContent.Create(new { copySpeed = "gentle" }) };
-            request.Headers.Host = "books.example.com";
+            request.Headers.Host = host;
             request.Headers.Add("Origin", origin);
             return client.SendAsync(request);
         }
@@ -942,7 +949,7 @@ public class ApiEndpointTests
     }
 
     [Fact]
-    public async Task A_request_that_is_too_large_or_in_an_unknown_encoding_says_so()
+    public async Task A_request_that_is_too_large_says_so()
     {
         await using var app = new ApiFactory(new ServerConfig());
         // Only the real server puts a limit to the size of a request.
@@ -956,11 +963,33 @@ public class ApiEndpointTests
         large.Headers.ExpectContinue = true;
         var body = await ExpectStatus(await client.SendAsync(large), HttpStatusCode.RequestEntityTooLarge);
         Assert.Contains("too large", body.GetProperty("error").GetString());
+    }
 
-        using var unknown = new StringContent("{}");
-        unknown.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse("application/json; charset=klingon");
-        body = await ExpectStatus(await client.PutAsync("/api/settings", unknown), HttpStatusCode.UnsupportedMediaType);
-        Assert.Contains("application/json", body.GetProperty("error").GetString());
+    [Theory]
+    [InlineData("application/json", HttpStatusCode.OK)]
+    [InlineData("application/json; charset=UTF-8", HttpStatusCode.OK)]
+    [InlineData("application/json; charset=\"utf-8\"", HttpStatusCode.OK)]
+    [InlineData("application/json; charset=klingon", HttpStatusCode.UnsupportedMediaType)]
+    [InlineData("application/json; charset=utf-7", HttpStatusCode.UnsupportedMediaType)]
+    [InlineData("application/json; charset=utf-16", HttpStatusCode.UnsupportedMediaType)]
+    [InlineData("text/plain; charset=utf-8", HttpStatusCode.UnsupportedMediaType)]
+    public async Task Only_json_in_utf_8_is_read_and_anything_else_is_told_so(string contentType, HttpStatusCode expected)
+    {
+        await using var app = new ApiFactory(new ServerConfig());
+        using var client = app.CreateClient();
+        using var content = new ByteArrayContent("""{"copySpeed":"gentle"}"""u8.ToArray());
+        content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+
+        var body = await ExpectStatus(await client.PutAsync("/api/settings", content), expected);
+
+        if (expected == HttpStatusCode.OK)
+        {
+            Assert.Equal("gentle", body.GetProperty("copySpeed").GetString());
+        }
+        else
+        {
+            Assert.Equal("Send the request as JSON in UTF-8 (Content-Type: application/json).", body.GetProperty("error").GetString());
+        }
     }
 
     [Fact]

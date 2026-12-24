@@ -55,7 +55,7 @@ A server that only answers to certain names refuses a request for any other name
 
 ### JSON
 
-Requests and answers are JSON. Every request that is not a `GET` needs this header, **also when it has no body**:
+Requests and answers are JSON in UTF-8. Every request that is not a `GET` needs this header, **also when it has no body**:
 
 ```text
 Content-Type: application/json
@@ -101,7 +101,7 @@ A request that is refused gets an error status and says why:
 | 404 | There is no such address, or no such cover. |
 | 409 | A sort is running already. |
 | 413 | The request is too large. |
-| 415 | The `Content-Type` header is missing, is not JSON, or names an unknown encoding. |
+| 415 | The `Content-Type` header is missing, is not JSON, or names an encoding other than UTF-8. |
 
 An address the API does not have gets status 404 too. If you get HTML, the address does not start with `/api/`.
 

@@ -29,6 +29,12 @@ public static class LocalRequestGuard
     private static readonly string[] AppPageOrigins = ["null", "file://"];
 
     /// <summary>
+    /// The name <paramref name="request"/> was sent to, as it was sent. <see cref="HttpRequest.Host"/> turns
+    /// "xn--bcher-kva" into "bücher", which is not how a name is allowed, and fails on one it cannot turn.
+    /// </summary>
+    public static string NameOf(HttpRequest request) => new HostString(request.Headers.Host.ToString()).Host;
+
+    /// <summary>
     /// Whether the name <paramref name="request"/> was sent to can be this server's own. A web site can point
     /// its name at the server's address, and to the browser its page is then the server's own. It cannot do
     /// that with an IP address or localhost.
@@ -46,7 +52,7 @@ public static class LocalRequestGuard
 
         // A browser always names a host; only a simple monitoring tool leaves it out. The dot some write at
         // the end is not part of the name.
-        var host = request.Host.Host.TrimEnd('.');
+        var host = NameOf(request).TrimEnd('.');
         return host.Length == 0 ||
                IPAddress.TryParse(host, out _) ||
                string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
@@ -76,17 +82,17 @@ public static class LocalRequestGuard
 
         return MediaTypeHeaderValue.TryParse(request.ContentType, out var contentType) &&
                contentType.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) &&
-               // In an encoding that can be read, or reading it would fail as if the fault were the server's.
-               (!contentType.Charset.HasValue || contentType.Encoding is not null)
+               (!contentType.Charset.HasValue ||
+                HeaderUtilities.RemoveQuotes(contentType.Charset).Equals("utf-8", StringComparison.OrdinalIgnoreCase))
             ? null
-            : (StatusCodes.Status415UnsupportedMediaType, "Send the request as JSON (Content-Type: application/json).");
+            : (StatusCodes.Status415UnsupportedMediaType, "Send the request as JSON in UTF-8 (Content-Type: application/json).");
     }
 
     private static bool IsAllowedOrigin(string origin, HttpRequest request, ServerConfig config)
     {
         return DevServerOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
                AppPageOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
-               string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(origin, $"{request.Scheme}://{request.Headers.Host}", StringComparison.OrdinalIgnoreCase) ||
                (Uri.TryCreate(origin, UriKind.Absolute, out var page) && IsAllowedHost(page.IdnHost, config));
     }
 

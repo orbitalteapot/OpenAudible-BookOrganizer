@@ -391,9 +391,9 @@ everyone but the proxy.
 
 ## Other settings of the background service
 
-Most things are chosen on the web page. A few are only set outside it, such as `WEBHOOK_URL` and `ALLOWED_HOSTS`, and some can be fixed there,
-such as `SORT_SCHEDULE`. They go in the same place as the address and the password above. The Docker guide lists
-[every variable](docker.md#settings).
+Most things are chosen on the web page. A few are only set outside it, such as `WEBHOOK_URL` and `ALLOWED_HOSTS`, and
+some can be fixed there, such as `SORT_SCHEDULE`. They go in the same place as the address and the password above. The
+Docker guide lists [every variable](docker.md#settings).
 
 **Installed with the script, or from a Linux package.** Add a line for each to `server.env`, then restart the service. Put
 single quotes around a value with a space in it, and around a web address:
