@@ -215,11 +215,18 @@ public static class SourceFileLocator
         }
     }
 
-    private static string GetPortableFileName(string value)
+    /// <summary>The file name in <paramref name="value"/>, a path written on this system or any other.</summary>
+    internal static string GetPortableFileName(string value)
     {
         var separatorIndex = value.LastIndexOfAny(['/', '\\']);
         return separatorIndex >= 0 ? value[(separatorIndex + 1)..] : value;
     }
+
+    /// <summary><paramref name="name"/> without its extension when that is an audio one: "Mr. Fox" has none.</summary>
+    internal static string WithoutAudioExtension(string name) =>
+        IsAudioExtension(Path.GetExtension(name)) ? Path.GetFileNameWithoutExtension(name) : name;
+
+    internal static bool IsAudioFile(string path) => IsAudioExtension(Path.GetExtension(path));
 
     private static bool IsAudioExtension(string? extension)
     {

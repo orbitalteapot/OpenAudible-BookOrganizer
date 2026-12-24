@@ -69,6 +69,9 @@ internal static class FileComparison
     /// What <see cref="AreSameQuick"/> compares of one file, to keep and compare with later: its size and a
     /// hash of the same sampled chunks. Two files with equal stamps are the same to <see cref="AreSameQuick"/>.
     /// Null when the file is not there or cannot be read right now.
+    ///
+    /// A details file (see <see cref="DetailsFile"/>) is hashed whole. It is small, and it is text a person may
+    /// well edit: a word changed for one as long, between the chunks, would otherwise be lost to the next sort.
     /// </summary>
     internal static ContentStamp? Stamp(string filePath)
     {
@@ -76,6 +79,11 @@ internal static class FileComparison
         {
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, SampleSize);
             var length = stream.Length;
+            if (string.Equals(Path.GetExtension(filePath), DetailsFile.Extension, StringComparison.OrdinalIgnoreCase))
+            {
+                return new ContentStamp(length, Convert.ToHexStringLower(SHA256.HashData(stream)));
+            }
+
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[SampleSize];
             foreach (var offset in GetSampleOffsets(length))
@@ -181,6 +189,20 @@ internal static class FileComparison
             {
                 ArrayPool<byte>.Shared.Return(buffer2);
             }
+        }
+    }
+
+    /// <summary>Whether the file holds exactly <paramref name="content"/>. False when it is not there or cannot be read right now.</summary>
+    internal static bool Holds(string filePath, byte[] content)
+    {
+        try
+        {
+            return new FileInfo(filePath) is { Exists: true } file && file.Length == content.Length &&
+                   File.ReadAllBytes(filePath).AsSpan().SequenceEqual(content);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
         }
     }
 

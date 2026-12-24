@@ -35,7 +35,7 @@ public static class SortPathValidator
     {
         if (string.IsNullOrWhiteSpace(csvPath))
         {
-            return new SortPathProblem(SortPathField.Csv, SortPathProblemCode.NotSet, "No library export (CSV file) is set.");
+            return new SortPathProblem(SortPathField.Csv, SortPathProblemCode.NotSet, "No library export is set.");
         }
 
         return File.Exists(csvPath)

@@ -12,8 +12,6 @@ namespace AudioFileSorter;
 /// </summary>
 public class FileSorter
 {
-    private const int CopyBufferSize = 81920;
-    private const string PartialFileSuffix = ".oabo-partial";
     private const string NotFoundMessage = "No audio file for this book in the source folder";
 
     /// <summary>What problems about the destination as a whole, rather than one book, are listed under.</summary>
@@ -37,6 +35,7 @@ public class FileSorter
     /// The destination's record of its books cannot be read right now (see <see cref="LibraryManifest.Load"/>),
     /// or cannot be brought up to date before sorting (see <see cref="SaveBeforeSorting"/>). Nothing was sorted.
     /// </exception>
+    /// <exception cref="SortBusyException">Another sort is running for this destination. Nothing was sorted.</exception>
     public async Task<SortSummary> SortAudioFiles(
         string source,
         string destination,
@@ -57,71 +56,175 @@ public class FileSorter
         }
 
         var destinationRoot = Path.GetFullPath(destination);
+
+        // Before the record is read: what another sort is about to change must not be planned from.
+        using var destinationLock = DestinationLock.Acquire(destinationRoot);
         var manifest = LibraryManifest.Load(destinationRoot);
         SaveBeforeSorting(manifest);
-        var tally = new RunTally(books.Count, progress);
-        if (manifest.Problem is not null)
-        {
-            tally.AddProblem(new SortProblem(SortProblemKind.Warning, DestinationProblemSubject, manifest.Problem));
-        }
 
-        var attempted = new ConcurrentBag<Attempt>();
-        var vacatedFolders = new ConcurrentBag<string>();
-        var ownership = new FileOwnership(manifest);
+        var run = new Run(source, destinationRoot, books, options, manifest, new RunTally(books.Count, progress));
         try
         {
-            var planner = new SortPlanner();
-            var planned = planner.Plan(books, source, destinationRoot, manifest, cancellationToken);
-
-            foreach (var item in planned.Where(item => item.HasWork && item.Warning is not null))
-            {
-                tally.AddProblem(new SortProblem(SortProblemKind.Warning, item.Title, item.Warning!));
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            tally.ReportStart();
-
-            var parallelOptions = new ParallelOptions
-            {
-                MaxDegreeOfParallelism = options.MaxParallelism,
-                CancellationToken = cancellationToken
-            };
-
-            await Parallel.ForEachAsync(planned, parallelOptions, async (item, ct) =>
-            {
-                // Before its files move, whatever then comes of it: a book whose copy fails or is
-                // cancelled once its files are in its new folder is in that folder, and the record
-                // has to say so, or a later book of its title may be given it.
-                var attempt = new Attempt(item);
-                if (item.HasWork)
-                {
-                    attempted.Add(attempt);
-                }
-
-                var (outcome, problem) = await SortBookAsync(attempt, options.ComparisonMode, ownership, vacatedFolders, ct);
-                tally.Finish(item.Title, outcome, problem);
-            });
-
-            // After every book's outcome: the problems list keeps only the first few hundred, and a
-            // library with hundreds of loose files must not crowd out why a book failed.
-            foreach (var warning in planner.Warnings)
-            {
-                tally.AddProblem(new SortProblem(SortProblemKind.Warning, DestinationProblemSubject, warning));
-            }
-
+            await SortBooksAsync(run, () => new LiveFiles(), cancellationToken);
         }
         finally
         {
             // Only once every copy has finished: a folder one book moved out of can be the folder
             // another book is about to be copied into.
-            RemoveEmptiedFolders(vacatedFolders, destinationRoot);
+            RemoveEmptiedFolders(run.Attempts.SelectMany(attempt => attempt.Files.LeftFolders), destinationRoot);
 
             // Whatever ended the run: the books sorted before a cancel or a failure are where they
             // are, and the next sort has to know they are theirs.
-            SaveManifest(manifest, attempted, tally);
+            SaveManifest(run);
         }
 
-        return tally.ToSummary();
+        return run.Tally.ToSummary();
+    }
+
+    /// <summary>
+    /// Finds out what <see cref="SortAudioFiles"/> would do with the same arguments, without writing anything
+    /// to the destination: no file, no folder, no record, no lock. The books are planned and compared
+    /// by the same code, in full when <see cref="SortOptions.ComparisonMode"/> says so, which takes as long as
+    /// a sort's checks do. What only shows on writing is not foreseen: a full disk, a folder that cannot be written.
+    ///
+    /// A destination that does not exist is previewed as an empty one: whether to create it is asked when sorting.
+    /// </summary>
+    /// <inheritdoc cref="SortAudioFiles" path="/param"/>
+    /// <exception cref="SortPathException">The paths cannot be used; see <see cref="SortPathValidator"/>.</exception>
+    /// <exception cref="IOException">The destination's record of its books cannot be read right now.</exception>
+    public async Task<SortPreview> PreviewAsync(
+        string source,
+        string destination,
+        IReadOnlyList<OpenAudible> books,
+        SortOptions? options = null,
+        IProgress<SortProgressInfo>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(books);
+
+        var pathProblem = SortPathValidator.ValidateSource(source) ?? SortPathValidator.InspectDestination(source, destination);
+        if (pathProblem is not null and not { Code: SortPathProblemCode.DestinationMissing })
+        {
+            throw new SortPathException(pathProblem);
+        }
+
+        var destinationRoot = Path.GetFullPath(destination);
+        var run = new Run(
+            source, destinationRoot, books, options ?? SortOptions.Default,
+            LibraryManifest.Load(destinationRoot), new RunTally(books.Count, progress));
+
+        var movedAway = PreviewFiles.NothingMoved();
+        await SortBooksAsync(run, () => new PreviewFiles(movedAway), cancellationToken);
+        foreach (var attempt in run.Attempts)
+        {
+            if (LeftBehindBy(run.Manifest, attempt) is { } left && LeftBehindProblem(run.Manifest, attempt.Item, left) is { } problem)
+            {
+                run.Tally.AddProblem(problem);
+            }
+        }
+
+        var items = run.Results.Select(result => ToPreviewItem(result, destinationRoot)).ToList();
+        var summary = run.Tally.ToSummary();
+        return new SortPreview(
+            summary.TotalBooks, summary.Counts, items.Sum(item => item.Bytes), items, summary.Problems, summary.ProblemCount);
+    }
+
+    private static PreviewItem ToPreviewItem(BookResult result, string destinationRoot)
+    {
+        var item = result.Item;
+        var to = item.TargetDirectory is null ? null : RelativeFolder(destinationRoot, item.TargetDirectory);
+        var from = result.Files.LeftFolders.Count == 0 ? null : RelativeFolder(destinationRoot, result.Files.LeftFolders[0]);
+        var messages = new[] { item.HasWork ? item.Warning : null, result.Problem?.Message }.OfType<string>().ToList();
+
+        // A book that failed has left nothing that is worth telling where from: the message says what is wrong.
+        return new PreviewItem(
+            item.Title,
+            result.Outcome,
+            result.Outcome == PreviewAction.Moved || (from != to && result.Outcome != PreviewAction.Failed) ? from : null,
+            to,
+            result.Outcome == PreviewAction.Failed ? 0 : result.Files.BytesWritten,
+            messages.Count == 0 ? null : string.Join(" ", messages));
+    }
+
+    private static string RelativeFolder(string root, string folder) =>
+        Path.GetRelativePath(root, folder).Replace(Path.DirectorySeparatorChar, '/');
+
+    /// <summary>One sort, or one preview: what it was given, and what has come of it so far.</summary>
+    private sealed record Run(
+        string Source,
+        string DestinationRoot,
+        IReadOnlyList<OpenAudible> Books,
+        SortOptions Options,
+        LibraryManifest Manifest,
+        RunTally Tally)
+    {
+        /// <summary>The books set to work on, whatever then came of each.</summary>
+        public ConcurrentBag<Attempt> Attempts { get; } = [];
+
+        /// <summary>What came of each book, in the export's order. Complete once the run is.</summary>
+        public BookResult[] Results { get; } = new BookResult[Books.Count];
+    }
+
+    /// <summary>What came of one book, and what was done to the destination for it.</summary>
+    private sealed record BookResult(PlannedCopy Item, PreviewAction Outcome, SortProblem? Problem, DestinationFiles Files);
+
+    /// <summary>
+    /// Plans every book of <paramref name="run"/> and sorts each through a <see cref="DestinationFiles"/> of its own
+    /// from <paramref name="newFiles"/>, which alone decides whether anything is written.
+    /// </summary>
+    private static async Task SortBooksAsync(Run run, Func<DestinationFiles> newFiles, CancellationToken cancellationToken)
+    {
+        var (tally, options) = (run.Tally, run.Options);
+        if (run.Manifest.Problem is not null)
+        {
+            tally.AddProblem(new SortProblem(SortProblemKind.Warning, DestinationProblemSubject, run.Manifest.Problem));
+        }
+
+        var ownership = new FileOwnership(run.Manifest);
+        var planner = new SortPlanner(options);
+        var planned = planner.Plan(run.Books, run.Source, run.DestinationRoot, run.Manifest, cancellationToken);
+
+        foreach (var item in planned.Where(item => item.HasWork && item.Warning is not null))
+        {
+            tally.AddProblem(new SortProblem(SortProblemKind.Warning, item.Title, item.Warning!));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        tally.ReportStart();
+
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = options.MaxParallelism,
+            CancellationToken = cancellationToken
+        };
+
+        // The books that wait for a folder last, once the books they wait for have left it.
+        var numbered = planned.Select((item, index) => (Item: item, Index: index)).ToLookup(book => book.Item.WaitsForFolder);
+        foreach (var batch in new[] { numbered[false], numbered[true] })
+        {
+            await Parallel.ForEachAsync(batch, parallelOptions, async (book, ct) =>
+            {
+                // Before its files move, whatever then comes of it: a book whose copy fails or is
+                // cancelled once its files are in its new folder is in that folder, and the record
+                // has to say so, or a later book of its title may be given it.
+                var attempt = new Attempt(book.Item, newFiles());
+                if (book.Item.HasWork)
+                {
+                    run.Attempts.Add(attempt);
+                }
+
+                var (outcome, problem) = await SortBookAsync(run, attempt, ownership, ct);
+                run.Results[book.Index] = new BookResult(book.Item, outcome, problem, attempt.Files);
+                tally.Finish(book.Item.Title, outcome, problem);
+            });
+        }
+
+        // After every book's outcome: the problems list keeps only the first few hundred, and a
+        // library with hundreds of loose files must not crowd out why a book failed.
+        foreach (var warning in planner.Warnings)
+        {
+            tally.AddProblem(new SortProblem(SortProblemKind.Warning, DestinationProblemSubject, warning));
+        }
     }
 
     /// <summary>
@@ -171,17 +274,16 @@ public class FileSorter
     /// A file proven this run goes on record with what it holds now; one kept from before with what it
     /// held when it first went on record, never what it holds now (see <see cref="LibraryManifest.Set"/>).
     /// </summary>
-    private static void SaveManifest(LibraryManifest manifest, IEnumerable<Attempt> attempted, RunTally tally)
+    private static void SaveManifest(Run run)
     {
+        var (manifest, tally) = (run.Manifest, run.Tally);
         var sameFile = StringComparer.FromComparison(PathSanitizer.PathComparison);
-        foreach (var attempt in attempted.Where(attempt => attempt.Item.BookId is not null && attempt.Proven.Count > 0))
+        foreach (var attempt in run.Attempts.Where(attempt => attempt.Item.BookId is not null && attempt.Proven.Count > 0))
         {
             var item = attempt.Item;
             var recorded = manifest.Get(item.BookId!);
 
-            // As the disk tells folders apart: on a case-sensitive one "Author/foo" is not the book's "Author/Foo",
-            // and the names recorded for the one must never be taken for files in the other.
-            var moved = recorded is not null && !string.Equals(recorded.Folder, item.TargetDirectory, PathSanitizer.PathComparison);
+            var moved = HasMovedFrom(recorded, item);
             var proven = attempt.Proven
                 .Where(File.Exists)
                 .Select(Path.GetFileName)
@@ -203,10 +305,13 @@ public class FileSorter
             {
                 Stamps = kept.ToDictionary(name => name, name => recorded!.Stamps[name], StringComparer.Ordinal)
             };
+
+            // Asked before the book's entry is replaced: it goes by what was recorded for it.
+            var left = LeftBehindBy(manifest, attempt);
             Record(manifest, item.BookId!, entry, tally);
-            if (moved)
+            if (left is not null)
             {
-                KeepLeftBehind(manifest, item, recorded!, tally);
+                KeepLeftBehind(manifest, item, left, tally);
             }
         }
 
@@ -225,9 +330,10 @@ public class FileSorter
     }
 
     /// <summary>One book this run set to work on, and what of it has been proven so far.</summary>
-    private sealed class Attempt(PlannedCopy item)
+    private sealed class Attempt(PlannedCopy item, DestinationFiles files)
     {
         public PlannedCopy Item { get; } = item;
+        public DestinationFiles Files { get; } = files;
 
         /// <summary>
         /// The files in the book's folder proven to be its own, added as each settles, so a run cancelled
@@ -240,25 +346,55 @@ public class FileSorter
     }
 
     /// <summary>
+    /// Whether the book's folder is another than the one <paramref name="recorded"/> for it. As the disk tells
+    /// folders apart: on a case-sensitive one "Author/foo" is not the book's "Author/Foo", and the names
+    /// recorded for the one must never be taken for files in the other.
+    /// </summary>
+    private static bool HasMovedFrom(ManifestEntry? recorded, PlannedCopy item) =>
+        recorded is not null && !string.Equals(recorded.Folder, item.TargetDirectory, PathSanitizer.PathComparison);
+
+    /// <summary>What a book that moved left in its old folder, as its new folder already had a file of the name, or null when nothing.</summary>
+    private static ManifestEntry? LeftBehindBy(LibraryManifest manifest, Attempt attempt)
+    {
+        if (attempt.Item.BookId is not { } bookId || attempt.Proven.Count == 0 ||
+            manifest.Get(bookId) is not { } recorded || !HasMovedFrom(recorded, attempt.Item))
+        {
+            return null;
+        }
+
+        var left = recorded.Files.Where(name => recorded.Stamps.ContainsKey(name) && attempt.Files.Exists(Path.Combine(recorded.Folder, name))).ToList();
+        return left.Count == 0 ? null : recorded with { Files = left };
+    }
+
+    /// <summary>
     /// Keeps on record, apart from the book, the files a book that moved left in its old folder (its
     /// new folder already had a file of the name, which is never replaced), so that folder is still
     /// given to no other book, and names them in the problems for the person to sort out.
     /// </summary>
-    private static void KeepLeftBehind(LibraryManifest manifest, PlannedCopy item, ManifestEntry recorded, RunTally tally)
+    private static void KeepLeftBehind(LibraryManifest manifest, PlannedCopy item, ManifestEntry left, RunTally tally)
     {
-        var left = recorded.Files.Where(name => recorded.Stamps.ContainsKey(name) && File.Exists(Path.Combine(recorded.Folder, name))).ToList();
-        if (left.Count == 0)
+        Record(manifest, $"{item.BookId} left in {RelativeFolder(manifest.Root, left.Folder)}", left, tally);
+        if (LeftBehindProblem(manifest, item, left) is { } problem)
         {
-            return;
+            tally.AddProblem(problem);
+        }
+    }
+
+    /// <summary>What to say about the files a book left behind. Null for only a cover or details, which are in no one's way.</summary>
+    private static SortProblem? LeftBehindProblem(LibraryManifest manifest, PlannedCopy item, ManifestEntry left)
+    {
+        var files = left.Files.Where(name => !PlannedCopy.IsCourtesyFile(name)).ToList();
+        if (files.Count == 0)
+        {
+            return null;
         }
 
-        var relativeFolder = Path.GetRelativePath(manifest.Root, recorded.Folder);
-        Record(manifest, $"{item.BookId} left in {relativeFolder.Replace(Path.DirectorySeparatorChar, '/')}", recorded with { Files = left }, tally);
-        tally.AddProblem(new SortProblem(
+        var relativeFolder = Path.GetRelativePath(manifest.Root, left.Folder);
+        return new SortProblem(
             SortProblemKind.Warning,
             item.Title,
-            $"Left {string.Join(", ", left.Select(name => $"\"{Path.Combine(relativeFolder, name)}\""))} in the folder the book moved out of, " +
-            "as its new folder already has a file of that name. No other book is filed in that folder; if it is an old copy, delete it."));
+            $"Left {string.Join(", ", files.Select(name => $"\"{Path.Combine(relativeFolder, name)}\""))} in the folder the book moved out of, " +
+            "as its new folder already has a file of that name. No other book is filed in that folder; if it is an old copy, delete it.");
     }
 
     /// <summary>Records a book's entry, and says so when it cannot be: then nothing keeps another book out of its folder.</summary>
@@ -310,17 +446,6 @@ public class FileSorter
         }
     }
 
-    /// <summary>Where one book ended up. Each maps to one bucket of <see cref="SortCounts"/>.</summary>
-    private enum BookOutcome
-    {
-        New,
-        Updated,
-        Moved,
-        UpToDate,
-        NotFound,
-        Failed
-    }
-
     /// <summary>What one file needed.</summary>
     private enum FileOutcome
     {
@@ -357,50 +482,49 @@ public class FileSorter
         public bool IsRecordedFor(string? bookId, string path) => bookId is not null && manifest.IsRecorded(bookId, path);
 
         /// <summary>
-        /// Whether <paramref name="file"/> may be moved into place for the book whose download is
-        /// <paramref name="source"/>. Never by its name or where it lies alone, not even a PDF named
-        /// like the book beside the book's own audio: older versions numbered each type of file on its
+        /// Whether <paramref name="file"/> may be moved into place for the book, whose download
+        /// <paramref name="isTheBooks"/> compares it with when there is one. Never by its name or where it
+        /// lies alone, not even a PDF named like the book beside the book's own audio: older versions numbered each type of file on its
         /// own, so beside one book's "Title.m4b" lies the "Title.pdf" of a same-titled book that had only
         /// its PDF then, and that may be its only copy. Moved in, it would go on record as the book's,
         /// and the book's next download of its PDF would replace it.
         /// </summary>
-        public bool MayMove(string? bookId, string file, string? source)
+        public bool MayMove(string? bookId, string file, Func<string, bool>? isTheBooks)
         {
-            return IsRecordedFor(bookId, file) || (source is not null && FileComparison.AreSameQuick(source, file));
+            return IsRecordedFor(bookId, file) || (isTheBooks is not null && isTheBooks(file));
         }
     }
 
     /// <summary>Sorts one book, turning anything that goes wrong into a problem for the report.</summary>
-    private static async Task<(BookOutcome Outcome, SortProblem? Problem)> SortBookAsync(
+    private static async Task<(PreviewAction Outcome, SortProblem? Problem)> SortBookAsync(
+        Run run,
         Attempt attempt,
-        FileComparisonMode comparisonMode,
         FileOwnership ownership,
-        ConcurrentBag<string> vacatedFolders,
         CancellationToken cancellationToken)
     {
         var item = attempt.Item;
 
         // Nothing to copy is not the same as nothing to do. A book listed in the export whose file
         // is not in the source folder has to be reported as missing, not as up to date — telling
-        // someone their un-downloaded books are already organised is worse than saying nothing.
+        // someone their un-downloaded books are already organized is worse than saying nothing.
         if (item.IsMissingFromSource)
         {
             // The warning says why, when there is a file but it cannot be the book yet.
-            return (BookOutcome.NotFound, new SortProblem(SortProblemKind.NotFound, item.Title, item.Warning ?? NotFoundMessage));
+            return (PreviewAction.NotFound, new SortProblem(SortProblemKind.NotFound, item.Title, item.Warning ?? NotFoundMessage));
         }
 
         if (!item.HasWork)
         {
             // No warning means the same file was listed twice, and the first listing copies it.
             return item.Warning is null
-                ? (BookOutcome.UpToDate, null)
-                : (BookOutcome.Failed, new SortProblem(SortProblemKind.Failed, item.Title, item.Warning));
+                ? (PreviewAction.UpToDate, null)
+                : (PreviewAction.Failed, new SortProblem(SortProblemKind.Failed, item.Title, item.Warning));
         }
 
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return await ProcessPlannedCopy(attempt, comparisonMode, ownership, vacatedFolders, cancellationToken);
+            return await ProcessPlannedCopy(run, attempt, ownership, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -408,45 +532,66 @@ public class FileSorter
         }
         catch (Exception ex)
         {
-            return (BookOutcome.Failed, new SortProblem(SortProblemKind.Failed, item.Title, $"Could not copy the file: {ex.Message}"));
+            return (PreviewAction.Failed, new SortProblem(SortProblemKind.Failed, item.Title, $"Could not copy the file: {ex.Message}"));
         }
     }
 
-    private static async Task<(BookOutcome Outcome, SortProblem? Problem)> ProcessPlannedCopy(
+    private static async Task<(PreviewAction Outcome, SortProblem? Problem)> ProcessPlannedCopy(
+        Run run,
         Attempt attempt,
-        FileComparisonMode comparisonMode,
         FileOwnership ownership,
-        ConcurrentBag<string> vacatedFolders,
         CancellationToken cancellationToken)
     {
-        var item = attempt.Item;
-        Directory.CreateDirectory(item.TargetDirectory!);
+        var (item, files, comparisonMode) = (attempt.Item, attempt.Files, run.Options.ComparisonMode);
+        if (item.WaitsForFolder && files.HoldsBookFolders(item.TargetDirectory!, except: run.Manifest.Get(item.BookId!)?.Folder))
+        {
+            return (PreviewAction.Failed, new SortProblem(SortProblemKind.Failed, item.Title, OccupiedMessage(item.TargetDirectory!)));
+        }
+
+        files.CreateFolder(item.TargetDirectory!);
 
         var movedHere = new List<string>();
         var leftAlone = new List<string>();
-        var moves = new List<(string? From, string? To, string? Source)>
+        var courtesyProblems = new List<string>();
+
+        Func<string, bool>? Same(string? source) => source is null ? null : file => FileComparison.AreSameQuick(source, file);
+        var moves = new List<(string? From, string? To, Func<string, bool>? IsTheBooks)>
         {
-            (item.AudioMoveFrom, item.AudioDestination, item.AudioSource),
-            (item.PdfMoveFrom, item.PdfDestination, item.PdfSource),
+            (item.AudioMoveFrom, item.AudioDestination, Same(item.AudioSource)),
+            (item.PdfMoveFrom, item.PdfDestination, Same(item.PdfSource)),
+            (item.CoverMoveFrom, item.CoverDestination, Same(item.CoverSource)),
+            (item.DetailsMoveFrom, item.DetailsDestination, file => FileComparison.Holds(file, item.Details!))
         };
-        moves.AddRange(item.OtherMoves.Select(move => ((string?)move.From, (string?)move.To, (string?)null)));
+        moves.AddRange(item.OtherMoves.Select(move => ((string?)move.From, (string?)move.To, (Func<string, bool>?)null)));
 
-        foreach (var (from, to, source) in moves)
+        foreach (var (from, to, isTheBooks) in moves)
         {
-            if (from is null || to is null || File.Exists(to) || !File.Exists(from))
+            if (from is null || to is null || files.Exists(to) || !files.Exists(from))
             {
                 continue;
             }
 
-            if (!ownership.MayMove(item.BookId, from, source))
+            var isCourtesy = PlannedCopy.IsCourtesyFile(from);
+            if (!ownership.MayMove(item.BookId, from, isTheBooks))
             {
-                leftAlone.Add(from);
+                if (!isCourtesy)
+                {
+                    leftAlone.Add(from);
+                }
+
                 continue;
             }
 
-            MoveIntoPlace(from, to, vacatedFolders);
-            movedHere.Add(to);
-            attempt.Proven.Add(to);
+            try
+            {
+                files.Move(from, to);
+                movedHere.Add(to);
+                attempt.Proven.Add(to);
+            }
+            catch (Exception ex) when (isCourtesy && ex is IOException or UnauthorizedAccessException)
+            {
+                courtesyProblems.Add($"Could not move \"{Path.GetFileName(from)}\" along with the book: {ex.Message}");
+            }
         }
 
         // A file moved in above is provably this book's; anything else already there has to be on record as its.
@@ -455,45 +600,103 @@ public class FileSorter
             movedHere.Contains(destination, StringComparer.FromComparison(PathSanitizer.PathComparison));
 
         // A book is its audio: beside audio that is not the book's, its PDF would be filed with another book.
-        var audio = await CopyIfNeededAsync(item.AudioSource, item.AudioDestination, comparisonMode, MayReplace, cancellationToken);
-        Prove(item.AudioSource, item.AudioDestination, audio);
+        var audio = await CopyIfNeededAsync(item.AudioSource, item.AudioDestination);
         if (audio == FileOutcome.Refused)
         {
-            return (BookOutcome.Failed, new SortProblem(SortProblemKind.Failed, item.Title, RefusedMessage(item.AudioDestination!)));
+            return (PreviewAction.Failed, new SortProblem(SortProblemKind.Failed, item.Title, RefusedMessage(item.AudioDestination!)));
         }
 
-        var pdf = await CopyIfNeededAsync(item.PdfSource, item.PdfDestination, comparisonMode, MayReplace, cancellationToken);
-        Prove(item.PdfSource, item.PdfDestination, pdf);
+        var pdf = await CopyIfNeededAsync(item.PdfSource, item.PdfDestination);
 
-        var problem = pdf == FileOutcome.Refused
-            ? new SortProblem(SortProblemKind.Warning, item.Title, RefusedMessage(item.PdfDestination!))
-            : leftAlone.Count > 0
-                ? new SortProblem(SortProblemKind.Warning, item.Title, LeftAloneMessage(leftAlone))
-                : null;
+        // One a person put there themselves is theirs to keep, so being refused is no problem to report.
+        var cover = await TryCourtesyAsync("cover", () => CopyIfNeededAsync(item.CoverSource, item.CoverDestination));
+        var details = await TryCourtesyAsync("details", WriteDetailsIfNeededAsync);
+
+        var messages = pdf == FileOutcome.Refused ? [RefusedMessage(item.PdfDestination!)]
+            : leftAlone.Count > 0 ? new List<string> { LeftAloneMessage(leftAlone) }
+            : [];
+        messages.AddRange(courtesyProblems);
+        var problem = messages.Count == 0 ? null : new SortProblem(SortProblemKind.Warning, item.Title, string.Join(" ", messages));
 
         // One bucket per book, in the order SortCounts documents: a moved file that then turned out
         // to be stale is Updated, and a book whose audio is new but whose PDF was already there is New.
         if (audio == FileOutcome.Replaced || pdf == FileOutcome.Replaced)
         {
-            return (BookOutcome.Updated, problem);
+            return (PreviewAction.Updated, problem);
         }
 
         if (audio == FileOutcome.Created || pdf == FileOutcome.Created)
         {
-            return (BookOutcome.New, problem);
+            return (PreviewAction.New, problem);
         }
 
-        return (movedHere.Count > 0 ? BookOutcome.Moved : BookOutcome.UpToDate, problem);
-
-        // Written by the copy, or found to be the download: either way the file there is now the book's.
-        void Prove(string? source, string? destination, FileOutcome outcome)
+        // A cover or details added to a book that was there already, or brought up to date.
+        if (new[] { cover, details }.Any(outcome => outcome is FileOutcome.Created or FileOutcome.Replaced))
         {
-            if (source is not null && destination is not null && outcome != FileOutcome.Refused)
+            return (PreviewAction.Updated, problem);
+        }
+
+        return (movedHere.Count > 0 ? PreviewAction.Moved : PreviewAction.UpToDate, problem);
+
+        async Task<FileOutcome> CopyIfNeededAsync(string? source, string? destination)
+        {
+            return source is null || destination is null
+                ? FileOutcome.UpToDate
+                : await PutInPlaceAsync(
+                    destination,
+                    current => IsUpToDateAsync(source, current, comparisonMode, cancellationToken),
+                    () => files.CopyAsync(source, destination, cancellationToken));
+        }
+
+        async Task<FileOutcome> WriteDetailsIfNeededAsync()
+        {
+            return item.Details is not { } content || item.DetailsDestination is not { } destination
+                ? FileOutcome.UpToDate
+                : await PutInPlaceAsync(
+                    destination,
+                    current => Task.FromResult(FileComparison.Holds(current, content)),
+                    () => files.WriteAsync(content, destination, cancellationToken));
+        }
+
+        async Task<FileOutcome> PutInPlaceAsync(string destination, Func<string, Task<bool>> isUpToDate, Func<Task> write)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var outcome = !files.Exists(destination) ? FileOutcome.Created
+                : await isUpToDate(files.Readable(destination)) ? FileOutcome.UpToDate
+                : MayReplace(destination) ? FileOutcome.Replaced
+                : FileOutcome.Refused;
+            if (outcome is FileOutcome.Created or FileOutcome.Replaced)
+            {
+                await write();
+            }
+
+            // Written now, or found to be the download: either way the file there is the book's.
+            if (outcome != FileOutcome.Refused)
             {
                 attempt.Proven.Add(destination);
             }
+
+            return outcome;
+        }
+
+        async Task<FileOutcome> TryCourtesyAsync(string what, Func<Task<FileOutcome>> put)
+        {
+            try
+            {
+                return await put();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                courtesyProblems.Add($"The book is sorted, but its {what} could not be written: {ex.Message}");
+                return FileOutcome.Refused;
+            }
         }
     }
+
+    private static string OccupiedMessage(string folder) =>
+        $"Left where it is for now: its folder {folder} still holds the folders of other books. " +
+        "Sort again once those have been sorted.";
 
     private static string RefusedMessage(string destination) =>
         $"A different file is already at {destination}, and it is not on record as this book's, so it was left alone. " +
@@ -504,53 +707,11 @@ public class FileSorter
         "If it is an old copy, delete it.";
 
     /// <summary>
-    /// Moves a copy of the book already in the destination (see <see cref="PlannedCopy.AudioMoveFrom"/>)
-    /// into the book's own folder, once <see cref="FileOwnership"/> has said it is the book's. It is a
-    /// rename within the destination that never replaces a file, so nothing is copied or lost, and the
-    /// update check that follows still replaces it if the source has changed since. Adds the folder it
-    /// came from to <paramref name="vacatedFolders"/>.
-    /// </summary>
-    private static void MoveIntoPlace(string moveFrom, string destinationFile, ConcurrentBag<string> vacatedFolders)
-    {
-        File.Move(moveFrom, destinationFile, overwrite: false);
-        vacatedFolders.Add(Path.GetDirectoryName(Path.GetFullPath(moveFrom))!);
-    }
-
-    private static async Task<FileOutcome> CopyIfNeededAsync(
-        string? sourceFile,
-        string? destinationFile,
-        FileComparisonMode comparisonMode,
-        Func<string, bool> mayReplace,
-        CancellationToken cancellationToken)
-    {
-        if (sourceFile is null || destinationFile is null)
-        {
-            return FileOutcome.UpToDate;
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var destinationExists = File.Exists(destinationFile);
-        if (destinationExists && await IsDestinationUpToDateAsync(sourceFile, destinationFile, comparisonMode, cancellationToken))
-        {
-            return FileOutcome.UpToDate;
-        }
-
-        if (destinationExists && !mayReplace(destinationFile))
-        {
-            return FileOutcome.Refused;
-        }
-
-        await CopyFileAtomicAsync(sourceFile, destinationFile, cancellationToken);
-        return destinationExists ? FileOutcome.Replaced : FileOutcome.Created;
-    }
-
-    /// <summary>
     /// Decides whether the file already at the destination still matches its source. Returning
     /// false means "replace it", so every uncertain case has to answer false: a book the user
     /// re-downloaded must not stay stale because a check could not make up its mind.
     /// </summary>
-    private static Task<bool> IsDestinationUpToDateAsync(
+    private static Task<bool> IsUpToDateAsync(
         string sourceFile,
         string destinationFile,
         FileComparisonMode comparisonMode,
@@ -559,78 +720,6 @@ public class FileSorter
         return comparisonMode == FileComparisonMode.Full
             ? FileComparison.AreIdenticalAsync(sourceFile, destinationFile, cancellationToken)
             : Task.FromResult(FileComparison.AreSameQuick(sourceFile, destinationFile));
-    }
-
-    /// <summary>
-    /// Copies through a temporary file in the destination folder and renames it into place, so an
-    /// interrupted run (cancel, crash, full disk) can never leave a half written book behind that
-    /// a later run would mistake for a complete one.
-    ///
-    /// The source is shared for writing, because OpenAudible may be working on it. A copy taken
-    /// while it changed is only part of a book, so it never replaces anything: the book is copied
-    /// again on the next sort, once the file has settled.
-    /// </summary>
-    private static async Task CopyFileAtomicAsync(string sourceFile, string destinationFile, CancellationToken cancellationToken)
-    {
-        var partialFile = destinationFile + PartialFileSuffix;
-
-        try
-        {
-            var before = FileStamp(sourceFile);
-            long copied;
-            await using (var sourceStream = new FileStream(
-                             sourceFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, CopyBufferSize,
-                             FileOptions.Asynchronous | FileOptions.SequentialScan))
-            await using (var destinationStream = new FileStream(
-                             partialFile, FileMode.Create, FileAccess.Write, FileShare.None, CopyBufferSize,
-                             FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                await sourceStream.CopyToAsync(destinationStream, CopyBufferSize, cancellationToken);
-                await destinationStream.FlushAsync(cancellationToken);
-
-                // On the disk before the rename replaces the old copy: without it, a power cut or an
-                // unplugged drive can leave an empty or truncated book where the good copy was on
-                // file systems that do not order the two (exFAT, NTFS-3g, XFS, many network shares).
-                destinationStream.Flush(flushToDisk: true);
-                copied = destinationStream.Length;
-            }
-
-            if (copied != before.Length || FileStamp(sourceFile) != before)
-            {
-                throw new IOException(
-                    "The file in the source folder changed while it was being copied, as it does while OpenAudible " +
-                    "is still writing it. It is copied again on the next sort.");
-            }
-
-            File.Move(partialFile, destinationFile, overwrite: true);
-        }
-        catch
-        {
-            TryDelete(partialFile);
-            throw;
-        }
-    }
-
-    /// <summary>A file's size and when it was last written, which change whenever anything writes to it.</summary>
-    private static (long Length, DateTime LastWriteUtc) FileStamp(string path)
-    {
-        var info = new FileInfo(path);
-        return (info.Length, info.LastWriteTimeUtc);
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Best effort: a leftover .oabo-partial file is overwritten by the next run.
-        }
     }
 
     /// <summary>
@@ -669,7 +758,7 @@ public class FileSorter
             }
         }
 
-        public void Finish(string title, BookOutcome outcome, SortProblem? problem)
+        public void Finish(string title, PreviewAction outcome, SortProblem? problem)
         {
             lock (_lock)
             {
@@ -710,16 +799,16 @@ public class FileSorter
                 totalBooks, _counts.Total, currentTitle, _counts, _problems, _recentProblems, _problemCount);
         }
 
-        private static SortCounts Add(SortCounts counts, BookOutcome outcome)
+        private static SortCounts Add(SortCounts counts, PreviewAction outcome)
         {
             return outcome switch
             {
-                BookOutcome.New => counts with { New = counts.New + 1 },
-                BookOutcome.Updated => counts with { Updated = counts.Updated + 1 },
-                BookOutcome.Moved => counts with { Moved = counts.Moved + 1 },
-                BookOutcome.UpToDate => counts with { UpToDate = counts.UpToDate + 1 },
-                BookOutcome.NotFound => counts with { NotFound = counts.NotFound + 1 },
-                BookOutcome.Failed => counts with { Failed = counts.Failed + 1 },
+                PreviewAction.New => counts with { New = counts.New + 1 },
+                PreviewAction.Updated => counts with { Updated = counts.Updated + 1 },
+                PreviewAction.Moved => counts with { Moved = counts.Moved + 1 },
+                PreviewAction.UpToDate => counts with { UpToDate = counts.UpToDate + 1 },
+                PreviewAction.NotFound => counts with { NotFound = counts.NotFound + 1 },
+                PreviewAction.Failed => counts with { Failed = counts.Failed + 1 },
                 _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null)
             };
         }

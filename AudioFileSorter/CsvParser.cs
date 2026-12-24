@@ -6,10 +6,10 @@ using CsvHelper.Configuration;
 
 namespace AudioFileSorter;
 
-/// <summary>Reads an OpenAudible book list export.</summary>
+/// <summary>Reads an OpenAudible book list exported as CSV. <see cref="LibraryReader"/> reads either kind of export.</summary>
 public class CsvParser
 {
-    private const int MaxReportedWarnings = 50;
+    internal const int MaxReportedWarnings = 50;
 
     /// <summary>Columns that identify a file as an OpenAudible export.</summary>
     private static readonly string[] RecognisedHeaders =

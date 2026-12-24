@@ -45,6 +45,46 @@ public static class BookNaming
     }
 
     /// <summary>
+    /// The folders a book is filed in below the destination, outermost first, in <paramref name="layout"/>:
+    /// its author's, its series' when the layout has series folders and the book is in one, and its own.
+    /// The names before a sort looks at the disk: it keeps to a folder already there that means the same,
+    /// and tells same-named books apart with " (2)".
+    /// </summary>
+    public static IReadOnlyList<string> FolderNames(BookSortPlan plan, FolderLayout layout)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+
+        if (plan.SeriesName is null || layout == FolderLayout.AuthorTitle)
+        {
+            return [plan.Author, plan.FileStem];
+        }
+
+        var bookFolder = (plan.SeriesSequence, layout) switch
+        {
+            ({ } number, FolderLayout.BookNumber) => NumberFolder(number),
+            ({ } number, FolderLayout.BookNumberTitle) => NumberedTitle(number, plan.FileStem),
+            _ => plan.FileStem
+        };
+        return [plan.Author, plan.SeriesName, bookFolder];
+    }
+
+    /// <summary>"Book 1": the folder of a numbered book in <see cref="FolderLayout.BookNumber"/>.</summary>
+    internal static string NumberFolder(string number) => $"Book {number}";
+
+    /// <summary>
+    /// "Book 1 - Title": the folder of a numbered book in <see cref="FolderLayout.BookNumberTitle"/>. The number
+    /// can push a long title over what a folder name may hold, so it is cut to size as every other name is.
+    /// </summary>
+    internal static string NumberedTitle(string number, string title)
+    {
+        var name = NumberedTitlePrefix(number) + title;
+        return PathSanitizer.SanitizeSegment(name) ?? name;
+    }
+
+    /// <summary>What <see cref="NumberedTitle"/> puts before the title.</summary>
+    internal static string NumberedTitlePrefix(string number) => $"{NumberFolder(number)} - ";
+
+    /// <summary>
     /// Cleans an author cell, which in OpenAudible exports frequently carries contributors
     /// ("Jane Doe, John Roe - translator") and publisher noise alongside the real author.
     /// </summary>
@@ -56,8 +96,21 @@ public static class BookNaming
             return UnknownAuthor;
         }
 
+        var authorSegments = SplitAuthors(sanitized);
+        if (authorSegments.Count == 0)
+        {
+            return UnknownAuthor;
+        }
+
+        // Joining segments can push the value back over the segment budget.
+        return PathSanitizer.SanitizeSegment(string.Join(", ", authorSegments)) ?? UnknownAuthor;
+    }
+
+    /// <summary>The authors an author cell names, without its contributors and publisher noise. Empty when it names none.</summary>
+    internal static List<string> SplitAuthors(string authors)
+    {
         var authorSegments = new List<string>();
-        foreach (var rawSegment in sanitized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var rawSegment in authors.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var segment = rawSegment.Trim();
             var namePart = segment;
@@ -91,15 +144,7 @@ public static class BookNaming
             }
         }
 
-        if (authorSegments.Count == 0)
-        {
-            return UnknownAuthor;
-        }
-
-        var joined = string.Join(", ", authorSegments.Distinct(StringComparer.OrdinalIgnoreCase));
-
-        // Joining segments can push the value back over the segment budget.
-        return PathSanitizer.SanitizeSegment(joined) ?? UnknownAuthor;
+        return authorSegments.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>Extracts the numeric part of a series sequence ("Book 3", "3.5", "2-3").</summary>

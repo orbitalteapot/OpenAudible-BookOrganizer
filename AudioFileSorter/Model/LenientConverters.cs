@@ -6,22 +6,22 @@ using CsvHelper.TypeConversion;
 namespace AudioFileSorter.Model;
 
 /// <summary>
-/// Converters that treat an unparseable cell as "no value" rather than as a reason to abandon the
-/// import. OpenAudible exports routinely contain blank ratings, blank dates and localised date
+/// Reads values the way an import has to: an unparseable cell is "no value" rather than a reason to abandon
+/// the import. OpenAudible exports routinely contain blank ratings, blank dates and localised date
 /// formats, and losing a whole library to one odd cell is the single most common import failure.
+/// Shared by both kinds of export (see <see cref="LibraryReader"/>), so the same book reads the same from either.
 /// </summary>
-internal static class LenientConverters
+internal static class LenientValues
 {
-    internal static readonly string[] DateFormats =
+    private static readonly string[] DateFormats =
     [
         "yyyy-MM-dd", "yyyy/MM/dd", "MM/dd/yyyy", "M/d/yyyy", "dd/MM/yyyy", "d/M/yyyy",
         "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm:ss", "dd.MM.yyyy"
     ];
-}
 
-internal sealed class LenientDateTimeConverter : DefaultTypeConverter
-{
-    public override object? ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData)
+    private static readonly string[] TruthyValues = ["true", "yes", "y", "1", "x"];
+
+    public static DateTime? ParseDate(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -30,26 +30,25 @@ internal sealed class LenientDateTimeConverter : DefaultTypeConverter
 
         var value = text.Trim();
 
-        if (DateTime.TryParseExact(value, LenientConverters.DateFormats, CultureInfo.InvariantCulture,
+        if (DateTime.TryParseExact(value, DateFormats, CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var exact))
         {
             return exact;
         }
 
-        if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+        // A time with a zone ("2020-05-01T00:00:00Z") keeps its own date: moved to this computer's zone, a book
+        // would be released a day earlier in half the world.
+        if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
         {
-            return parsed;
+            return parsed.DateTime;
         }
 
         return DateTime.TryParse(value, CultureInfo.CurrentCulture, DateTimeStyles.None, out var localParsed)
             ? localParsed
             : null;
     }
-}
 
-internal sealed class LenientDoubleConverter : DefaultTypeConverter
-{
-    public override object ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData)
+    public static double ParseNumber(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -98,11 +97,8 @@ internal sealed class LenientDoubleConverter : DefaultTypeConverter
         var fraction = value[(comma + 1)..];
         return fraction.Length is 1 or 2 && fraction.All(char.IsAsciiDigit);
     }
-}
 
-internal sealed class LenientInt32Converter : DefaultTypeConverter
-{
-    public override object ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData)
+    public static int ParseWholeNumber(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -121,13 +117,8 @@ internal sealed class LenientInt32Converter : DefaultTypeConverter
             ? (int)asDouble
             : 0;
     }
-}
 
-internal sealed class LenientBooleanConverter : DefaultTypeConverter
-{
-    private static readonly string[] TruthyValues = ["true", "yes", "y", "1", "x"];
-
-    public override object ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData)
+    public static bool ParseBoolean(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -136,4 +127,24 @@ internal sealed class LenientBooleanConverter : DefaultTypeConverter
 
         return Array.IndexOf(TruthyValues, text.Trim().ToLowerInvariant()) >= 0;
     }
+}
+
+internal sealed class LenientDateTimeConverter : DefaultTypeConverter
+{
+    public override object? ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData) => LenientValues.ParseDate(text);
+}
+
+internal sealed class LenientDoubleConverter : DefaultTypeConverter
+{
+    public override object ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData) => LenientValues.ParseNumber(text);
+}
+
+internal sealed class LenientInt32Converter : DefaultTypeConverter
+{
+    public override object ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData) => LenientValues.ParseWholeNumber(text);
+}
+
+internal sealed class LenientBooleanConverter : DefaultTypeConverter
+{
+    public override object ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData) => LenientValues.ParseBoolean(text);
 }

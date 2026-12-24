@@ -35,6 +35,22 @@ public enum CopySpeed
     Gentle = 1
 }
 
+/// <summary>How the folders of a sorted library are named (see <see cref="BookNaming.FolderNames"/>).</summary>
+public enum FolderLayout
+{
+    /// <summary>"Author/Series/Book 1"; "Author/Series/Title" without a number, "Author/Title" without a series.</summary>
+    BookNumber = 0,
+
+    /// <summary>As <see cref="BookNumber"/>, with the title in the folder's name too: "Author/Series/Book 1 - Title".</summary>
+    BookNumberTitle = 1,
+
+    /// <summary>"Author/Series/Title", whether the book has a number or not; "Author/Title" without a series.</summary>
+    SeriesTitle = 2,
+
+    /// <summary>"Author/Title" for every book, for players that make nothing of a series folder.</summary>
+    AuthorTitle = 3
+}
+
 /// <summary>Per-run settings for a sort.</summary>
 public sealed record SortOptions
 {
@@ -71,6 +87,24 @@ public sealed record SortOptions
     /// unmounted share, and creating it would quietly fill the internal disk instead.
     /// </summary>
     public bool CreateDestination { get; init; }
+
+    /// <summary>
+    /// How folders are named. Sorting a library again with another layout moves the books in it; none is
+    /// copied a second time.
+    /// </summary>
+    public FolderLayout Layout { get; init; } = FolderLayout.BookNumber;
+
+    /// <summary>
+    /// Copy each book's cover, when the source has one (see <see cref="CoverLocator"/>), beside its audio.
+    /// Turning it off again leaves the covers already copied, which still move with their books.
+    /// </summary>
+    public bool CopyCovers { get; init; }
+
+    /// <summary>
+    /// Write each book's details (see <see cref="DetailsFile"/>) beside its audio, for library tools to
+    /// read. Turning it off again leaves the files already written, which still move with their books.
+    /// </summary>
+    public bool WriteDetails { get; init; }
 
     /// <summary>
     /// Parses a mode from configuration or a request body. A missing or blank value means "use the
@@ -111,6 +145,43 @@ public sealed record SortOptions
     public static string ToWireValue(FileComparisonMode mode)
     {
         return mode == FileComparisonMode.Full ? "full" : "quick";
+    }
+
+    /// <summary>
+    /// Parses a folder layout from configuration, a request body or the settings file. Blank means the
+    /// default; anything unrecognised is rejected, as sorting with the wrong layout moves every book.
+    /// </summary>
+    public static bool TryParseFolderLayout(string? value, out FolderLayout layout)
+    {
+        layout = Default.Layout;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        foreach (var candidate in Enum.GetValues<FolderLayout>())
+        {
+            if (string.Equals(value.Trim(), ToWireValue(candidate), StringComparison.OrdinalIgnoreCase))
+            {
+                layout = candidate;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The canonical spelling of a folder layout, as used by the API and the UI.</summary>
+    public static string ToWireValue(FolderLayout layout)
+    {
+        return layout switch
+        {
+            FolderLayout.BookNumber => "bookNumber",
+            FolderLayout.BookNumberTitle => "bookNumberTitle",
+            FolderLayout.SeriesTitle => "seriesTitle",
+            FolderLayout.AuthorTitle => "authorTitle",
+            _ => throw new ArgumentOutOfRangeException(nameof(layout), layout, null)
+        };
     }
 
     /// <summary>

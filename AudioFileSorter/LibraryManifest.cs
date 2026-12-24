@@ -242,7 +242,7 @@ public sealed class LibraryManifest
 
         // Not written again when nothing changed: sorts run as often as every quarter of an hour,
         // and backup and sync tools, folder watchers and a sleeping disk should see no change then.
-        if (_keepAs is null && HoldsAlready(path, content))
+        if (_keepAs is null && FileComparison.Holds(path, content))
         {
             return;
         }
@@ -255,19 +255,6 @@ public sealed class LibraryManifest
 
         _keepAs = null;
         AtomicFile.Write(path, stream => stream.Write(content));
-    }
-
-    /// <summary>Whether the file at <paramref name="path"/> holds exactly <paramref name="content"/>. False when it cannot be read.</summary>
-    private static bool HoldsAlready(string path, byte[] content)
-    {
-        try
-        {
-            return File.Exists(path) && new FileInfo(path).Length == content.Length && File.ReadAllBytes(path).AsSpan().SequenceEqual(content);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
     }
 
     private static bool TryGetBooks(JsonElement root, out JsonElement books)
