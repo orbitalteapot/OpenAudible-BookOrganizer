@@ -9,6 +9,7 @@ export { default as useLibrary } from './useLibrary';
 export { default as useModal } from './useModal';
 export { default as usePage } from './usePage';
 export { default as usePreview } from './usePreview';
+export { default as useRetryWhenBack } from './useRetryWhenBack';
 export { default as useRunStatus, isRunning } from './useRunStatus';
 export { default as useDraft } from './useDraft';
 export { default as useSchedule } from './useSchedule';

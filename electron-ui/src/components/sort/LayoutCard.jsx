@@ -124,7 +124,7 @@ function LayoutChoices({ value, example, disabled, describedBy, onChange }) {
               'aria-disabled:cursor-not-allowed',
               selected
                 ? 'border-accent bg-accent/10 ring-1 ring-inset ring-accent'
-                : 'border-line-strong/50 hover:border-line-strong hover:bg-raised',
+                : 'border-line-strong hover:border-fg-subtle hover:bg-raised',
             ].join(' ')}
           >
             <span className={`text-sm text-fg ${selected ? 'font-semibold' : 'font-medium'}`}>{layout.label}</span>

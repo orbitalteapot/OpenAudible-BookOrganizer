@@ -33,6 +33,15 @@ describe('ProgressCard', () => {
     expect(barFill()).toContain('bg-caution');
   });
 
+  it('says how many books were not found, in no color of its own', () => {
+    const finished = { ...runningStatus(), state: 'finished', problemCount: 5, problems: [], counts: counts({ new: 18, notFound: 5 }) };
+    render(<ProgressCard status={finished} cancel={vi.fn()} />);
+
+    expect(screen.getByText('5').className).not.toContain('caution');
+    expect(screen.getByText('Sort complete: 18 new, 5 not found.').closest('.rounded').className).toContain('positive');
+    expect(screen.getByRole('button', { name: 'Not found (5)' })).toBeTruthy();
+  });
+
   it('keeps a failed Cancel to the run it was for', async () => {
     const cancel = vi.fn().mockRejectedValue(new Error('Could not reach the backend.'));
     const first = runningStatus({ startedUtc: '2026-09-29T10:00:00Z' });

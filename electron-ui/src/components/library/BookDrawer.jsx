@@ -174,6 +174,7 @@ export default function BookDrawer({ books, position, onMove, onClose, returnFoc
       open={open}
       onClose={onClose}
       label={book ? `Details of ${bookTitle(book)}` : undefined}
+      contentLabel="Book details"
       returnFocusRef={returnFocusRef}
       actions={
         <>

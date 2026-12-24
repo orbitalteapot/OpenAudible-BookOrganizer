@@ -61,8 +61,9 @@ and press **Reload**.
 ## Folders
 
 **"The destination folder does not exist. Is the drive connected?"** Connect the drive, or wait for the network share, and
-try again. If the folder is meant to be new, press **Start sorting** and choose **Create folder and sort**. When the
-folders are set outside the page, as in Docker, create it yourself.
+try again. If the folder is meant to be new, press **Start sorting** and choose **Create folder and sort**. In the web
+page's folder window, **New folder** names one that does not exist yet. When the folders are set outside the page, as in
+Docker, create it yourself.
 
 **"The destination folder … no longer holds the .openaudible-organizer file earlier sorts left in it".** Most often, the
 drive or share is not connected, and an empty folder is in its place. Look in the folder: are your books there?

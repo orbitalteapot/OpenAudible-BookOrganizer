@@ -419,7 +419,9 @@ function outcomeNotes(counts) {
  * so a run reads the same wherever it is mentioned. Takes a run status or a schedule's last-run
  * record; both carry the same counts, problemCount, isCanceled and error.
  *
- * `tone` is one of the banner tones: positive, caution or critical.
+ * `tone` is one of the banner tones: positive, caution or critical. Books without a file do not change it,
+ * since most libraries always have some that were never downloaded: a warning after every sort is no
+ * warning. The details still mention them.
  */
 export function summariseRun(run) {
   const counts = run?.counts;
@@ -440,8 +442,8 @@ export function summariseRun(run) {
     return { headline: `Sort failed: ${run.error}`, details: [...soFar, ...notes], tone: 'critical' };
   }
 
-  const tone =
-    countOf(counts, 'failed') > 0 || noneFound(counts) ? 'critical' : run?.problemCount > 0 ? 'caution' : 'positive';
+  const hasWarnings = run?.problemCount > countOf(counts, 'notFound');
+  const tone = countOf(counts, 'failed') > 0 || noneFound(counts) ? 'critical' : hasWarnings ? 'caution' : 'positive';
   const headline = noneFound(counts)
     ? `Sort complete, but no book was found in the source folder (${pluralBooks(processed)} in the export).`
     : processed > 0

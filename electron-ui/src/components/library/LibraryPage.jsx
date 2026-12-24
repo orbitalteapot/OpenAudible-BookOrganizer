@@ -22,13 +22,20 @@ function ImportNotice({ skippedRows, warnings }) {
 
   return (
     <Disclosure summary={summary}>
-      <ul className="max-h-40 space-y-1 overflow-y-auto rounded border border-line bg-raised px-3 py-2 text-2xs text-fg-muted">
-        {warnings.map((warning, index) => (
-          <li key={index} className="break-words">
-            {warning}
-          </li>
-        ))}
-      </ul>
+      <div
+        role="region"
+        aria-label="Warnings about the export"
+        tabIndex={0}
+        className="max-h-40 overflow-y-auto rounded border border-line bg-raised px-3 py-2 text-2xs text-fg-muted"
+      >
+        <ul className="space-y-1">
+          {warnings.map((warning, index) => (
+            <li key={index} className="break-words">
+              {warning}
+            </li>
+          ))}
+        </ul>
+      </div>
     </Disclosure>
   );
 }
@@ -77,11 +84,23 @@ function emptyTitle(library) {
  * The books in the export chosen in the settings — the same file the Sort page sorts from. It loads
  * on its own once the settings arrive; Reload reads it again, and "Choose export…" picks a different
  * one, which is then saved for both pages.
+ *
+ * `lostContact` says that the app itself already shows that the organizer does not answer.
  */
-function LibraryPage({ library, inSource, settings, update, fieldErrors, isElectron, runActive, onNavigate }) {
+function LibraryPage({
+  library,
+  inSource,
+  settings,
+  update,
+  fieldErrors,
+  isElectron,
+  runActive,
+  lostContact = false,
+  onNavigate,
+}) {
   const { books } = library;
   const { csvPath } = settings;
-  const { choose, dialog, refusalText } = useChooseExport({
+  const { choose, dialog, refusalText, refusalCode } = useChooseExport({
     settings,
     update,
     fieldErrors,
@@ -94,11 +113,15 @@ function LibraryPage({ library, inSource, settings, update, fieldErrors, isElect
   // An export the backend cannot see is explained the way the Folders card does, which in the browser
   // names what the server sets it with; any other failure to read it is the backend's own words.
   const csvStatus = describePath(CSV_FIELD, settings, fieldErrors.csvPath, isElectron);
-  const error = refusalText
-    ? `Couldn't use this export: ${refusalText}`
-    : csvStatus.tone === 'critical'
-      ? csvStatus.text
-      : library.error;
+  const alreadySaid = (code) => lostContact && code === 'unreachable';
+  const error =
+    refusalText && !alreadySaid(refusalCode)
+      ? `Couldn't use this export: ${refusalText}`
+      : csvStatus.tone === 'critical'
+        ? csvStatus.text
+        : alreadySaid(library.errorCode)
+          ? null
+          : library.error;
 
   // The empty page's buttons go when the books arrive; the search field is where the list starts.
   // The header's go while a different export is read, and the empty page's heading holds focus until
@@ -178,6 +201,11 @@ function LibraryPage({ library, inSource, settings, update, fieldErrors, isElect
       </div>
 
       {error && <Banner tone="critical">{error}</Banner>}
+      {settings.pathStatus?.source === 'notFound' && (
+        <Banner tone="caution" actions={<Button onClick={() => onNavigate('sort')}>Go to Sort</Button>}>
+          The source folder was not found, so the app can&apos;t tell which books are downloaded.
+        </Banner>
+      )}
       <ImportNotice skippedRows={library.skippedRows} warnings={library.warnings} />
 
       <LibraryBrowser books={books} inSource={inSource} settings={settings} searchRef={searchRef} />

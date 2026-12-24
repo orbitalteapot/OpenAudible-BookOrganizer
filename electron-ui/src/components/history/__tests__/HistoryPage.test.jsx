@@ -45,6 +45,34 @@ describe('HistoryPage', () => {
     expect(screen.getByText('…and 2 more.')).toBeTruthy();
   });
 
+  it('counts a sort as gone well when some books were only not downloaded yet', async () => {
+    const notFound = { kind: 'notFound', book: 'Emma — Jane Austen', message: 'No file for this book' };
+    await openHistory([
+      historyRun({ id: 'usual', counts: counts({ new: 1, notFound: 4 }), problemCount: 4, problems: [notFound] }),
+      historyRun({ id: 'warned', counts: counts({ upToDate: 5 }), problemCount: 1, problems: [{ ...notFound, kind: 'warning' }] }),
+      historyRun({ id: 'lost', counts: counts({ notFound: 5 }), problemCount: 5, problems: [notFound] }),
+    ]);
+
+    const icon = (headline) => screen.getByText(headline).closest('li').querySelector('span').className;
+    await screen.findByText('Sort complete: 1 new, 4 not found.');
+    expect(icon('Sort complete: 1 new, 4 not found.')).toContain('text-positive');
+    expect(screen.getByRole('button', { name: 'Not found (4)' })).toBeTruthy();
+    expect(icon('Sort complete: 5 up to date.')).toContain('text-caution');
+    expect(screen.getByRole('button', { name: 'Problems (1)' })).toBeTruthy();
+    // Not one book: the folder is wrong, which is worth a warning.
+    expect(icon(/^Sort complete, but no book was found/)).toContain('text-critical');
+  });
+
+  it('leaves it to the app to say that the organizer does not answer, once it does', async () => {
+    vi.mocked(getHistory).mockRejectedValue(new ApiError('No answer.', { code: 'unreachable' }));
+    const page = (lostContact) => <HistoryPage runFinishedUtc={null} lostContact={lostContact} onNavigate={vi.fn()} />;
+    const { rerender } = render(page(false));
+    expect(await screen.findByText('No answer.')).toBeTruthy();
+
+    rerender(page(true));
+    expect(screen.queryByText('No answer.')).toBeNull();
+  });
+
   it('says how often a failure repeated, rather than how long it took', async () => {
     await openHistory([
       historyRun({ trigger: 'scheduled', totalBooks: 0, counts: counts(), error: 'The drive is not connected.', repeats: 11, startedUtc: yesterday() }),

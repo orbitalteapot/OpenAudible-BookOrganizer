@@ -1,6 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { browseFolder, updateSettings } from '../../../api';
+import { ApiError, browseFolder, getBookFiles, getRunStatus, getSettings, parseLibrary, updateSettings } from '../../../api';
+import { IDLE_POLL_MS, LOST_CONTACT_MS } from '../../../hooks/useRunStatus';
+import { unreachableMessage } from '../../../mode';
 import { libraryResponse, settingsResponse } from '../../../test/fixtures';
 import { renderApp } from '../../../test/renderApp';
 
@@ -60,6 +62,41 @@ describe('Library page', () => {
         'Leviathan Wakes, James S. A. Corey, The Expanse 1, 20h 56m',
       ])
     );
+  });
+
+  it('says that the source folder is gone, rather than that no book is downloaded', async () => {
+    const pathStatus = { csv: 'ok', source: 'notFound', destination: 'ok' };
+    // What the organizer finds in a folder that is not there.
+    await openLibrary({ settings: settingsResponse({ pathStatus }), files: { inSource: [false, false, false], count: 3 } });
+
+    const notice = screen.getByText("The source folder was not found, so the app can't tell which books are downloaded.");
+    expect(shown().some((name) => name.includes('not downloaded'))).toBe(false);
+    expect(screen.queryByRole('group', { name: 'Downloaded' })).toBeNull();
+    expect(getBookFiles).not.toHaveBeenCalled();
+
+    // The drive is plugged in again, and the window looked at.
+    vi.mocked(getBookFiles).mockResolvedValue(FILES);
+    vi.mocked(getSettings).mockResolvedValue(settingsResponse());
+    fireEvent.focus(window);
+    expect(await screen.findByRole('group', { name: 'Downloaded' })).toBeTruthy();
+    expect(notice.isConnected).toBe(false);
+  });
+
+  it('says once, not twice, that the organizer cannot be reached', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openLibrary();
+      const unreachable = () => new ApiError(unreachableMessage(), { code: 'unreachable' });
+      [parseLibrary, getSettings, getRunStatus].forEach((request) => vi.mocked(request).mockRejectedValue(unreachable()));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+      expect(await screen.findByText(unreachableMessage())).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(LOST_CONTACT_MS.idle + IDLE_POLL_MS * 2));
+      expect(screen.getAllByText(unreachableMessage())).toHaveLength(1);
+      expect(shown()).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('remembers the view', async () => {
@@ -217,6 +254,21 @@ describe('Library page', () => {
       await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Leviathan Wakes/ })));
     });
 
+    it('lets the keyboard into the part that scrolls', async () => {
+      await openLibrary();
+      fireEvent.click(screen.getByRole('button', { name: /^Emma/ }));
+
+      const content = screen.getByRole('region', { name: 'Book details' });
+      expect(content.contains(screen.getByRole('heading', { name: 'Emma' }))).toBe(true);
+      expect(content.tabIndex).toBe(0);
+      // Tab goes round the drawer, and this is the last stop on the way.
+      content.focus();
+      fireEvent.keyDown(content, { key: 'Tab' });
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Previous book' }));
+      fireEvent.keyDown(document.activeElement, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(content);
+    });
+
     it('goes shelf by shelf from the series view', async () => {
       await openLibrary();
       chooseView('Series');
@@ -254,12 +306,16 @@ describe('Library page', () => {
       vi.mocked(updateSettings).mockResolvedValue(settingsResponse({ csvPath: '/home/me/books.csv' }));
       renderApp({ settings: { ...settings, canBrowse: true }, library: libraryResponse(BOOKS) });
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Choose export…' }));
+      const choose = await screen.findByRole('button', { name: 'Choose export…' });
+      choose.focus();
+      fireEvent.click(choose);
       fireEvent.click(await screen.findByRole('button', { name: 'books.csv' }));
       fireEvent.click(screen.getByRole('button', { name: 'Use this file' }));
 
       expect(await screen.findByRole('button', { name: /^Emma/ })).toBeTruthy();
       expect(vi.mocked(updateSettings).mock.calls[0][0]).toEqual({ csvPath: '/home/me/books.csv' });
+      // The button the dialog gave focus back to is gone; the search field is where the list starts.
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search books' })));
     });
   });
 });

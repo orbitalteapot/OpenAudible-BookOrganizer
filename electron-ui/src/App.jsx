@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Logo from './brand/Logo';
 import TitleBar from './components/TitleBar';
 import Sidebar, { PAGE_LABELS, PAGES } from './components/Sidebar';
@@ -8,6 +8,7 @@ import AutomationPage from './components/automation/AutomationPage';
 import HistoryPage from './components/history/HistoryPage';
 import RunAnnouncer from './components/RunAnnouncer';
 import AppNotices from './components/AppNotices';
+import ErrorBoundary from './components/ErrorBoundary';
 import ProgressCard from './components/sort/ProgressCard';
 import { Banner, EmptyState } from './components/ui/Surface';
 import {
@@ -79,6 +80,8 @@ export default function App() {
   const { settings, refresh: refreshSettings } = settingsState;
   const run = useRunStatus();
   const runFinishedUtc = run.status?.state === 'finished' ? run.status.finishedUtc : null;
+  // Said once above every page (see AppNotices), so the pages leave it out.
+  const lostContact = Boolean(run.error);
   const scheduleState = useSchedule({
     settings,
     update: settingsState.update,
@@ -90,7 +93,8 @@ export default function App() {
   const { inSource } = useBookFiles({
     books: library.books,
     coverToken: library.coverToken,
-    sourcePath: settings?.sourcePath,
+    // Nothing to ask while the folder is not there: every book would count as not downloaded.
+    sourcePath: settings?.pathStatus?.source === 'notFound' ? null : settings?.sourcePath,
     runFinishedUtc,
   });
   // Here rather than on the Sort page, so looking something up in the Library meanwhile does not lose it.
@@ -133,12 +137,6 @@ export default function App() {
     document.title = tabTitle;
   }, [tabTitle]);
 
-  // On the document rather than on the shell below, because dialogs are attached to the body and have to
-  // know about the title bar too (see --titlebar-height).
-  useLayoutEffect(() => {
-    document.documentElement.toggleAttribute('data-desktop', isElectron);
-  }, [isElectron]);
-
   // The run pill promises progress, which on a narrow window sits far below the top of the Sort
   // page; the Progress card takes focus (and so scrolls into view) once, then clears this. Until the
   // settings load, that card is the one shown under "Starting the organizer…".
@@ -173,66 +171,72 @@ export default function App() {
 
         <main className="col-span-2 row-start-2 flex min-h-0 min-w-0 flex-col px-4 pt-4 sm:flex-1 sm:px-6 sm:pt-6 lg:px-8">
           {settings && <AppNotices lostContact={run.error} serverWarnings={settings.serverWarnings} />}
-          {!settings ? (
-            <>
-              <Starting
-                error={settingsState.error}
-                errorCode={settingsState.errorCode}
-                stopped={backendStopped}
-                isElectron={isElectron}
-              />
-              {/* The run status is only in memory, so it answers while the settings are stuck on a
-                  stalled drive. A sort started before that (an automatic one, say) can then still be
-                  followed and canceled, which the run pill promises and the browser has no other way to do. */}
-              {run.status && run.status.state !== 'idle' && (
-                <div className="mx-auto w-full max-w-xl">
-                  <ProgressCard
-                    status={run.status}
-                    cancel={run.cancel}
-                    focusRequested={focusProgress}
-                    onFocused={handleProgressFocused}
+          {/* A page that fails leaves the way to the others, and gets another try when it is opened again. */}
+          <ErrorBoundary key={settings ? currentPage : 'starting'}>
+            {!settings ? (
+              <>
+                <Starting
+                  error={settingsState.error}
+                  errorCode={settingsState.errorCode}
+                  stopped={backendStopped}
+                  isElectron={isElectron}
+                />
+                {/* The run status is only in memory, so it answers while the settings are stuck on a
+                    stalled drive. A sort started before that (an automatic one, say) can then still be
+                    followed and canceled, which the run pill promises and the browser has no other way to do. */}
+                {run.status && run.status.state !== 'idle' && (
+                  <div className="mx-auto w-full max-w-xl">
+                    <ProgressCard
+                      status={run.status}
+                      cancel={run.cancel}
+                      focusRequested={focusProgress}
+                      onFocused={handleProgressFocused}
+                    />
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                {currentPage === 'library' && (
+                  <LibraryPage
+                    library={library}
+                    inSource={inSource}
+                    settings={settings}
+                    update={settingsState.update}
+                    fieldErrors={settingsState.fieldErrors}
+                    isElectron={isElectron}
+                    runActive={isRunning(run.status)}
+                    lostContact={lostContact}
+                    onNavigate={goToPage}
                   />
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              {currentPage === 'library' && (
-                <LibraryPage
-                  library={library}
-                  inSource={inSource}
-                  settings={settings}
-                  update={settingsState.update}
-                  fieldErrors={settingsState.fieldErrors}
-                  isElectron={isElectron}
-                  runActive={isRunning(run.status)}
-                  onNavigate={goToPage}
-                />
-              )}
-              {currentPage === 'sort' && (
-                <SortPage
-                  settingsState={settingsState}
-                  run={run}
-                  previewState={previewState}
-                  books={library.books}
-                  isElectron={isElectron}
-                  focusProgress={focusProgress}
-                  onProgressFocused={handleProgressFocused}
-                  onNavigate={goToPage}
-                />
-              )}
-              {currentPage === 'automation' && (
-                <AutomationPage
-                  settingsState={settingsState}
-                  scheduleState={scheduleState}
-                  run={run}
-                  isElectron={isElectron}
-                  onNavigate={goToPage}
-                />
-              )}
-              {currentPage === 'history' && <HistoryPage runFinishedUtc={runFinishedUtc} onNavigate={goToPage} />}
-            </>
-          )}
+                )}
+                {currentPage === 'sort' && (
+                  <SortPage
+                    settingsState={settingsState}
+                    run={run}
+                    previewState={previewState}
+                    books={library.books}
+                    isElectron={isElectron}
+                    focusProgress={focusProgress}
+                    onProgressFocused={handleProgressFocused}
+                    onNavigate={goToPage}
+                  />
+                )}
+                {currentPage === 'automation' && (
+                  <AutomationPage
+                    settingsState={settingsState}
+                    scheduleState={scheduleState}
+                    run={run}
+                    isElectron={isElectron}
+                    onNavigate={goToPage}
+                  />
+                )}
+                {currentPage === 'history' && (
+                  <HistoryPage runFinishedUtc={runFinishedUtc} lostContact={lostContact} onNavigate={goToPage} />
+                )}
+              </>
+            )}
+          </ErrorBoundary>
         </main>
       </div>
 

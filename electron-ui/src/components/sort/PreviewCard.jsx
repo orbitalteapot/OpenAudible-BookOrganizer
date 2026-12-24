@@ -13,7 +13,7 @@ const ACTIONS = {
   updated: { icon: RefreshCw, tone: 'text-accent' },
   moved: { icon: FolderInput, tone: 'text-accent' },
   upToDate: { icon: Check, tone: 'text-fg-subtle' },
-  notFound: { icon: CircleDashed, tone: 'text-caution' },
+  notFound: { icon: CircleDashed, tone: 'text-fg-subtle' },
   failed: { icon: AlertCircle, tone: 'text-critical' },
 };
 const ACTION_LABELS = Object.fromEntries(RUN_COUNTS.map(({ key, label }) => [key, label]));
@@ -177,7 +177,7 @@ function PreviewResult({ preview, onAgain, againBlocked, starting }) {
   const options = useMemo(() => filterOptions(counts, items.length, changes), [counts, items, changes]);
   // Kept with the preview it was chosen in: the next one may not have that outcome at all.
   const [choice, setChoice] = useState(null);
-  const chosen = choice?.preview === startedUtc ? choice.filter : null;
+  const chosen = choice && choice.preview === startedUtc ? choice.filter : null;
   const filter = options.some(({ value }) => value === chosen) ? chosen : (options[0]?.value ?? ALL);
   const shown = useMemo(
     () => items.filter(FILTERS[filter] ?? ((item) => item.action === filter)),
@@ -259,7 +259,7 @@ export default function PreviewCard({ previewState, cancelProps, onAgain, againB
   const { preview, cancel, starting, error } = previewState;
   const running = isRunning(preview);
   const [cancelFailure, setCancelFailure] = useState(null);
-  const cancelError = cancelFailure?.preview === preview.startedUtc ? cancelFailure.message : null;
+  const cancelError = cancelFailure && cancelFailure.preview === preview.startedUtc ? cancelFailure.message : null;
 
   const handleCancel = async () => {
     setCancelFailure(null);

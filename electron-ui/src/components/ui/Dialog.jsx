@@ -100,7 +100,7 @@ export default function Dialog({ open, size = 'sm', role = 'dialog', ...props })
   return open ? <DialogPanel size={size} role={role} {...props} /> : null;
 }
 
-function DrawerPanel({ title, label, onClose, actions, footer, children, initialFocusRef, returnFocusRef }) {
+function DrawerPanel({ title, label, contentLabel, onClose, actions, footer, children, initialFocusRef, returnFocusRef }) {
   const id = useId();
   const panelRef = useModal({ onClose, initialFocusRef, returnFocusRef });
 
@@ -123,7 +123,15 @@ function DrawerPanel({ title, label, onClose, actions, footer, children, initial
             <IconButton icon={X} label="Close" onClick={onClose} />
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">{children}</div>
+        {/* A Tab stop, because the content may be only text, and would then only scroll by pointer. */}
+        <div
+          role="region"
+          aria-label={contentLabel}
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 focus-visible:outline-offset-[-2px]"
+        >
+          {children}
+        </div>
         {footer && (
           <footer className="flex items-center justify-between gap-2 border-t border-line px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {footer}
@@ -138,7 +146,8 @@ function DrawerPanel({ title, label, onClose, actions, footer, children, initial
  * Details of one thing in the page behind, from the right edge; the whole width on a phone. Closes and
  * keeps focus as Dialog does.
  *
- * Give it a `title`, or a `label` when the content has its own heading. `actions` sit beside Close (next
+ * Give it a `title`, or a `label` when the content has its own heading. `contentLabel` names the part that
+ * scrolls, which the keyboard has to be able to reach. `actions` sit beside Close (next
  * and previous, say), and `footer` stays in place while the content scrolls.
  */
 export function Drawer({ open, ...props }) {

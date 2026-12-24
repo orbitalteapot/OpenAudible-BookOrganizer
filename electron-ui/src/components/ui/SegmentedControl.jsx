@@ -68,7 +68,7 @@ export default function SegmentedControl({
       // Border, 2px of track and the options add up to the control height, so the group lines up with
       // buttons and inputs beside it. The options take a min-height, not a height: in a vertical
       // group flex-1 would otherwise shrink them to nothing.
-      className={`${className} gap-0.5 rounded border border-line-strong/50 bg-surface p-0.5`}
+      className={`${className} gap-0.5 rounded border border-line-strong bg-surface p-0.5`}
     >
       {options.map((option, index) => {
         const selected = option.value === value;

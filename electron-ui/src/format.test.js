@@ -40,7 +40,7 @@ describe('summariseRun', () => {
     expect(summary.tone).toBe('positive');
   });
 
-  it('explains moved and missing books, and flags them', () => {
+  it('explains moved and missing books, without a warning about either', () => {
     const summary = summariseRun({ counts: counts({ moved: 2, notFound: 1, upToDate: 5 }), problemCount: 1 });
 
     expect(summary.headline).toBe('Sort complete: 2 moved, 5 up to date, 1 not found.');
@@ -48,7 +48,12 @@ describe('summariseRun', () => {
       '2 books already in the destination folder were moved to where they now belong: the folder layout or their author, series, number or title changed, or an older version left them loose or sharing a Book N folder.',
       '1 book in the export has no file in the source folder. These are usually books that have not been downloaded yet.',
     ]);
-    expect(summary.tone).toBe('caution');
+    // Most libraries always have some, so a warning about them would be there after every sort.
+    expect(summary.tone).toBe('positive');
+  });
+
+  it('warns when there is more to know than which books were not found', () => {
+    expect(summariseRun({ counts: counts({ new: 2, notFound: 3 }), problemCount: 4 }).tone).toBe('caution');
   });
 
   it('treats a failed book as critical', () => {

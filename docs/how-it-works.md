@@ -29,14 +29,14 @@ OpenAudible keeps your books) and works out where it belongs in the **destinatio
 | **Updated** | The download has changed, so the copy was replaced. Also when a cover, a PDF or a details file was added. |
 | **Moved** | Moved to another folder, or given another name, inside the library |
 | **Up to date** | Nothing to do |
-| **Not found** | In your export, but its audio file is not in the source folder. Usually it is not downloaded yet. |
+| **Not found** | In your export, but its audio file is not in the source folder. Usually it is not downloaded yet. **Not found** below the result lists these books. |
 | **Failed** | Could not be copied. **Problems** says why. |
 
 Each book gets one result, so the numbers add up to the number of books. A book that was both moved and updated counts as
 **Updated**.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/finished-dark.png">
-  <img src="images/finished-light.png" alt="A finished sort: 9 new, 1 updated, 0 moved, 31 up to date, 5 not found and 0 failed, with a list of problems to open.">
+  <img src="images/finished-light.png" alt="A finished sort: 9 new, 1 updated, 0 moved, 31 up to date, 5 not found and 0 failed, with a list of the books that were not found.">
 </picture>
 
 **Preview** goes through the same steps and writes nothing. It cannot tell beforehand that a disk will fill up or that a

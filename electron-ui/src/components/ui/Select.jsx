@@ -31,8 +31,8 @@ const Select = forwardRef(function Select(
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
         className={[
-          'h-control w-full cursor-pointer appearance-none truncate rounded border border-line-strong/50 bg-surface pr-8',
-          'text-sm font-medium text-fg transition-colors duration-150 hover:border-line-strong hover:bg-raised',
+          'h-control w-full cursor-pointer appearance-none truncate rounded border border-line-strong bg-surface pr-8',
+          'text-sm font-medium text-fg transition-colors duration-150 hover:border-fg-subtle hover:bg-raised',
           'disabled:cursor-not-allowed disabled:opacity-45',
           Icon ? 'pl-9' : 'pl-3',
         ].join(' ')}

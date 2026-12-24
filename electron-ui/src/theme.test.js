@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -103,6 +103,27 @@ describe('theme tokens', () => {
     it.each(ON_FILL)('%s on %s clears 4.5:1', (fg, fill) => {
       expect(contrast(palette[fg], palette[fill])).toBeGreaterThanOrEqual(4.5);
     });
+  });
+});
+
+describe('the edges of controls', () => {
+  const root = dirname(fileURLToPath(import.meta.url));
+  const edges = globSync('components/**/*.jsx', { cwd: root })
+    .filter((file) => !file.includes('__tests__'))
+    .flatMap((file) =>
+      [...readFileSync(join(root, file), 'utf8').matchAll(/(?<![\w-])border-line-strong\/\d+/g)].map((match) => `${file.replaceAll('\\', '/')}: ${match[0]}`)
+    );
+
+  it('are never thinned with an opacity, which takes them below 3:1', () => {
+    // What is left is no control: the lines of a folder tree, a gap on a shelf, the frame of a menu.
+    expect(edges.sort()).toEqual([
+      'components/library/BookDrawer.jsx: border-line-strong/60',
+      'components/library/SeriesShelves.jsx: border-line-strong/70',
+      'components/library/Welcome.jsx: border-line-strong/70',
+      'components/sort/LayoutCard.jsx: border-line-strong/60',
+      'components/ui/FilterChip.jsx: border-line-strong/60',
+      'components/ui/Menu.jsx: border-line-strong/40',
+    ]);
   });
 });
 

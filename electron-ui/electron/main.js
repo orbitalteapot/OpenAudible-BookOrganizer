@@ -9,6 +9,7 @@ const {
   nativeImage,
   nativeTheme,
   powerMonitor,
+  session,
   shell,
 } = require('electron');
 const path = require('path');
@@ -476,10 +477,11 @@ function backendStoppedReason() {
 
 /**
  * The backend exited and was started again on a new port. The page only learns the port as it loads
- * (see preload.js), so it is loaded again, and picks up where the new backend is.
+ * (see preload.js), so it is loaded again, and picks up where the new backend is. Reloaded rather than
+ * sent to appUrl(), which would leave the page the window is on (#sort) for the opening one.
  */
 function onBackendRestarted() {
-  if (hasWindow()) mainWindow.loadURL(appUrl());
+  if (hasWindow()) mainWindow.webContents.reload();
 }
 
 /**
@@ -587,6 +589,9 @@ if (!app.requestSingleInstanceLock()) {
     updater = createAppUpdater();
     registerIpcHandlers();
     nativeTheme.on('updated', syncWindowBackground);
+    // Before there is a window: Electron would otherwise download a spell-check dictionary from Google,
+    // for an app with nothing to spell. macOS has a spell checker of its own, and no languages to set.
+    if (process.platform !== 'darwin') session.defaultSession.setSpellCheckerLanguages([]);
     // macOS and Linux are shutting down: never hold that up with a prompt.
     powerMonitor.on('shutdown', () => {
       quitting = true;

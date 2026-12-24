@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { healthCheck } from '../../api';
 import { clothStyle } from '../../cloth';
 
 /**
@@ -6,6 +7,17 @@ import { clothStyle } from '../../cloth';
  * new element, and would ask, and be told no, every time.
  */
 const missing = new Set();
+
+let answering = null;
+
+/**
+ * Whether the organizer is there at all, asked once for a screenful of covers. An image that fails does not
+ * say why, and one that failed because the organizer was restarting has a picture after all.
+ */
+function isAnswering() {
+  answering ??= healthCheck().finally(() => setTimeout(() => (answering = null), 1_000));
+  return answering;
+}
 
 /** Room for the words on a cover, in hundredths of its width (cqw), clear of the hinge and the edge. */
 const LINE_WIDTH = 78;
@@ -106,8 +118,8 @@ export default function BookCover({ book, size, alt = '', className = '' }) {
           draggable={false}
           onLoad={() => setLoaded(src)}
           onError={() => {
-            missing.add(src);
             setFailed(src);
+            isAnswering().then((isThere) => isThere && missing.add(src));
           }}
           className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${loaded === src ? 'opacity-100' : 'opacity-0'}`}
         />

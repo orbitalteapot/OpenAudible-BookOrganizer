@@ -1,6 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { healthCheck } from '../../../api';
 import BookCover from '../BookCover';
+
+vi.mock('../../../api', async (original) => (await import('../../../test/mockApi')).mockApi(original));
 
 const book = (overrides) => ({
   title: 'Leviathan Wakes',
@@ -13,6 +16,12 @@ const book = (overrides) => ({
 const picture = (container) => container.querySelector('img');
 
 describe('BookCover', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.runAllTimers();
+    vi.useRealTimers();
+  });
+
   it('binds a book without a picture in cloth, with its title, author and number', () => {
     const { container } = render(<BookCover book={book()} />);
 
@@ -38,10 +47,10 @@ describe('BookCover', () => {
     expect(picture(container).className).toContain('opacity-100');
   });
 
-  it('asks only once for a picture the backend does not have', () => {
+  it('asks only once for a picture the backend does not have', async () => {
     const missing = book({ coverUrl: '/api/books/cover?index=2&v=a' });
     const { container, unmount } = render(<BookCover book={missing} />);
-    fireEvent.error(picture(container));
+    await act(async () => fireEvent.error(picture(container)));
     expect(picture(container)).toBeNull();
     unmount();
 
@@ -52,6 +61,18 @@ describe('BookCover', () => {
     // The export was read again, which may well have found it.
     again.rerender(<BookCover book={{ ...missing, coverUrl: '/api/books/cover?index=2&v=b' }} />);
     expect(picture(again.container)).toBeTruthy();
+  });
+
+  it('asks again for a picture it could not get because the organizer was away', async () => {
+    vi.mocked(healthCheck).mockClear().mockResolvedValueOnce(false);
+    const books = [3, 4].map((index) => book({ coverUrl: `/api/books/cover?index=${index}&v=a` }));
+    const covers = books.map((each) => render(<BookCover book={each} />));
+    await act(async () => covers.forEach(({ container }) => fireEvent.error(picture(container))));
+    covers.forEach(({ container }) => expect(picture(container)).toBeNull());
+    covers.forEach(({ unmount }) => unmount());
+    expect(healthCheck).toHaveBeenCalledTimes(1);
+
+    books.forEach((each) => expect(picture(render(<BookCover book={each} />).container)).toBeTruthy());
   });
 
   it('makes do with a book that has nearly nothing', () => {

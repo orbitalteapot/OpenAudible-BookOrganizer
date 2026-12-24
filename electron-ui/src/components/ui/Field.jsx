@@ -86,7 +86,7 @@ export function PathInput({ id, value, placeholder, icon: Icon, invalid = false,
           'h-control w-full rounded border bg-surface pr-3 text-sm text-fg',
           'placeholder:text-fg-subtle',
           Icon ? 'pl-9' : 'pl-3',
-          invalid ? 'border-critical' : 'border-line-strong/60',
+          invalid ? 'border-critical' : 'border-line-strong',
         ].join(' ')}
       />
     </div>
@@ -155,7 +155,7 @@ export const TextInput = forwardRef(function TextInput({ id, icon: Icon, classNa
         ref={ref}
         id={id}
         className={[
-          'h-control w-full rounded border border-line-strong/60 bg-surface pr-3 text-sm text-fg',
+          'h-control w-full rounded border border-line-strong bg-surface pr-3 text-sm text-fg',
           'placeholder:text-fg-subtle',
           Icon ? 'pl-9' : 'pl-3',
         ].join(' ')}

@@ -59,7 +59,8 @@ It compares names, sizes and dates, and does not read the books.
 **What does not**
 
 - Files that were already there when you made this choice.
-- A file you delete from the source folder.
+- A file you delete from the source folder, also while the organizer is closed.
+- A folder that was away for a while, such as an unplugged drive, and comes back as it was.
 - Choosing another export or source folder on the Sort page. Press **Start sorting** after that.
 
 **How long it waits.** OpenAudible downloads and converts one book after another, so the organizer waits until nothing
@@ -103,14 +104,17 @@ successful sort by hand ends the retrying.
 
 A few things are not a failure of this kind:
 
-- **Some books could not be copied.** The sort is done, and the books are named under **Problems**. They are tried again
-  at the next sort.
+- **Some books could not be copied.** The rest are sorted, and these are named under **Problems**. They are tried again
+  at the next regular time. With **When new books arrive** there is no such time, so they are tried again after 15
+  minutes, then after an hour, after six hours, and once a day from then on. A new book, or a sort by hand, starts that
+  over.
 - **Books not found.** They are in your export but not downloaded.
 - **You canceled it.** The books already copied stay. The sort waits for its next regular time or the next new book,
   and is not started again before that.
 
-If the organizer is closed in the middle of a sort, that sort is tried again after the next start. It continues where it
-stopped: books already copied are left alone.
+If the organizer is closed in the middle of an automatic sort, that sort is tried again after the next start. It
+continues where it stopped: books already copied are left alone. A sort that was cut off by a crash or a power cut is in
+the History too.
 
 The **History** page lists the last 100 sorts. A schedule that fails the same way many times in a row is listed once,
 with the number of tries.

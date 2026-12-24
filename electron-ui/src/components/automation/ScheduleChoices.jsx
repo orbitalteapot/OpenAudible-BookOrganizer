@@ -101,8 +101,8 @@ export default function ScheduleChoices({ chosen, timeZone, locked, disabledReas
             key={value}
             className={[
               'rounded border transition-colors duration-150',
-              selected ? 'border-accent ring-1 ring-inset ring-accent' : 'border-line-strong/50',
-              selected ? 'bg-accent/10' : !disabled && 'hover:border-line-strong hover:bg-raised',
+              selected ? 'border-accent ring-1 ring-inset ring-accent' : 'border-line-strong',
+              selected ? 'bg-accent/10' : !disabled && 'hover:border-fg-subtle hover:bg-raised',
             ]
               .filter(Boolean)
               .join(' ')}

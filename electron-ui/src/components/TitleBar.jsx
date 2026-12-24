@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Minus, Power, Square, X, Copy } from 'lucide-react';
 
 function WindowButton({ label, onClick, danger = false, children }) {
@@ -24,12 +24,19 @@ function WindowButton({ label, onClick, danger = false, children }) {
  * While closing the window keeps the app running, it also offers Quit: the tray icon that otherwise
  * does is missing on desktops without a tray (stock GNOME), where the app could not be quit at all.
  *
- * Its height is a variable (App sets it) because dialogs start below it: the window can be moved and
- * closed whatever is open in it.
+ * Its height is a variable, set while it is there, because dialogs start below it: the window can be
+ * moved and closed whatever is open in it.
  */
 export default function TitleBar() {
   const [isMaximized, setIsMaximized] = useState(false);
   const [staysInBackground, setStaysInBackground] = useState(false);
+
+  // On the document rather than on an element of the app, because dialogs are attached to the body and
+  // have to know about the title bar too (see --titlebar-height).
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute('data-desktop', true);
+    return () => document.documentElement.removeAttribute('data-desktop');
+  }, []);
 
   useEffect(() => {
     window.electronAPI?.staysInBackground?.().then((value) => setStaysInBackground(!!value));

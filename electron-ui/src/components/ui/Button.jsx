@@ -5,7 +5,7 @@ import { Loader2 } from 'lucide-react';
 // paints every border in the system text color, which is then the only thing outlining the button.
 const VARIANTS = {
   primary: 'border-transparent bg-accent font-semibold text-accent-fg hover:bg-accent-hover',
-  secondary: 'border-line-strong/50 bg-surface font-medium text-fg hover:border-line-strong hover:bg-raised',
+  secondary: 'border-line-strong bg-surface font-medium text-fg hover:border-fg-subtle hover:bg-raised',
   ghost: 'border-transparent font-medium text-fg-muted hover:bg-raised hover:text-fg',
   danger: 'border-transparent bg-critical-solid font-semibold text-critical-solid-fg hover:bg-critical-solid/90',
 };

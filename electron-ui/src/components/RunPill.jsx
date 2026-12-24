@@ -21,7 +21,7 @@ export default function RunPill({ status, onOpen }) {
       aria-label={`${text}. Show progress`}
       title={text}
       className={[
-        'relative flex h-control items-center justify-center gap-2 overflow-hidden rounded border border-line-strong/40 bg-surface px-3',
+        'relative flex h-control items-center justify-center gap-2 overflow-hidden rounded border border-line-strong bg-surface px-3',
         'text-xs font-medium text-fg transition-colors duration-150 hover:bg-raised',
         'sm:h-auto sm:w-full sm:flex-col sm:gap-1 sm:px-1 sm:py-2 lg:h-control lg:flex-row lg:justify-start lg:gap-2 lg:px-3 lg:py-0',
       ].join(' ')}

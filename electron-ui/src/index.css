@@ -34,8 +34,9 @@
 
     /* Hairlines between areas, 1.2 / 1.3 / 1.1: decoration, not the only edge of any control. */
     --color-line: 212 221 214;
-    /* Edges that identify a control (an input, a switch): 3.7 / 4.1 / 3.4. */
-    --color-line-strong: 112 128 119;
+    /* Edges that identify a control (an input, a switch): 3.3 / 3.7 / 3.1. No darker than they need to
+       be, and never thinned with an opacity, which takes them below 3. */
+    --color-line-strong: 120 136 127;
 
     /* Text, in descending emphasis. */
     --color-fg: 20 32 27; /* 15.0 / 16.7 / 13.9 */
@@ -121,7 +122,7 @@
     --color-surface: 21 30 27;
     --color-raised: 29 40 36;
     --color-line: 41 54 49; /* 1.4 / 1.3 / 1.2 */
-    --color-line-strong: 106 126 117; /* 4.2 / 3.9 / 3.5 */
+    --color-line-strong: 98 117 109; /* 3.7 / 3.4 / 3.1 */
 
     --color-fg: 230 237 232; /* 15.5 / 14.3 / 12.7 */
     --color-fg-muted: 168 184 175; /* 8.9 / 8.2 / 7.3 */
@@ -153,7 +154,7 @@
       --color-surface: 21 30 27;
       --color-raised: 29 40 36;
       --color-line: 41 54 49;
-      --color-line-strong: 106 126 117;
+      --color-line-strong: 98 117 109;
 
       --color-fg: 230 237 232;
       --color-fg-muted: 168 184 175;

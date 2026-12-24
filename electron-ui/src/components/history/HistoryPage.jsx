@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, CircleSlash, History, Info, Trash2 } from 'lucide-react';
 import { formatDateTime, formatDay, formatElapsed, formatTime, pluralBooks, summariseRun } from '../../format';
 import { useHistory } from '../../hooks';
-import { MoreProblems, ProblemGroups } from '../sort/ProblemsList';
+import { describeProblems, MoreProblems, ProblemGroups } from '../sort/ProblemsList';
 import Button from '../ui/Button';
 import Dialog from '../ui/Dialog';
 import Disclosure from '../ui/Disclosure';
@@ -68,7 +68,7 @@ function RunEntry({ run }) {
         {(details.length > 0 || problemCount > 0) && (
           <Disclosure
             className="mt-1"
-            summary={problemCount > 0 ? `Problems (${problemCount.toLocaleString()})` : 'Details'}
+            summary={problemCount > 0 ? describeProblems(run) : 'Details'}
           >
             <div className="space-y-4 pb-1">
               {details.length > 0 && (
@@ -114,9 +114,12 @@ function ClearDialog({ count, open, clearing, onClear, onClose, returnFocusRef }
   );
 }
 
-/** The sorts that have finished, newest first, whoever or whatever started them. */
-export default function HistoryPage({ runFinishedUtc, onNavigate }) {
-  const { runs, error, clearing, clear } = useHistory(runFinishedUtc);
+/**
+ * The sorts that have finished, newest first, whoever or whatever started them. `lostContact` says that the
+ * app itself already shows that the organizer does not answer.
+ */
+export default function HistoryPage({ runFinishedUtc, lostContact = false, onNavigate }) {
+  const { runs, error, errorCode, clearing, clear } = useHistory(runFinishedUtc);
   const [asking, setAsking] = useState(false);
   // The button that asks goes with the last entry, so focus has to have somewhere else to go.
   const titleRef = useRef(null);
@@ -144,7 +147,7 @@ export default function HistoryPage({ runFinishedUtc, onNavigate }) {
           }
         />
 
-        {error && <Banner tone="critical">{error}</Banner>}
+        {error && !(lostContact && errorCode === 'unreachable') && <Banner tone="critical">{error}</Banner>}
 
         {runs !== null && count === 0 && (
           <EmptyState

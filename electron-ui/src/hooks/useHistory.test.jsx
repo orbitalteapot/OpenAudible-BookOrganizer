@@ -1,8 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, clearHistory, getHistory } from '../api';
+import { ApiError, clearHistory, getHistory, healthCheck } from '../api';
 import { historyRun } from '../test/fixtures';
 import useHistory from './useHistory';
+import { BACK_POLL_MS } from './useRetryWhenBack';
 
 vi.mock('../api', async (original) => (await import('../test/mockApi')).mockApi(original));
 
@@ -35,6 +36,27 @@ describe('useHistory', () => {
     expect(cleared).toBe(false);
     expect(result.current.error).toBe('The history file cannot be written.');
     expect(result.current.runs).toHaveLength(1);
+  });
+
+  it('asks again once an organizer that did not answer is back', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getHistory).mockRejectedValueOnce(new ApiError('No answer.', { code: 'unreachable' }));
+      vi.mocked(healthCheck).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      const { result } = renderHook(() => useHistory(null));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await act(() => vi.advanceTimersByTimeAsync(BACK_POLL_MS));
+      expect(result.current).toMatchObject({ runs: null, error: 'No answer.', errorCode: 'unreachable' });
+
+      await act(() => vi.advanceTimersByTimeAsync(BACK_POLL_MS));
+      expect(result.current.runs).toHaveLength(1);
+      expect(result.current.error).toBeNull();
+      // Nothing to look for any longer.
+      await act(() => vi.advanceTimersByTimeAsync(BACK_POLL_MS * 3));
+      expect(healthCheck).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not let an answer from before a clear bring the runs back', async () => {

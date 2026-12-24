@@ -38,6 +38,12 @@ const legion = { title: 'We Are Legion', author: 'Dennis E. Taylor', seriesName:
 describe('previewing a sort', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it.each(['running', 'finished'])('shows a %s one that does not say when it started', async (state) => {
+    const preview = { ...(state === 'running' ? runningPreview() : finishedPreview()), startedUtc: undefined };
+    await openSortPage({ preview });
+    expect(await previewCard()).toBeTruthy();
+  });
+
   it('asks for one, follows it, and says what a sort would do with each book', async () => {
     await openSortPage();
     expect(screen.queryByRole('heading', { name: 'Preview' })).toBeNull();

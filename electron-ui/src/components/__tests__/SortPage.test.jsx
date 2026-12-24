@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, cancelSort, getRunStatus, getSettings, startSort, updateSettings } from '../../api';
-import { IDLE_POLL_MS, LOST_CONTACT_MS } from '../../hooks/useRunStatus';
+import { IDLE_POLL_MS, LOST_CONTACT_MS, RUNNING_POLL_MS } from '../../hooks/useRunStatus';
 import { unreachableMessage } from '../../mode';
 import { idleStatus, runningStatus, settingsResponse } from '../../test/fixtures';
 import { renderApp } from '../../test/renderApp';
@@ -43,6 +43,29 @@ describe('SortPage', () => {
     vi.mocked(cancelSort).mockResolvedValueOnce({});
     fireEvent.click(within(card).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(cancelSort).toHaveBeenCalledTimes(1));
+  });
+
+  it('is there before the organizer has said whether a sort is running', async () => {
+    await openSortPage({ status: new Promise(() => {}) });
+
+    expect(screen.getByRole('heading', { name: 'Folders' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Progress' })).toBeNull();
+  });
+
+  it('stays when the organizer goes away in the middle of a sort', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openSortPage({ status: runningStatus() });
+      await progressCardShown();
+      vi.mocked(getRunStatus).mockRejectedValue(new ApiError(unreachableMessage(), { code: 'unreachable' }));
+      await act(() => vi.advanceTimersByTimeAsync(LOST_CONTACT_MS.running + RUNNING_POLL_MS * 2));
+
+      expect(screen.getByText(unreachableMessage())).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Folders' })).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: 'Progress' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('follows the sort already running when Start is refused with 409', async () => {
@@ -115,6 +138,20 @@ describe('SortPage', () => {
     await waitFor(() => expect(startSort).toHaveBeenLastCalledWith({ confirmUnmounted: true }));
   });
 
+  it('says of a destination that is not there that a sort can make it, unless the server sets it', async () => {
+    const pathStatus = { csv: 'ok', source: 'ok', destination: 'notFound' };
+    await openSortPage({ settings: settingsResponse({ pathStatus }) });
+    const destination = screen.getByLabelText('Destination folder');
+    expect(statusLine(destination).textContent).toMatch(/^Folder not found\. If it is new, the first sort creates it\./);
+    // It is no mistake to put right, or not one the page can know of.
+    expect(destination.getAttribute('aria-invalid')).toBeNull();
+
+    vi.mocked(getSettings).mockResolvedValue(settingsResponse({ pathStatus, locks: { paths: true, schedule: false } }));
+    fireEvent.focus(window);
+    await waitFor(() => expect(statusLine(destination).textContent).toBe('Folder not found'));
+    expect(destination.getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('goes back to Start sorting when the create-folder question is dismissed', async () => {
     await openSortPage();
     vi.mocked(startSort).mockRejectedValueOnce(
@@ -181,7 +218,7 @@ describe('SortPage', () => {
     expect(hint.textContent).toBe('Cannot write to the destination folder: Access denied');
   });
 
-  it('says what a finished run did and lists its problems by kind', async () => {
+  it('says what a finished run did and lists the books that were not found', async () => {
     await openSortPage({
       status: {
         ...runningStatus(),
@@ -198,7 +235,7 @@ describe('SortPage', () => {
     expect(await within(card).findByText('Sort complete: 1 new, 2 moved, 5 up to date, 1 not found.')).toBeTruthy();
     expect(within(card).getByText('2 books already in the destination folder were moved to where they now belong: the folder layout or their author, series, number or title changed, or an older version left them loose or sharing a Book N folder.')).toBeTruthy();
 
-    fireEvent.click(within(card).getByRole('button', { name: 'Problems (1)' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Not found (1)' }));
     expect(within(card).getByText('No file in the source folder')).toBeTruthy();
     expect(within(card).getByText('Heaven’s River — Dennis E. Taylor')).toBeTruthy();
   });

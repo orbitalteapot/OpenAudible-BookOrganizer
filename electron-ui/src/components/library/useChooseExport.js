@@ -9,7 +9,7 @@ import usePathPicker from '../sort/PathPicker';
  * render for a picker that is part of the page, and `refusalText` says why the last choice was refused
  * when that is not about the export itself: saving a new export checks every folder, and an unplugged
  * destination or a settings file that cannot be written would otherwise leave the click looking as if it
- * did nothing.
+ * did nothing. `refusalCode` is the code the refusal came with.
  */
 export default function useChooseExport({ settings, update, fieldErrors, reload, isElectron }) {
   const { pick, dialog } = usePathPicker(isElectron);
@@ -47,5 +47,5 @@ export default function useChooseExport({ settings, update, fieldErrors, reload,
       ? fieldErrors[refusal.error.field]
       : refusal?.error.message;
 
-  return { choose, dialog, refusalText };
+  return { choose, dialog, refusalText, refusalCode: refusalText ? refusal.error.code : null };
 }

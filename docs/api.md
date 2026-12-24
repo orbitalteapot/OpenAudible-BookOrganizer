@@ -90,6 +90,7 @@ A request that is refused gets an error status and says why:
 | `destinationBusy` | Another program is sorting into the same folder. |
 | `invalidComparisonMode` | The update check is not `quick` or `full`. |
 | `browseDisabled` | Folders cannot be listed. |
+| `interrupted` | The organizer stopped in the middle of the sort. |
 
 | Status | Meaning |
 | --- | --- |

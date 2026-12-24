@@ -42,6 +42,9 @@ export const CSV_FIELD = PATH_FIELDS[0];
  */
 export const RUN_ACTIVE_PATH_REASON = "Folders can't be changed while a sort is running.";
 
+const NOT_THERE_YET =
+  'Folder not found. If it is new, the first sort creates it. If not, check that its drive is connected.';
+
 /**
  * One path's status, as `{ tone, text }`: the last error the backend gave for it, otherwise what the
  * backend sees there now. The one wording for this, used by the Folders card and by the Library, where
@@ -49,13 +52,17 @@ export const RUN_ACTIVE_PATH_REASON = "Folders can't be changed while a sort is 
  * backend words what is wrong with it (`pathMessages`), as it does for a refused start and the
  * Automatic sorting card; it can tell a missing subfolder from a missing mount, which this cannot.
  */
-export function describePath({ status, kind, variable }, settings, error, isElectron) {
+export function describePath({ field, status, kind, variable }, settings, error, isElectron) {
   if (error) return { tone: 'critical', text: error };
+  // Where paths are chosen here, a destination that is not there may be one that was just named, and a
+  // sort can start: it asks first, in case a drive is missing.
+  const mayBeNew = field === 'destinationPath' && !settings?.locks?.paths;
 
   switch (settings?.pathStatus?.[status]) {
     case 'ok':
       return { tone: 'positive', text: 'Found' };
     case 'notFound':
+      if (mayBeNew) return { tone: 'caution', text: NOT_THERE_YET };
       return {
         tone: 'critical',
         text: settings.pathMessages?.[status] ?? `${kind === 'file' ? 'File' : 'Folder'} not found`,

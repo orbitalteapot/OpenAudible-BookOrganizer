@@ -299,6 +299,9 @@ Open the **Sort** page and press **Browse** next to each of the three:
 | **Source folder** | Where OpenAudible keeps your downloaded books. Files here are only read. |
 | **Destination folder** | Where the sorted library goes. It cannot be the source folder or a folder inside it. |
 
+For a destination that does not exist yet, press **New folder** in the server's folder window and name it. The first
+sort creates it, after asking you.
+
 On the server's web page, **Browse** shows the folders of the computer the organizer runs on, not of the device in your
 hand.
 
@@ -480,7 +483,9 @@ folder. Leave it there if you may sort into that library again.
 
 ## Where your settings are
 
-Each folder holds `settings.json` (what you chose) and `history.json` (earlier sorts).
+Each folder holds `settings.json` (what you chose) and `history.json` (earlier sorts). There may also be a
+`settings.json.watched`, which remembers the files that were already there when the organizer looked for new books. It
+can be deleted without harm.
 
 | What you have | Folder |
 | --- | --- |

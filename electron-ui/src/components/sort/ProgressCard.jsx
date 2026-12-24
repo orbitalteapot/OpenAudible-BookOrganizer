@@ -11,7 +11,7 @@ const COUNT_TONES = {
   updated: 'accent',
   moved: 'accent',
   upToDate: 'default',
-  notFound: 'caution',
+  notFound: 'default',
   failed: 'critical',
 };
 
@@ -31,7 +31,7 @@ function describeRun(status) {
 
 /**
  * The bar says how the run itself went: it finished, was stopped, or failed. Books that were not
- * found are the export's business, and the result banner below already calls them out.
+ * found are the export's business, and the result banner below already mentions them.
  */
 function barTone(status, running) {
   if (running) return 'brass';
@@ -68,7 +68,7 @@ export default function ProgressCard({ status, cancel, focusRequested = false, o
   // on one run says nothing about the next.
   const [cancelFailure, setCancelFailure] = useState(null);
   const [canceling, setCanceling] = useState(false);
-  const cancelError = cancelFailure?.run === status?.startedUtc ? cancelFailure.message : null;
+  const cancelError = cancelFailure && cancelFailure.run === status?.startedUtc ? cancelFailure.message : null;
 
   const running = isRunning(status);
   // Cancel goes when the run ends, whether it was canceled or finished on its own.
@@ -168,7 +168,12 @@ export default function ProgressCard({ status, cancel, focusRequested = false, o
 
         {summary && <RunResult summary={summary} />}
 
-        <ProblemsList problems={status.problems} problemCount={status.problemCount} running={running} />
+        <ProblemsList
+          problems={status.problems}
+          problemCount={status.problemCount}
+          counts={counts}
+          running={running}
+        />
 
         {cancelError && <Banner tone="critical">Couldn&apos;t cancel: {cancelError}</Banner>}
       </div>

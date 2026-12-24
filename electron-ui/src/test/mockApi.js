@@ -18,7 +18,7 @@ export async function mockApi(importOriginal) {
     startSort: vi.fn(),
     getRunStatus: vi.fn(),
     cancelSort: vi.fn(),
-    healthCheck: vi.fn(),
+    healthCheck: vi.fn(async () => true),
     browseFolder: vi.fn(),
     // The app asks for these on its own, so they answer "nothing there" unless a test says otherwise.
     getBookFiles: vi.fn(async () => ({ inSource: [], count: 0 })),

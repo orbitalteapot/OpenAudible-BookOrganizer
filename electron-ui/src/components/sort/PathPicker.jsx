@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, CornerLeftUp, FileSpreadsheet, Folder } from 'lucide-react';
+import { ChevronRight, CornerLeftUp, FileSpreadsheet, Folder, FolderPlus, X } from 'lucide-react';
 import { browseFolder } from '../../api';
 import { choosePath } from '../../desktop';
 import Button from '../ui/Button';
 import Dialog from '../ui/Dialog';
-import { TextInput } from '../ui/Field';
+import { Field, TextInput } from '../ui/Field';
 import IconButton from '../ui/IconButton';
 import Select from '../ui/Select';
 import { Banner } from '../ui/Surface';
@@ -24,6 +24,51 @@ function folderOf(path) {
   return folder === '' || folder.endsWith(':') ? path.slice(0, end + 1) : folder;
 }
 
+/** Whether paths on that computer are written the way Windows writes them. */
+const isWindowsPath = (path) => path.includes('\\');
+
+/** "/books" and "sorted" as "/books/sorted". */
+function pathInside(folder, name) {
+  const separator = isWindowsPath(folder) ? '\\' : '/';
+  return folder.endsWith(separator) ? `${folder}${name}` : `${folder}${separator}${name}`;
+}
+
+/** "/books/sorted/" as `{ folder: '/books', name: 'sorted' }`; null when there is no folder it would be in. */
+function splitPath(path) {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  const folder = folderOf(trimmed);
+  return folder ? { folder, name: trimmed.slice(folder.length).replace(/^[\\/]/, '') } : null;
+}
+
+const hasFolder = ({ entries }, name) =>
+  entries.some((entry) => entry.kind === 'folder' && entry.name.toLowerCase() === name.toLowerCase());
+
+/** Why a new folder in `listing` cannot be called `name`, or null when it can. */
+function newNameProblem(listing, name) {
+  if (name === '') return 'Give the new folder a name.';
+  if (hasFolder(listing, name)) return 'There is already a folder with this name. Open it from the list to use it.';
+  if (/^\.+$/.test(name)) return "A folder can't be called that.";
+  if (isWindowsPath(listing.path)) {
+    return /[<>:"/\\|?*]/.test(name) ? 'A folder name can\'t have any of these in it: < > : " / \\ | ? *' : null;
+  }
+  return /[/\\]/.test(name) ? "A folder name can't have / or \\ in it." : null;
+}
+
+const listFolder = async (path, files) => ({ listing: await browseFolder({ path, files }) });
+
+/** The folder at `path`, or, when it is not there, the one it would be in with the `name` it would have. */
+async function listOrName(path) {
+  try {
+    return await listFolder(path, 'none');
+  } catch (err) {
+    const wanted = splitPath(path);
+    const { listing } = wanted ? await listFolder(wanted.folder, 'none').catch(() => ({})) : {};
+    // One that is there after all could not be opened for another reason.
+    if (!listing || hasFolder(listing, wanted.name)) throw err;
+    return { listing, name: wanted.name };
+  }
+}
+
 /** What one listing says when it is opened, for someone who cannot see it change. */
 function describeListing({ path, entries }) {
   return `${path}, ${entries.length === 1 ? '1 item' : `${entries.length.toLocaleString()} items`}`;
@@ -35,31 +80,41 @@ function describeListing({ path, entries }) {
  * are on a server.
  *
  * Opens where `currentPath` is, or in the home folder when that is gone. `onChosen` gets the path.
+ *
+ * The destination may also be a folder that is not there yet: one named here, or a typed path in a folder
+ * that is. Nothing is made here; the first sort creates it.
  */
 function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
   const { noun, kind } = pathField;
   const choosesFile = kind === 'file';
+  const canBeNew = pathField.field === 'destinationPath';
   const [listing, setListing] = useState(null);
   const [typed, setTyped] = useState('');
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
+  // The name of a folder to be made in the one that is open; null when that one itself is meant.
+  const [newName, setNewName] = useState(null);
   // The entry Tab lands on; the arrows move it.
   const [stop, setStop] = useState(0);
 
   const latest = useRef(0);
   const listRef = useRef(null);
+  const newNameRef = useRef(null);
+  const newFolderButtonRef = useRef(null);
   // Set when moving to another folder takes away the entry that had focus: which entry gets it instead.
   const focusNext = useRef(null);
 
   const open = useCallback(
-    async (path, { comingFrom = null, takeFocus = false, fallBack = false } = {}) => {
+    async (path, { comingFrom = null, takeFocus = false, fallBack = false, orNew = false } = {}) => {
       const id = ++latest.current;
       setLoading(true);
       setError(null);
       try {
-        const next = await browseFolder({ path, files: choosesFile ? 'export' : 'none' });
+        const files = choosesFile ? 'export' : 'none';
+        const { listing: next, name } = await (orNew ? listOrName(path) : listFolder(path, files));
         if (id !== latest.current) return;
+        if (name) setNewName(name);
         const index = Math.max(0, next.entries.findIndex((entry) => entry.path === comingFrom));
         if (takeFocus) focusNext.current = index;
         setStop(index);
@@ -83,11 +138,14 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
   );
 
   useEffect(() => {
-    open(choosesFile && currentPath ? folderOf(currentPath) : (currentPath ?? ''), { fallBack: true });
+    open(choosesFile && currentPath ? folderOf(currentPath) : (currentPath ?? ''), {
+      fallBack: true,
+      orNew: canBeNew,
+    });
     return () => {
       latest.current++;
     };
-  }, [open, choosesFile, currentPath]);
+  }, [open, choosesFile, canBeNew, currentPath]);
 
   useEffect(() => {
     if (focusNext.current === null) return;
@@ -95,6 +153,11 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
     focusNext.current = null;
     (entry ?? listRef.current)?.focus();
   }, [listing]);
+
+  const isNaming = newName !== null;
+  useEffect(() => {
+    if (isNaming) newNameRef.current?.focus();
+  }, [isNaming]);
 
   const entries = listing?.entries ?? [];
   const unopened = Boolean(listing) && typed.trim() !== listing.path;
@@ -109,10 +172,20 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
     listRef.current.querySelectorAll('button')[index]?.focus();
   };
 
-  const chosenPath = choosesFile ? selected : listing?.path;
+  const name = newName?.trim();
+  const nameProblem = listing && newName !== null ? newNameProblem(listing, name) : null;
+  const newPath = listing && newName !== null && !nameProblem ? pathInside(listing.path, name) : null;
+  const closeNewFolder = () => {
+    setNewName(null);
+    newFolderButtonRef.current?.focus();
+  };
+
+  const chosenPath = choosesFile ? selected : (newPath ?? listing?.path);
   const blocked = unopened
     ? 'Open the folder you typed first.'
-    : chosenPath || loading
+    : nameProblem
+      ? nameProblem
+      : chosenPath || loading
       ? null
       : choosesFile
         ? 'Choose a file first.'
@@ -127,9 +200,20 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
       onClose={onClose}
       footer={
         <>
+          {canBeNew && (
+            <Button
+              ref={newFolderButtonRef}
+              icon={FolderPlus}
+              className="mr-auto"
+              disabledReason={newName === null ? (listing ? null : 'Open a folder first.') : 'Name the new folder above.'}
+              onClick={() => setNewName('')}
+            >
+              New folder
+            </Button>
+          )}
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" loading={loading} disabledReason={blocked} onClick={() => onChosen(chosenPath)}>
-            {choosesFile ? 'Use this file' : 'Use this folder'}
+            {choosesFile ? 'Use this file' : newName === null ? 'Use this folder' : 'Use new folder'}
           </Button>
         </>
       }
@@ -140,7 +224,7 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
           className="flex flex-wrap gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            open(typed.trim());
+            open(typed.trim(), { orNew: canBeNew });
           }}
         >
           {roots.length > 1 && (
@@ -172,6 +256,50 @@ function ServerPathDialog({ pathField, currentPath, onChosen, onClose }) {
         </form>
 
         {error && <Banner tone="critical">{error}</Banner>}
+
+        {listing && newName !== null && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!blocked && !loading) onChosen(chosenPath);
+            }}
+            // Escape backs out of the new folder first, and only then out of the dialog.
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              closeNewFolder();
+            }}
+          >
+            <Field
+              label="Name of the new folder"
+              hint={
+                <span role="status" className="block break-words">
+                  {newPath
+                    ? `${newPath} is created when you start sorting.`
+                    : name === ''
+                      ? `It goes in ${listing.path}.`
+                      : nameProblem}
+                </span>
+              }
+            >
+              {(id, describedBy) => (
+                <div className="flex gap-2">
+                  <TextInput
+                    ref={newNameRef}
+                    id={id}
+                    aria-describedby={describedBy}
+                    className="min-w-0 flex-1"
+                    value={newName}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(event) => setNewName(event.target.value)}
+                  />
+                  <IconButton icon={X} label="No new folder" onClick={closeNewFolder} />
+                </div>
+              )}
+            </Field>
+          </form>
+        )}
 
         <ul
           ref={listRef}
