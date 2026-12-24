@@ -1,12 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { parseLibrary } from '../api';
+import { coverUrl, parseLibrary } from '../api';
 
-const EMPTY = { books: [], skippedRows: 0, warnings: [] };
+const EMPTY = { books: [], skippedRows: 0, warnings: [], coverToken: null };
+
+/**
+ * The books with what only their place in the export says: `index`, which is what the backend knows a
+ * book by (real exports repeat ASINs, so no field of the book will do), and `coverUrl`, null when the
+ * backend serves no pictures. Added here, before any page filters or sorts the list and loses the place.
+ */
+function placed(books, coverToken) {
+  return books.map((book, index) => ({
+    ...book,
+    index,
+    coverUrl: coverToken ? coverUrl(index, coverToken) : null,
+  }));
+}
 
 /**
  * The books in the library export named in the settings. Read again whenever `csvPath` changes —
  * on launch once the settings arrive, and after a different export is chosen on either page — so
  * the Library and the Sort page always work from the same file.
+ *
+ * `coverToken` changes each time the export is read, so it also says which reading `books` is from.
  *
  * `loaded` is set once the current export has been read, to tell "nothing read yet" from "read,
  * but empty".
@@ -41,10 +56,12 @@ export default function useLibrary(csvPath, csvFound, refreshStatus) {
     try {
       const result = await parseLibrary();
       if (id !== latest.current) return;
+      const coverToken = result.coverToken ?? null;
       setLibrary({
-        books: result.books ?? [],
+        books: placed(result.books ?? [], coverToken),
         skippedRows: result.skippedRows ?? 0,
         warnings: result.warnings ?? [],
+        coverToken,
       });
       setLoaded(true);
       const status = statusRef.current;

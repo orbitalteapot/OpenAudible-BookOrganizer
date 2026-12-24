@@ -58,7 +58,7 @@ describe('useRunStatus', () => {
     await advance(0);
     expect(getRunStatus).toHaveBeenCalledTimes(1);
 
-    // A schedule was just turned on: asked at once, then at the running cadence while idle...
+    // The time of a scheduled sort has come: asked at once, then at the running cadence while idle...
     act(() => result.current.expectRun());
     await advance(0);
     expect(getRunStatus).toHaveBeenCalledTimes(2);

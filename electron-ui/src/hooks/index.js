@@ -1,13 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isDesktop } from '../mode';
 
-export { default as useVirtualRows } from './useVirtualRows';
+export { default as useVirtualRows, useScrollView } from './useVirtualRows';
 export { default as useFocusFallback } from './useFocusFallback';
+export { default as useBookFiles } from './useBookFiles';
+export { default as useHistory } from './useHistory';
 export { default as useLibrary } from './useLibrary';
+export { default as useModal } from './useModal';
+export { default as usePage } from './usePage';
+export { default as usePreview } from './usePreview';
 export { default as useRunStatus, isRunning } from './useRunStatus';
+export { default as useDraft } from './useDraft';
 export { default as useSchedule } from './useSchedule';
 export { default as useSettings } from './useSettings';
 export { default as useTheme, THEMES } from './useTheme';
+export { default as useUpdate } from './useUpdate';
 
 /**
  * Whether the app is running inside Electron rather than a browser tab. Electron-only affordances

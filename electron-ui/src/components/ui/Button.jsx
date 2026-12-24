@@ -1,16 +1,22 @@
 import { forwardRef, useId } from 'react';
 import { Loader2 } from 'lucide-react';
 
-// Both variants carry a border, transparent on the filled one: forced-colours mode paints every
-// border in the system text colour, which is then the only thing left outlining the button.
+// Every variant carries a border, transparent where there is nothing to outline: forced-colors mode
+// paints every border in the system text color, which is then the only thing outlining the button.
 const VARIANTS = {
-  primary: 'border border-transparent bg-accent font-medium text-accent-fg hover:bg-accent-hover',
-  secondary: 'border border-line-strong/40 bg-raised text-fg hover:bg-line',
+  primary: 'border-transparent bg-accent font-semibold text-accent-fg hover:bg-accent-hover',
+  secondary: 'border-line-strong/50 bg-surface font-medium text-fg hover:border-line-strong hover:bg-raised',
+  ghost: 'border-transparent font-medium text-fg-muted hover:bg-raised hover:text-fg',
+  danger: 'border-transparent bg-critical-solid font-semibold text-critical-solid-fg hover:bg-critical-solid/90',
 };
 
 /**
  * The only button in the app. Every variant is the same height so buttons, inputs and selects
  * sit on one line without per-site padding overrides.
+ *
+ * One `primary` per view, for the thing the page is for; `secondary` for the rest; `ghost` where a row
+ * of outlines would be noise (toolbars, a dialog's Close); `danger` only for the button that confirms
+ * something being deleted.
  *
  * `disabledReason` disables the button and says why. Unlike `disabled`, it keeps the button
  * focusable (aria-disabled), so keyboard and screen-reader users can land on it and hear the
@@ -32,6 +38,7 @@ const Button = forwardRef(function Button(
     children,
     className = '',
     type = 'button',
+    title,
     onClick,
     'aria-describedby': describedBy,
     ...props
@@ -53,10 +60,10 @@ const Button = forwardRef(function Button(
         aria-disabled={inactive || undefined}
         aria-busy={loading || undefined}
         aria-describedby={[blocked && reasonId, describedBy].filter(Boolean).join(' ') || undefined}
-        title={disabledReason}
+        title={disabledReason ?? title}
         onClick={inactive ? undefined : onClick}
         className={[
-          'inline-flex h-control shrink-0 items-center justify-center gap-2 rounded',
+          'inline-flex h-control shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded border',
           'text-sm transition-colors duration-150',
           'disabled:cursor-not-allowed disabled:opacity-45',
           'aria-disabled:cursor-not-allowed aria-disabled:opacity-45',
@@ -67,9 +74,9 @@ const Button = forwardRef(function Button(
         {...props}
       >
         {loading ? (
-          <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+          <Loader2 size={16} className="shrink-0 animate-spin" aria-hidden="true" />
         ) : (
-          Icon && <Icon size={16} aria-hidden="true" />
+          Icon && <Icon size={16} className="shrink-0" aria-hidden="true" />
         )}
         {children}
       </button>

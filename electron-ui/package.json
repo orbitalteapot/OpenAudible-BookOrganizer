@@ -27,9 +27,13 @@
     "dist:mac-x64": "npm run publish:backend:mac && vite build && electron-builder --publish never --mac --x64",
     "dist:mac-arm": "npm run publish:backend:mac-arm && vite build && electron-builder --publish never --mac --arm64",
     "dist:all": "npm run publish:backend:win && npm run publish:backend:linux && npm run publish:backend:mac && npm run publish:backend:mac-arm && vite build && electron-builder --publish never --win --linux --mac --x64 --arm64",
+    "icons": "node scripts/make-icons.js",
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/hanken-grotesk": "^5.3.1",
+    "@fontsource-variable/literata": "^5.3.1",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.300.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
@@ -44,6 +48,7 @@
     "electron-builder": "^26.15.3",
     "jsdom": "^29.1.1",
     "postcss": "^8.5.25",
+    "sharp": "^0.35.6",
     "tailwindcss": "^3.4.0",
     "vite": "^8.0.16",
     "vitest": "^4.1.10",
@@ -59,6 +64,11 @@
     ],
     "directories": {
       "output": "release"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "orbitalteapot",
+      "repo": "OpenAudible-BookOrganizer"
     },
     "win": {
       "artifactName": "OpenAudible-Book-Organizer-${version}-windows-${arch}.${ext}",
@@ -83,7 +93,7 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "deleteAppDataOnUninstall": true
+      "deleteAppDataOnUninstall": false
     },
     "linux": {
       "artifactName": "OpenAudible-Book-Organizer-${version}-linux-${arch}.${ext}",
@@ -96,6 +106,12 @@
         },
         {
           "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "rpm",
           "arch": [
             "x64"
           ]
@@ -114,6 +130,16 @@
       ],
       "synopsis": "Organize an OpenAudible export into Author / Series / Book folders",
       "syncDesktopName": true
+    },
+    "deb": {
+      "fpm": [
+        "--depends=libicu78 | libicu76 | libicu74 | libicu72 | libicu70 | libicu67 | libicu-dev"
+      ]
+    },
+    "rpm": {
+      "fpm": [
+        "--depends=libicu"
+      ]
     },
     "mac": {
       "artifactName": "OpenAudible-Book-Organizer-${version}-macos-${arch}.${ext}",

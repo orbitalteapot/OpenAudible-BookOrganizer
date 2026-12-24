@@ -1,0 +1,68 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import BookCover from '../BookCover';
+
+const book = (overrides) => ({
+  title: 'Leviathan Wakes',
+  author: 'James S. A. Corey',
+  seriesName: 'The Expanse',
+  seriesSequence: '1',
+  coverUrl: null,
+  ...overrides,
+});
+const picture = (container) => container.querySelector('img');
+
+describe('BookCover', () => {
+  it('binds a book without a picture in cloth, with its title, author and number', () => {
+    const { container } = render(<BookCover book={book()} />);
+
+    expect(picture(container)).toBeNull();
+    expect(container.textContent).toContain('Leviathan Wakes');
+    expect(container.textContent).toContain('James S. A. Corey');
+    expect(container.firstChild.style.backgroundColor).toMatch(/--color-cloth-\d/);
+    // The title is beside it on the page, so it is not read out twice.
+    expect(container.firstChild.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('is named when the title is not beside it', () => {
+    render(<BookCover book={book()} alt="Leviathan Wakes, book 1 of The Expanse" />);
+
+    expect(screen.getByRole('img', { name: 'Leviathan Wakes, book 1 of The Expanse' })).toBeTruthy();
+  });
+
+  it('shows the picture once it has loaded, never a broken one', () => {
+    const { container } = render(<BookCover book={book({ coverUrl: '/api/books/cover?index=1&v=a' })} />);
+
+    expect(picture(container).className).toContain('opacity-0');
+    fireEvent.load(picture(container));
+    expect(picture(container).className).toContain('opacity-100');
+  });
+
+  it('asks only once for a picture the backend does not have', () => {
+    const missing = book({ coverUrl: '/api/books/cover?index=2&v=a' });
+    const { container, unmount } = render(<BookCover book={missing} />);
+    fireEvent.error(picture(container));
+    expect(picture(container)).toBeNull();
+    unmount();
+
+    // Scrolled out of the list and back in.
+    const again = render(<BookCover book={missing} />);
+    expect(picture(again.container)).toBeNull();
+
+    // The export was read again, which may well have found it.
+    again.rerender(<BookCover book={{ ...missing, coverUrl: '/api/books/cover?index=2&v=b' }} />);
+    expect(picture(again.container)).toBeTruthy();
+  });
+
+  it('makes do with a book that has nearly nothing', () => {
+    const { container } = render(<BookCover book={{ title: null, author: null, seriesSequence: null }} />);
+
+    expect(container.textContent).toContain('Untitled');
+  });
+
+  it('does not stamp a number too long to fit', () => {
+    const { container } = render(<BookCover book={book({ seriesSequence: '1, 2, 3 and 4' })} />);
+
+    expect(container.textContent).not.toContain('1, 2, 3');
+  });
+});

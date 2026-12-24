@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getSettings, startSort, updateSettings } from './api';
+import { browseFolder, clearHistory, coverUrl, getSettings, startPreview, startSort, updateSettings } from './api';
 
 function answer(status, text) {
   return vi.fn().mockResolvedValue({ ok: status < 400, status, text: () => Promise.resolve(text) });
@@ -42,5 +42,57 @@ describe('request errors', () => {
       code: 'notSet',
       field: 'sourcePath',
     });
+  });
+
+  it('says to sign in when the server wants its password, not that it is gone', async () => {
+    // What the server answers without a password is not JSON either.
+    vi.stubGlobal('fetch', answer(401, ''));
+
+    await expect(getSettings()).rejects.toMatchObject({
+      code: 'signInNeeded',
+      message: 'This organizer needs a password. Reload the page to sign in.',
+    });
+  });
+});
+
+describe('requests', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete window.electronAPI;
+  });
+
+  it('sends every change as JSON, a DELETE and an empty preview included', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({}) });
+    vi.stubGlobal('fetch', fetch);
+
+    await startPreview();
+    await clearHistory();
+
+    expect(fetch.mock.calls.map(([path, { method }]) => `${method} ${path}`)).toEqual([
+      'POST /api/sort/preview',
+      'DELETE /api/history',
+    ]);
+    for (const [, options] of fetch.mock.calls) expect(options.headers['Content-Type']).toBe('application/json');
+  });
+
+  it('takes an answer without a body', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 204, json: () => Promise.reject(new SyntaxError()) }));
+
+    await expect(clearHistory()).resolves.toBeNull();
+  });
+
+  it('escapes the folder it asks for', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({}) });
+    vi.stubGlobal('fetch', fetch);
+
+    await browseFolder({ path: '/mnt/Books & more', files: 'export' });
+
+    expect(fetch.mock.calls[0][0]).toBe('/api/browse?path=%2Fmnt%2FBooks+%26+more&files=export');
+  });
+
+  it("asks the desktop app's own backend for covers", () => {
+    expect(coverUrl(3, 'a b')).toBe('/api/books/cover?index=3&v=a%20b');
+    window.electronAPI = { backendUrl: 'http://127.0.0.1:49731' };
+    expect(coverUrl(3, 'a')).toBe('http://127.0.0.1:49731/api/books/cover?index=3&v=a');
   });
 });

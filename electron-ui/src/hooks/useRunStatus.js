@@ -95,9 +95,9 @@ export default function useRunStatus() {
   }, []);
 
   /**
-   * Says a sort may be about to start without this page starting it: the first run of a schedule
-   * just turned on, or the catch-up run at launch. It is then picked up within a moment rather than
-   * at the next idle poll, which left "Press Start sorting to begin" showing beside a running sort.
+   * Says a sort may be about to start without this page starting it: the time of a scheduled one has
+   * come, or one missed while the app was closed runs at launch. It is then picked up within a moment
+   * rather than at the next idle poll.
    */
   const expectRun = useCallback(() => {
     fastUntil.current = Date.now() + EXPECT_RUN_MS;

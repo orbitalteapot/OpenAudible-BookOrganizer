@@ -23,7 +23,7 @@ function storeTheme(theme) {
 }
 
 /**
- * The colour theme: 'system' follows the OS, 'light' and 'dark' override it. Kept per viewer in the
+ * The color theme: 'system' follows the OS, 'light' and 'dark' override it. Kept per viewer in the
  * browser rather than on the server, since two people can look at one Docker server in different
  * rooms. Applied as `data-theme` on <html>, and passed to Electron so native parts (menus,
  * dialogs, the window background) match.
@@ -34,6 +34,12 @@ export default function useTheme() {
   // Before paint, so a reload in dark mode does not flash the other palette first.
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
+    // The browser's own toolbar takes its color from these tags (see index.html), one per system
+    // scheme; a theme chosen here has to win over the system there too.
+    document.querySelectorAll('meta[name="theme-color"]').forEach((tag, index) => {
+      const scheme = index === 0 ? 'light' : 'dark';
+      tag.media = theme === 'system' ? `(prefers-color-scheme: ${scheme})` : theme === scheme ? 'all' : 'not all';
+    });
     window.electronAPI?.setTheme?.(theme);
   }, [theme]);
 

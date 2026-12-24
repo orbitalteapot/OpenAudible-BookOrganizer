@@ -9,12 +9,14 @@ export const SORT_LABELS = {
   narratedBy: 'narrator',
   duration: 'duration',
   aveRating: 'rating',
+  releaseDate: 'release date',
+  purchaseDate: 'date bought',
 };
 
 // Natural ordering, so "Book 2" sorts before "Book 10" and accented names file where a reader
 // expects. Built once rather than per comparison: constructing a collator is not cheap, and doing
 // it inside the sort callback made large libraries noticeably slow to reorder.
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+export const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 /**
  * What a column sorts on, which is not always the field it is named after.

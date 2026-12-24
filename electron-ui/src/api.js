@@ -68,6 +68,15 @@ async function readError(res) {
     // Not JSON, so not the backend's answer.
   }
 
+  // The server wants its password and the browser has not sent it: the sign-in was dismissed, or the
+  // password changed while the page was open. Only loading the page again makes the browser ask.
+  if (res.status === 401) {
+    return new ApiError('This organizer needs a password. Reload the page to sign in.', {
+      status: 401,
+      code: 'signInNeeded',
+    });
+  }
+
   if (body === null || GATEWAY_STATUSES.has(res.status)) {
     return new ApiError(unreachableMessage(), { status: res.status, code: 'unreachable' });
   }
@@ -117,7 +126,7 @@ async function request(path, { method = 'GET', body, timeoutMs = REQUEST_TIMEOUT
   }
 
   if (!res.ok) throw await readError(res);
-  return res.json();
+  return res.status === 204 ? null : res.json();
 }
 
 export async function healthCheck() {
@@ -143,7 +152,10 @@ export function getSchedule() {
   return request('/api/schedule');
 }
 
-/** Reads the library export named in the settings: `{ books, skippedRows, warnings }`. */
+/**
+ * Reads the library export named in the settings: `{ books, skippedRows, warnings, coverToken }`.
+ * `coverToken` changes whenever the export is read again; see `coverUrl`.
+ */
 export function parseLibrary() {
   return request('/api/books/parse', { method: 'POST' });
 }
@@ -151,6 +163,33 @@ export function parseLibrary() {
 /** The books the backend read last, without reading the export again. */
 export function getBooks() {
   return request('/api/books');
+}
+
+/**
+ * Which books have their audio in the source folder: `{ inSource: [bool…], count }`, in the order
+ * `parseLibrary` last returned the books. `count` is how many books the backend had then, so a list
+ * read since can be told from the one on screen.
+ */
+export function getBookFiles() {
+  return request('/api/books/files');
+}
+
+/**
+ * Where a book's picture is, for an <img>: `index` is the book's place in the list `parseLibrary`
+ * returned. The backend answers 404 for a book without one. The token makes the address new when the
+ * export is read again, so the browser never shows a picture it kept for another book in that place.
+ */
+export function coverUrl(index, coverToken) {
+  return `${apiBase()}/api/books/cover?index=${index}&v=${encodeURIComponent(coverToken)}`;
+}
+
+/**
+ * One folder on the server, for choosing paths in the browser:
+ * `{ path, parent, entries: [{ name, path, kind: 'folder' | 'file' }], roots, truncated }`. Without a
+ * `path` it starts in the home folder. `files: 'export'` also lists the files that could be a library export.
+ */
+export function browseFolder({ path = '', files = 'none' } = {}) {
+  return request(`/api/browse?${new URLSearchParams({ path, files })}`);
 }
 
 /**
@@ -169,4 +208,52 @@ export function getRunStatus() {
 
 export function cancelSort() {
   return request('/api/sort/cancel', { method: 'POST' });
+}
+
+/**
+ * Works out what a sort with the saved settings would do, without touching a file. Answers with the
+ * preview's status, which `getPreview` then follows; a preview already running is replaced.
+ */
+export function startPreview() {
+  return request('/api/sort/preview', { method: 'POST', body: {} });
+}
+
+/**
+ * The current or most recent preview: its progress while it runs, and once finished its `counts`,
+ * `bytesToCopy`, `items` (`{ title, action, from, to, bytes, message }`), `problems`, and `isStale` when
+ * the settings, the export or the library have changed since. Not as short a wait as the sort's
+ * progress: a finished preview of a large library is a large answer.
+ */
+export function getPreview() {
+  return request('/api/sort/preview');
+}
+
+export function cancelPreview() {
+  return request('/api/sort/preview/cancel', { method: 'POST' });
+}
+
+/** Finished sorts, newest first: `{ runs: [{ id, startedUtc, finishedUtc, trigger, totalBooks, counts, … }] }`. */
+export function getHistory() {
+  return request('/api/history');
+}
+
+export function clearHistory() {
+  return request('/api/history', { method: 'DELETE' });
+}
+
+/**
+ * Whether there is a newer release: `{ currentVersion, latestVersion, updateAvailable, releaseUrl, notes,
+ * publishedUtc, checkedUtc, enabled, edition: 'desktop' | 'server' | 'docker' | 'dev', howTo }`. What the
+ * organizer found when it last looked, once a day; this does not make it look.
+ */
+export function getUpdate() {
+  return request('/api/update');
+}
+
+/**
+ * Makes the organizer look for a newer release now, which it does at most once a minute. Answers as
+ * `getUpdate` does, with an `error` in words when GitHub did not.
+ */
+export function checkForUpdate() {
+  return request('/api/update/check', { method: 'POST' });
 }

@@ -30,7 +30,7 @@ describe('the backend exiting on its own', () => {
     // backend.js takes spawn from the module as it loads, so it is replaced first.
     childProcess.spawn = vi.fn((_file, _args, options) => {
       const proc = fakeProcess();
-      spawned.push({ proc, url: options.env.ASPNETCORE_URLS });
+      spawned.push({ proc, url: options.env.ASPNETCORE_URLS, edition: options.env.OABO_EDITION });
       return proc;
     });
     delete require.cache[require.resolve('./backend')];
@@ -47,6 +47,10 @@ describe('the backend exiting on its own', () => {
   });
 
   const exitLast = (code = 1) => spawned.at(-1).proc.emit('exit', code, null);
+
+  it('is told that it is part of the desktop app', () => {
+    expect(spawned[0].edition).toBe('desktop');
+  });
 
   it('is started again on a new port, and the app is told where', async () => {
     exitLast();

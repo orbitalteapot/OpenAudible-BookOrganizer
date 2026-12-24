@@ -1,0 +1,191 @@
+import { memo, useMemo, useRef } from 'react';
+import { BookOpen, FileUp, RefreshCw } from 'lucide-react';
+import { useFocusFallback } from '../../hooks';
+import { canChoosePaths, CSV_FIELD, describePath, RUN_ACTIVE_PATH_REASON } from '../../paths';
+import Button from '../ui/Button';
+import Disclosure from '../ui/Disclosure';
+import PageHeader from '../ui/PageHeader';
+import { Banner, EmptyState } from '../ui/Surface';
+import LibraryBrowser from './LibraryBrowser';
+import { summarizeLibrary } from './summary';
+import useChooseExport from './useChooseExport';
+import Welcome from './Welcome';
+
+/** Rows the export had that could not be read, with the reasons, folded away until asked for. */
+function ImportNotice({ skippedRows, warnings }) {
+  if (skippedRows === 0 && warnings.length === 0) return null;
+
+  const summary =
+    skippedRows > 0
+      ? `${skippedRows.toLocaleString()} row${skippedRows === 1 ? '' : 's'} of the export could not be read and ${skippedRows === 1 ? 'was' : 'were'} skipped`
+      : `${warnings.length.toLocaleString()} warning${warnings.length === 1 ? '' : 's'} while reading the export`;
+
+  return (
+    <Disclosure summary={summary}>
+      <ul className="max-h-40 space-y-1 overflow-y-auto rounded border border-line bg-raised px-3 py-2 text-2xs text-fg-muted">
+        {warnings.map((warning, index) => (
+          <li key={index} className="break-words">
+            {warning}
+          </li>
+        ))}
+      </ul>
+    </Disclosure>
+  );
+}
+
+/**
+ * Reload, and where the page can choose paths "Choose export…". `buttonProps` go on both buttons. While
+ * a sort runs the export can't be changed, as on the Folders card: the run goes on with the old one, and
+ * its counts would sit beside the new one's books.
+ */
+function LibraryActions({ library, canChoose, onChoose, runActive, buttonProps }) {
+  return (
+    <>
+      {/* Only its icon on a phone, where both buttons would not fit beside the title. */}
+      <Button
+        icon={RefreshCw}
+        loading={library.loading}
+        aria-label="Reload"
+        title="Read the export again"
+        onClick={library.reload}
+        {...buttonProps}
+      >
+        <span className="hidden sm:inline">Reload</span>
+      </Button>
+      {canChoose && (
+        <Button
+          icon={FileUp}
+          disabledReason={runActive ? RUN_ACTIVE_PATH_REASON : null}
+          onClick={onChoose}
+          {...buttonProps}
+        >
+          Choose export…
+        </Button>
+      )}
+    </>
+  );
+}
+
+/** Why there are no books, though an export is set. */
+function emptyTitle(library) {
+  if (library.loading) return 'Reading your library…';
+  if (library.error) return "Couldn't read the library export";
+  return library.loaded ? 'The export has no books' : 'No audiobooks loaded';
+}
+
+/**
+ * The books in the export chosen in the settings — the same file the Sort page sorts from. It loads
+ * on its own once the settings arrive; Reload reads it again, and "Choose export…" picks a different
+ * one, which is then saved for both pages.
+ */
+function LibraryPage({ library, inSource, settings, update, fieldErrors, isElectron, runActive, onNavigate }) {
+  const { books } = library;
+  const { csvPath } = settings;
+  const { choose, dialog, refusalText } = useChooseExport({
+    settings,
+    update,
+    fieldErrors,
+    reload: library.reload,
+    isElectron,
+  });
+  // The desktop app keeps the button when the server sets the paths: the refusal then says so.
+  const canChoose = isElectron || canChoosePaths(settings, isElectron);
+
+  // An export the backend cannot see is explained the way the Folders card does, which in the browser
+  // names the container's mapping and CSV_PATH; any other failure to read it is the backend's own words.
+  const csvStatus = describePath(CSV_FIELD, settings, fieldErrors.csvPath, isElectron);
+  const error = refusalText
+    ? `Couldn't use this export: ${refusalText}`
+    : csvStatus.tone === 'critical'
+      ? csvStatus.text
+      : library.error;
+
+  // The empty page's buttons go when the books arrive; the search field is where the list starts.
+  // The header's go while a different export is read, and the empty page's heading holds focus until
+  // then, as it does for the welcome's button once there is an export to read.
+  const searchRef = useRef(null);
+  const emptyTitleRef = useRef(null);
+  const emptyActionFocus = useFocusFallback(books.length > 0, searchRef);
+  const headerActionFocus = useFocusFallback(books.length === 0, emptyTitleRef);
+  const welcomeActionFocus = useFocusFallback(Boolean(csvPath), emptyTitleRef);
+
+  const summary = useMemo(() => summarizeLibrary(books), [books]);
+
+  if (books.length === 0) {
+    return (
+      <>
+        {!csvPath ? (
+          <Welcome
+            canChoose={canChoose}
+            onChoose={choose}
+            chooseProps={welcomeActionFocus}
+            titleRef={emptyTitleRef}
+            runActive={runActive}
+            error={error}
+            onNavigate={onNavigate}
+          />
+        ) : (
+          <EmptyState
+            icon={BookOpen}
+            title={emptyTitle(library)}
+            titleRef={emptyTitleRef}
+            titleProps={emptyActionFocus}
+            description={csvPath}
+          >
+            <div className="flex flex-wrap justify-center gap-2">
+              <LibraryActions
+                library={library}
+                canChoose={canChoose}
+                onChoose={choose}
+                runActive={runActive}
+                buttonProps={emptyActionFocus}
+              />
+            </div>
+            {error && <Banner tone="critical">{error}</Banner>}
+            <ImportNotice skippedRows={library.skippedRows} warnings={library.warnings} />
+          </EmptyState>
+        )}
+        {dialog}
+      </>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div>
+        <PageHeader
+          title="Library"
+          actions={
+            <LibraryActions
+              library={library}
+              canChoose={canChoose}
+              onChoose={choose}
+              runActive={runActive}
+              buttonProps={headerActionFocus}
+            />
+          }
+        />
+        {/* Under the header rather than in it, so the buttons keep to the title's line in a narrow window. */}
+        <p className="tabular mt-1 text-sm text-fg-muted">
+          <span>{summary.count}</span>
+          {summary.rest}
+        </p>
+        {/* Cut from the start, not the end: the file name is the part that says which export this is.
+            The isolate keeps the path itself left to right inside the right-to-left box. */}
+        <p className="hidden max-w-md truncate text-left text-xs text-fg-subtle sm:block" dir="rtl" title={csvPath}>
+          <bdi dir="ltr">{csvPath}</bdi>
+        </p>
+      </div>
+
+      {error && <Banner tone="critical">{error}</Banner>}
+      <ImportNotice skippedRows={library.skippedRows} warnings={library.warnings} />
+
+      <LibraryBrowser books={books} inSource={inSource} settings={settings} searchRef={searchRef} />
+      {dialog}
+    </div>
+  );
+}
+
+// Memoized so that polling a running sort — which updates state two and a half times a second in
+// the shell above — does not re-render the whole library alongside it.
+export default memo(LibraryPage);

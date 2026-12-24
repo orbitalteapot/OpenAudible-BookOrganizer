@@ -1,8 +1,8 @@
 import { Feather, Gauge, ShieldCheck, Zap } from 'lucide-react';
-import Disclosure from '../ui/Disclosure';
 import { Field } from '../ui/Field';
 import SegmentedControl from '../ui/SegmentedControl';
 import { Card } from '../ui/Surface';
+import Switch from '../ui/Switch';
 
 const COMPARISON_MODES = [
   {
@@ -60,58 +60,67 @@ function OptionField({ label, field, options, settings, update, saving, error, r
   );
 }
 
-/** How a sort checks and copies books, and how it lays them out. */
+/** What else a sort puts beside a book's audio. Turning one off leaves the files that are already there. */
+const EXTRAS = [
+  {
+    field: 'copyCovers',
+    label: 'Copy cover pictures',
+    description: 'Puts the cover beside the audio file, for books OpenAudible has a picture of.',
+  },
+  {
+    field: 'writeDetails',
+    label: 'Write details files',
+    description:
+      'Adds a small .opf file with the author, narrator, series and description, which Audiobookshelf and Calibre can read.',
+  },
+];
+
+/** How a sort checks and copies books, and what it adds to their folders. */
 export default function OptionsCard({ settings, update, saving, fieldErrors, runActive }) {
   return (
-    <Card title="Options">
-      <div className="space-y-4">
-        <OptionField
-          label="Update check"
-          field="comparisonMode"
-          options={COMPARISON_MODES}
-          settings={settings}
-          update={update}
-          saving={saving}
-          error={fieldErrors.comparisonMode}
-          runActive={runActive}
-        />
-        <OptionField
-          label="Copy speed"
-          field="copySpeed"
-          options={COPY_SPEEDS}
-          settings={settings}
-          update={update}
-          saving={saving}
-          error={fieldErrors.copySpeed}
-          runActive={runActive}
-        />
+    <Card title="Options" className="xl:col-span-2">
+      <div className="grid gap-x-10 gap-y-5 xl:grid-cols-2">
+        <div className="space-y-5">
+          <OptionField
+            label="Update check"
+            field="comparisonMode"
+            options={COMPARISON_MODES}
+            settings={settings}
+            update={update}
+            saving={saving}
+            error={fieldErrors.comparisonMode}
+            runActive={runActive}
+          />
+          <OptionField
+            label="Copy speed"
+            field="copySpeed"
+            options={COPY_SPEEDS}
+            settings={settings}
+            update={update}
+            saving={saving}
+            error={fieldErrors.copySpeed}
+            runActive={runActive}
+          />
+        </div>
 
-        <Disclosure summary="How books are organised">
-          <div className="space-y-2 text-2xs text-fg-subtle">
-            <p>Every book gets its own folder in the destination:</p>
-            <pre className="overflow-x-auto rounded border border-line bg-raised px-3 py-2 font-mono text-2xs text-fg-muted">
-              {[
-                'Author/',
-                '  Series/',
-                '    Book 1/',
-                '      Title.m4b',
-                '  Title/',
-                '    Title.m4b',
-              ].join('\n')}
-            </pre>
-            <p>
-              Books in a numbered series go in Author / Series / Book N; other books in Author / Title. A small
-              .openaudible-organizer file in the destination (hidden on macOS and Linux) records which book is in which
-              folder, so each book keeps its folder, and moves with its files when its author, series, number or title
-              changes.
-            </p>
-            <p>
-              Books an older version of this app left loose are moved into their own folders. A file is only ever moved
-              or replaced when it is provably that book&apos;s copy; anything else stays where it is and is listed under
-              Problems.
-            </p>
-          </div>
-        </Disclosure>
+        <div role="group" aria-label="Also add to each book's folder" className="space-y-5 border-t border-line pt-5 xl:border-l xl:border-t-0 xl:pl-10 xl:pt-0">
+          {EXTRAS.map(({ field, label, description }) => (
+            <div key={field}>
+              <Switch
+                label={label}
+                description={description}
+                checked={Boolean(settings[field])}
+                disabled={saving}
+                onChange={(value) => update({ [field]: value })}
+              />
+              {fieldErrors[field] && (
+                <p role="alert" className="mt-1 text-xs text-critical">
+                  {fieldErrors[field]}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
     </Card>
   );

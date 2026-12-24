@@ -18,6 +18,9 @@ async function openSortPage(options) {
 const statusLine = (input) => document.getElementById(input.getAttribute('aria-describedby').split(' ').pop());
 
 const progressCard = () => screen.getByRole('heading', { name: 'Progress' }).closest('section');
+/** The card once there is a sort for it to show. */
+const progressCardShown = async (options) =>
+  (await screen.findByRole('heading', { name: 'Progress' }, options)).closest('section');
 
 describe('SortPage', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -51,7 +54,7 @@ describe('SortPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Start sorting' }));
 
-    expect(await within(progressCard()).findByText(/Automatic sort running/)).toBeTruthy();
+    expect(await within(await progressCardShown()).findByText(/Automatic sort running/)).toBeTruthy();
     expect(screen.queryByText(/Couldn't start the sort/)).toBeNull();
   });
 
@@ -193,7 +196,7 @@ describe('SortPage', () => {
 
     const card = progressCard();
     expect(await within(card).findByText('Sort complete: 1 new, 2 moved, 5 up to date, 1 not found.')).toBeTruthy();
-    expect(within(card).getByText('2 books already in the destination folder were moved to where they now belong: left by an older version (loose, or sharing a Book N folder), or filed before their author, series, number or title changed.')).toBeTruthy();
+    expect(within(card).getByText('2 books already in the destination folder were moved to where they now belong: the folder layout or their author, series, number or title changed, or an older version left them loose or sharing a Book N folder.')).toBeTruthy();
 
     fireEvent.click(within(card).getByRole('button', { name: 'Problems (1)' }));
     expect(within(card).getByText('No file in the source folder')).toBeTruthy();
@@ -282,7 +285,8 @@ describe('SortPage', () => {
 
     // The backend got through its check and started the run; the next poll finds it.
     started = true;
-    expect(await within(progressCard()).findByText(/Sorting…/, {}, { timeout: IDLE_POLL_MS + 1_000 })).toBeTruthy();
+    const card = await progressCardShown({ timeout: IDLE_POLL_MS + 1_000 });
+    expect(await within(card).findByText(/Sorting…/)).toBeTruthy();
     expect(screen.queryByText(/Couldn't start the sort/)).toBeNull();
   }, 10_000);
 

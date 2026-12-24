@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Square } from 'lucide-react';
+import { X } from 'lucide-react';
 import { formatDateTime, RUN_COUNTS, summariseRun } from '../../format';
 import { isRunning, useFocusFallback } from '../../hooks';
 import Button from '../ui/Button';
@@ -34,7 +34,7 @@ function describeRun(status) {
  * found are the export's business, and the result banner below already calls them out.
  */
 function barTone(status, running) {
-  if (running) return 'accent';
+  if (running) return 'brass';
   if (status.error || status.counts?.failed > 0) return 'critical';
   return status.isCanceled ? 'caution' : 'positive';
 }
@@ -56,7 +56,7 @@ function RunResult({ summary: { headline, details, tone } }) {
 }
 
 /**
- * The current or last sort, however it was started. Follows the backend's run status, so a sort the
+ * The current or last sort, however it was started; nothing when there has been none. Follows the backend's run status, so a sort the
  * schedule started shows here with its progress and a Cancel button like any other. (Losing contact
  * with the backend is shown above every page; see AppNotices.)
  *
@@ -71,7 +71,7 @@ export default function ProgressCard({ status, cancel, focusRequested = false, o
   const cancelError = cancelFailure?.run === status?.startedUtc ? cancelFailure.message : null;
 
   const running = isRunning(status);
-  // Cancel goes when the run ends, whether it was cancelled or finished on its own.
+  // Cancel goes when the run ends, whether it was canceled or finished on its own.
   const headingRef = useRef(null);
   const cancelFocus = useFocusFallback(!running, headingRef);
 
@@ -81,13 +81,7 @@ export default function ProgressCard({ status, cancel, focusRequested = false, o
     onFocused?.();
   }, [focusRequested, onFocused]);
 
-  if (!status || status.state === 'idle') {
-    return (
-      <Card title="Progress" titleRef={headingRef}>
-        <p className="py-8 text-center text-sm text-fg-subtle">Press Start sorting to begin. Progress will appear here.</p>
-      </Card>
-    );
-  }
+  if (!status || status.state === 'idle') return null;
 
   const counts = status.counts ?? {};
   const percentage = status.percentage || 0;
@@ -124,7 +118,7 @@ export default function ProgressCard({ status, cancel, focusRequested = false, o
       description={describeRun(status)}
       actions={
         running && (
-          <Button icon={Square} loading={canceling} onClick={handleCancel} {...cancelFocus}>
+          <Button icon={X} loading={canceling} onClick={handleCancel} {...cancelFocus}>
             Cancel
           </Button>
         )
@@ -132,41 +126,43 @@ export default function ProgressCard({ status, cancel, focusRequested = false, o
     >
       <div className="space-y-5">
         <div>
-          <div className="mb-2 flex items-baseline justify-between">
-            <span className="text-sm text-fg-muted">{phase}</span>
-            {!preparing && <span className="tabular text-sm font-medium text-fg">{percentage.toFixed(0)}%</span>}
+          <div className="tabular mb-2 flex items-baseline gap-2 text-sm">
+            <span className="font-medium text-fg">{phase}</span>
+            {!preparing && status.totalBooks > 0 && (
+              <span className="text-fg-subtle">
+                {(status.currentBook || 0).toLocaleString()} of {status.totalBooks.toLocaleString()} books
+              </span>
+            )}
+            {!preparing && <span className="ml-auto font-medium text-fg">{percentage.toFixed(0)}%</span>}
           </div>
           <ProgressBar
             value={percentage}
             tone={barTone(status, running)}
+            indeterminate={preparing}
             label={`Sort progress: ${phase}`}
           />
-          {preparing ? (
-            <p className="mt-2 text-2xs text-fg-subtle">
+          {preparing && (
+            <p className="mt-2 text-xs text-fg-subtle">
               Reading your library and checking the folders… On a network drive this can take a few minutes.
             </p>
-          ) : (
-            status.totalBooks > 0 && (
-              <p className="tabular mt-2 text-2xs text-fg-subtle">
-                {(status.currentBook || 0).toLocaleString()} of {status.totalBooks.toLocaleString()} books
-              </p>
-            )
           )}
         </div>
 
         {/* Every book lands in exactly one of these, so they add up to the books processed. */}
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-3 lg:grid-cols-6">
           {RUN_COUNTS.map(({ key, label }) => (
             <Stat key={key} label={label} value={counts[key] || 0} tone={COUNT_TONES[key]} />
           ))}
         </div>
 
         {running && status.currentTitle && (
-          <div className="rounded border border-line bg-raised p-3">
+          <div className="border-t border-line pt-4 text-sm">
             {/* Reported as each book finishes, so that is what it is: with Gentle, the book being
                 copied now can take minutes, and naming the finished one as current misled. */}
-            <p className="mb-1 text-2xs text-fg-subtle">Last finished</p>
-            <p className="break-words text-sm text-fg-muted">{status.currentTitle}</p>
+            <p className="text-xs text-fg-subtle">Last finished</p>
+            <p className="truncate text-fg-muted" title={status.currentTitle}>
+              {status.currentTitle}
+            </p>
           </div>
         )}
 

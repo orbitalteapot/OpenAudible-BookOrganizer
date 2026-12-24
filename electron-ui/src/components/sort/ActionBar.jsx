@@ -1,9 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { FolderInput, FolderPlus, Play } from 'lucide-react';
-import { isRunning } from '../../hooks';
-import { pathsBlockedReason } from '../../paths';
+import { Eye, FolderInput, FolderPlus, Play } from 'lucide-react';
 import Button from '../ui/Button';
-import { Banner } from '../ui/Surface';
+import { Banner, PANEL } from '../ui/Surface';
 
 /**
  * The questions a refused start can turn into, by the backend's error code: what to ask, the button
@@ -27,15 +25,31 @@ const QUESTIONS = {
   },
 };
 
+/** What a refused request was for, for the message about it. */
+const REFUSED = { sort: "Couldn't start the sort", preview: "Couldn't make the preview" };
+
 /**
- * Start sorting, with the saved settings, asking first when the destination looks like a stand-in
- * for a missing drive (see QUESTIONS).
+ * What the page is for: Preview and Start sorting, with the saved settings. A start asks first when the
+ * destination looks like a stand-in for a missing drive (see QUESTIONS).
  *
- * `error` is why the last start was refused, which the page also shows under the path it was
- * about. `onStart` is told when a start is asked for, and `onRefused` whenever the backend refuses
- * one: with the error to show, or null when this asks a question about the destination instead.
+ * `reason` is why neither can be done now, and `note` what there is to say otherwise; with neither, the
+ * bar says what a preview is, where there is room to. `refusal` (`{ action, error }`) is the last request
+ * the backend refused, which the page also shows under the path it was about. `onStart` is told when a
+ * start is asked for, and `onRefused` whenever the backend refuses one: with the error to show, or null
+ * when this asks a question about the destination instead.
  */
-export default function StartSort({ settings, run, isElectron, error, onStart, onRefused }) {
+export default function ActionBar({
+  settings,
+  run,
+  reason,
+  note,
+  refusal,
+  previewing,
+  previewRef,
+  onPreview,
+  onStart,
+  onRefused,
+}) {
   const [question, setQuestion] = useState(null);
   const asking = question !== null;
   const confirmRef = useRef(null);
@@ -43,9 +57,6 @@ export default function StartSort({ settings, run, isElectron, error, onStart, o
   const wasConfirming = useRef(false);
   const reasonId = useId();
   const questionId = useId();
-
-  const active = isRunning(run.status);
-  const reason = active ? 'A sort is already running.' : pathsBlockedReason(settings, isElectron);
 
   // Move to the question, so keyboard and screen-reader users are not left on a button that
   // appears to have done nothing; and back to Start sorting once it is answered, since the
@@ -71,17 +82,18 @@ export default function StartSort({ settings, run, isElectron, error, onStart, o
   };
 
   return (
-    <div className="space-y-3">
+    <div className={`space-y-3 p-3 sm:px-5 ${PANEL}`}>
       {asking ? (
         // Escape answers like Cancel, the key keyboard users expect to back out of a question.
         <div
-          className="space-y-3 rounded border border-caution/40 bg-caution/10 p-3"
+          className="flex flex-wrap items-center gap-3 rounded border border-caution/40 bg-caution/10 p-3"
           onKeyDown={(e) => e.key === 'Escape' && setQuestion(null)}
         >
-          <p id={questionId} className="text-sm text-fg">
+          <p id={questionId} className="min-w-0 flex-1 basis-72 text-sm text-fg">
             {question.text}
           </p>
           <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setQuestion(null)}>Cancel</Button>
             {/* Focus lands here, so the button carries the question: otherwise a screen reader
                 says only "Create folder and sort" and never why it is being asked. */}
             <Button
@@ -93,31 +105,49 @@ export default function StartSort({ settings, run, isElectron, error, onStart, o
             >
               {question.confirm}
             </Button>
-            <Button onClick={() => setQuestion(null)}>Cancel</Button>
           </div>
         </div>
       ) : (
-        <Button
-          ref={startRef}
-          variant="primary"
-          icon={Play}
-          className="w-full"
-          loading={run.starting}
-          disabledReason={reason}
-          reasonId={reasonId}
-          onClick={() => begin({ createDestination: false })}
-        >
-          Start sorting
-        </Button>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          <p
+            id={reasonId}
+            className={`tabular min-w-0 flex-1 basis-64 text-xs text-fg-muted ${reason || note ? '' : 'hidden sm:block'}`}
+          >
+            {reason ?? note ?? 'A preview shows what a sort would do with each book, without changing anything.'}
+          </p>
+          <div className="flex w-full gap-2 sm:w-auto">
+            <Button
+              ref={previewRef}
+              icon={Eye}
+              className="flex-1 sm:flex-none"
+              loading={previewing}
+              disabledReason={reason}
+              reasonId={reasonId}
+              onClick={onPreview}
+            >
+              Preview
+            </Button>
+            <Button
+              ref={startRef}
+              variant="primary"
+              icon={Play}
+              className="flex-1 sm:flex-none sm:px-5"
+              loading={run.starting}
+              disabledReason={reason}
+              reasonId={reasonId}
+              onClick={() => begin({ createDestination: false })}
+            >
+              Start sorting
+            </Button>
+          </div>
+        </div>
       )}
 
-      {reason && !asking && (
-        <p id={reasonId} className="text-2xs text-fg-subtle">
-          {reason}
-        </p>
+      {refusal && (
+        <Banner tone="critical">
+          {REFUSED[refusal.action]}: {refusal.error.message}
+        </Banner>
       )}
-
-      {error && <Banner tone="critical">Couldn&apos;t start the sort: {error.message}</Banner>}
     </div>
   );
 }

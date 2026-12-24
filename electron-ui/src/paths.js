@@ -68,8 +68,16 @@ export function describePath({ status, kind, variable }, settings, error, isElec
         text: settings.pathMessages?.[status] ?? 'The file earlier sorts left here is gone. Is the drive connected?',
       };
     default:
-      return { tone: 'neutral', text: isElectron ? 'Not set' : `Not set — set ${variable} in the container` };
+      return { tone: 'neutral', text: isElectron || canChoosePaths(settings) ? 'Not set' : `Not set — set ${variable} in the container` };
   }
+}
+
+/**
+ * Whether paths can be chosen on the page: with the system's own pickers in the desktop app, and through
+ * the server's folders in a browser when the server allows it. Never when the server sets them.
+ */
+export function canChoosePaths(settings, isElectron) {
+  return !settings?.locks?.paths && Boolean(isElectron || settings?.canBrowse);
 }
 
 /** Error codes that say a path is not there, which the backend finding it later answers. */
@@ -100,7 +108,7 @@ export function pathsBlockedReason(settings, isElectron) {
   const missing = PATH_FIELDS.filter(({ field }) => !settings?.[field]);
   if (missing.length === 0) return null;
 
-  return isElectron && !settings?.locks?.paths
+  return canChoosePaths(settings, isElectron)
     ? `Choose the ${listOf(missing.map(({ noun }) => noun))} first.`
     : `Set ${listOf(missing.map(({ variable }) => variable))} in the container.`;
 }

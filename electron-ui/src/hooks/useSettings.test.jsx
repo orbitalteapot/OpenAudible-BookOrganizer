@@ -102,7 +102,7 @@ describe('useSettings', () => {
         field: 'destinationPath',
       })
     );
-    await act(() => result.current.update({ scheduleIntervalMinutes: 1440 }));
+    await act(() => result.current.update({ schedule: { mode: 'daily' } }));
     // ...and a new source folder is refused on its own account.
     vi.mocked(updateSettings).mockRejectedValueOnce(
       new ApiError('The source folder does not exist.', { status: 400, code: 'notFound', field: 'sourcePath' })
@@ -126,7 +126,7 @@ describe('useSettings', () => {
         field: 'destinationPath',
       })
     );
-    await act(() => result.current.update({ scheduleIntervalMinutes: 1440 }));
+    await act(() => result.current.update({ schedule: { mode: 'daily' } }));
 
     // The folder is there, which it always was; it still cannot be written.
     await act(() => result.current.refresh());
@@ -199,10 +199,10 @@ describe('useSettings', () => {
       )
       .mockResolvedValueOnce(settingsResponse());
 
-    await act(() => result.current.update({ scheduleIntervalMinutes: 1440 }));
+    await act(() => result.current.update({ schedule: { mode: 'daily' } }));
     expect(result.current.fieldErrors.destinationPath).toMatch(/does not exist/);
 
-    await act(() => result.current.update({ scheduleIntervalMinutes: null }));
+    await act(() => result.current.update({ schedule: { mode: 'off' } }));
     expect(result.current.fieldErrors).toEqual({});
   });
 

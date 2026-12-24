@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Headphones } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import Logo from './brand/Logo';
 import TitleBar from './components/TitleBar';
-import Sidebar from './components/Sidebar';
-import Library from './components/Library';
-import SortPage from './components/SortPage';
+import Sidebar, { PAGE_LABELS, PAGES } from './components/Sidebar';
+import LibraryPage from './components/library/LibraryPage';
+import SortPage from './components/sort/SortPage';
+import AutomationPage from './components/automation/AutomationPage';
+import HistoryPage from './components/history/HistoryPage';
 import RunAnnouncer from './components/RunAnnouncer';
 import AppNotices from './components/AppNotices';
 import ProgressCard from './components/sort/ProgressCard';
@@ -11,16 +13,28 @@ import { Banner, EmptyState } from './components/ui/Surface';
 import {
   isRunning,
   useBackendStopped,
+  useBookFiles,
   useIsElectron,
   useLibrary,
+  usePage,
+  usePreview,
   useRunStatus,
   useSchedule,
   useSettings,
   useTheme,
+  useUpdate,
 } from './hooks';
 
 // How often the folder statuses (and with them the schedule) are asked for again.
 const STATUS_REFRESH_MS = 30_000;
+
+const APP_TITLE = 'OpenAudible Book Organizer';
+
+/** What the browser's tab says: the page, or how far a sort is, for whoever looked away meanwhile. */
+function documentTitle(page, status) {
+  if (!isRunning(status)) return `${PAGE_LABELS[page]} · ${APP_TITLE}`;
+  return status.preparing ? `Sorting… · ${APP_TITLE}` : `${Math.round(status.percentage || 0)}% sorted · ${APP_TITLE}`;
+}
 
 /**
  * Shown until the backend has answered with the settings, which every page is built from. One
@@ -31,14 +45,16 @@ const STATUS_REFRESH_MS = 30_000;
  * error's own message explains, on the desktop too.
  */
 function Starting({ error, errorCode, stopped, isElectron }) {
+  const figure = <Logo size={56} className="text-accent" />;
+
   if (stopped) {
-    return <EmptyState icon={Headphones} title="The organizer didn't start" description={stopped} />;
+    return <EmptyState figure={figure} title="The organizer didn't start" description={stopped} />;
   }
 
   if (error && isElectron && errorCode === 'unreachable') {
     return (
       <EmptyState
-        icon={Headphones}
+        figure={figure}
         title="Starting the organizer…"
         description="This is taking longer than usual. Still trying."
       />
@@ -46,7 +62,7 @@ function Starting({ error, errorCode, stopped, isElectron }) {
   }
 
   return (
-    <EmptyState icon={Headphones} title="Starting the organizer…">
+    <EmptyState figure={figure} title="Starting the organizer…">
       {error && <Banner tone="critical">{error}</Banner>}
     </EmptyState>
   );
@@ -54,8 +70,9 @@ function Starting({ error, errorCode, stopped, isElectron }) {
 
 export default function App() {
   const isElectron = useIsElectron();
-  const [currentPage, setCurrentPage] = useState('library');
+  const [currentPage, goToPage] = usePage(PAGES);
   const { theme, setTheme } = useTheme();
+  const updateState = useUpdate();
 
   const settingsState = useSettings();
   const backendStopped = useBackendStopped();
@@ -67,16 +84,17 @@ export default function App() {
     update: settingsState.update,
     fieldErrors: settingsState.fieldErrors,
     runFinishedUtc,
+    onDue: run.expectRun,
   });
   const library = useLibrary(settings?.csvPath, settings?.pathStatus?.csv === 'ok', refreshSettings);
-
-  // An automatic sort is due as soon as a schedule is turned on (and at launch, when one was
-  // missed), and it starts on the backend's own timer. Watch closely for it so it shows at once.
-  const scheduleOn = Boolean(settings?.scheduleIntervalMinutes);
-  const { expectRun } = run;
-  useEffect(() => {
-    if (scheduleOn) expectRun();
-  }, [scheduleOn, expectRun]);
+  const { inSource } = useBookFiles({
+    books: library.books,
+    coverToken: library.coverToken,
+    sourcePath: settings?.sourcePath,
+    runFinishedUtc,
+  });
+  // Here rather than on the Sort page, so looking something up in the Library meanwhile does not lose it.
+  const previewState = usePreview({ settings, coverToken: library.coverToken, runFinishedUtc });
 
   // A run can create the destination, and whatever it found out about the folders is worth
   // showing, so the path statuses are asked for again once it ends.
@@ -86,8 +104,8 @@ export default function App() {
 
   // Folders also come and go on their own: a drive is plugged in or pulled out, a container's volume
   // comes back. So the statuses are asked for again every 30 seconds and whenever the window comes
-  // back into view. The schedule follows every settings answer (see useSchedule), so the Folders
-  // card and the schedule card are always describing the same moment.
+  // back into view. The schedule follows every settings answer (see useSchedule), so the Sort and
+  // Automation pages are always describing the same moment.
   useEffect(() => {
     const refreshIfVisible = () => {
       if (document.visibilityState === 'visible') refreshSettings();
@@ -110,34 +128,50 @@ export default function App() {
     if (settingsLoaded) window.electronAPI?.setBackgroundOptions?.({ keepRunningInBackground, openAtLogin });
   }, [settingsLoaded, keepRunningInBackground, openAtLogin]);
 
-  const handlePageChange = useCallback((page) => setCurrentPage(page), []);
+  const tabTitle = documentTitle(currentPage, run.status);
+  useEffect(() => {
+    document.title = tabTitle;
+  }, [tabTitle]);
+
+  // On the document rather than on the shell below, because dialogs are attached to the body and have to
+  // know about the title bar too (see --titlebar-height).
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute('data-desktop', isElectron);
+  }, [isElectron]);
 
   // The run pill promises progress, which on a narrow window sits far below the top of the Sort
   // page; the Progress card takes focus (and so scrolls into view) once, then clears this. Until the
   // settings load, that card is the one shown under "Starting the organizer…".
   const [focusProgress, setFocusProgress] = useState(false);
   const handleShowProgress = useCallback(() => {
-    setCurrentPage('sort');
+    goToPage('sort');
     setFocusProgress(true);
-  }, []);
+  }, [goToPage]);
   const handleProgressFocused = useCallback(() => setFocusProgress(false), []);
 
   return (
     <div className="flex h-full flex-col bg-canvas">
       {isElectron && <TitleBar />}
 
-      <div className="flex min-h-0 flex-1">
+      {/* A phone has bars above and below the page and a wider window a sidebar beside it: see Sidebar.
+          Marked as the part a dialog puts out of reach, which leaves out the title bar and the
+          announcer below. */}
+      <div
+        data-app-content
+        className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto] sm:flex"
+      >
         <Sidebar
           currentPage={currentPage}
-          onPageChange={handlePageChange}
+          onPageChange={goToPage}
           onShowProgress={handleShowProgress}
-          bookCount={library.books.length}
           runStatus={run.status}
           theme={theme}
           onThemeChange={setTheme}
+          updateState={updateState}
+          settingsState={settingsState}
         />
 
-        <main className="flex min-w-0 flex-1 flex-col p-5">
+        <main className="col-span-2 row-start-2 flex min-h-0 min-w-0 flex-col px-4 pt-4 sm:flex-1 sm:px-6 sm:pt-6 lg:px-8">
           {settings && <AppNotices lostContact={run.error} serverWarnings={settings.serverWarnings} />}
           {!settings ? (
             <>
@@ -149,7 +183,7 @@ export default function App() {
               />
               {/* The run status is only in memory, so it answers while the settings are stuck on a
                   stalled drive. A sort started before that (an automatic one, say) can then still be
-                  followed and cancelled, which the run pill promises and the browser has no other way to do. */}
+                  followed and canceled, which the run pill promises and the browser has no other way to do. */}
               {run.status && run.status.state !== 'idle' && (
                 <div className="mx-auto w-full max-w-xl">
                   <ProgressCard
@@ -161,24 +195,43 @@ export default function App() {
                 </div>
               )}
             </>
-          ) : currentPage === 'library' ? (
-            <Library
-              library={library}
-              settings={settings}
-              update={settingsState.update}
-              fieldErrors={settingsState.fieldErrors}
-              isElectron={isElectron}
-              runActive={isRunning(run.status)}
-            />
           ) : (
-            <SortPage
-              settingsState={settingsState}
-              run={run}
-              scheduleState={scheduleState}
-              isElectron={isElectron}
-              focusProgress={focusProgress}
-              onProgressFocused={handleProgressFocused}
-            />
+            <>
+              {currentPage === 'library' && (
+                <LibraryPage
+                  library={library}
+                  inSource={inSource}
+                  settings={settings}
+                  update={settingsState.update}
+                  fieldErrors={settingsState.fieldErrors}
+                  isElectron={isElectron}
+                  runActive={isRunning(run.status)}
+                  onNavigate={goToPage}
+                />
+              )}
+              {currentPage === 'sort' && (
+                <SortPage
+                  settingsState={settingsState}
+                  run={run}
+                  previewState={previewState}
+                  books={library.books}
+                  isElectron={isElectron}
+                  focusProgress={focusProgress}
+                  onProgressFocused={handleProgressFocused}
+                  onNavigate={goToPage}
+                />
+              )}
+              {currentPage === 'automation' && (
+                <AutomationPage
+                  settingsState={settingsState}
+                  scheduleState={scheduleState}
+                  run={run}
+                  isElectron={isElectron}
+                  onNavigate={goToPage}
+                />
+              )}
+              {currentPage === 'history' && <HistoryPage runFinishedUtc={runFinishedUtc} onNavigate={goToPage} />}
+            </>
           )}
         </main>
       </div>

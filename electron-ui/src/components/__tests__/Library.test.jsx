@@ -142,7 +142,7 @@ describe('Library', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Choose export…' }));
 
-      expect(await screen.findByText('Heaven’s River')).toBeTruthy();
+      expect(await screen.findByRole('button', { name: /^Heaven’s River/ })).toBeTruthy();
       expect(screen.queryByText(/Couldn't use this export/)).toBeNull();
     });
 
@@ -180,7 +180,7 @@ describe('Library', () => {
       await waitFor(() => expect(document.activeElement).toBe(reading));
 
       await act(async () => finishReading({ books: [book('Heaven’s River')], skippedRows: 0, warnings: [] }));
-      await screen.findByText('Heaven’s River');
+      await screen.findByRole('button', { name: /^Heaven’s River/ });
       await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search books' })));
     });
 

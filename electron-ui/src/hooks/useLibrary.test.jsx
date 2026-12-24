@@ -29,6 +29,19 @@ describe('useLibrary', () => {
     expect(result.current.loaded).toBe(false);
   });
 
+  it("gives every book its place in the export, and its picture's address, which a new reading changes", async () => {
+    // The same book twice, as real exports have it: only the place tells them apart.
+    vi.mocked(parseLibrary).mockResolvedValueOnce({ books: [book, book], coverToken: 'one' });
+    const { result } = renderHook(() => useLibrary('/a.csv'));
+    await waitFor(() => expect(result.current.books).toHaveLength(2));
+    expect(result.current.books.map(({ index }) => index)).toEqual([0, 1]);
+    expect(result.current.books[1].coverUrl).toBe('/api/books/cover?index=1&v=one');
+
+    vi.mocked(parseLibrary).mockResolvedValueOnce({ books: [book], coverToken: 'two' });
+    await act(() => result.current.reload());
+    expect(result.current.books[0].coverUrl).toBe('/api/books/cover?index=0&v=two');
+  });
+
   it('keeps the list on screen when re-reading the same export fails', async () => {
     vi.mocked(parseLibrary).mockResolvedValueOnce({ books: [book] });
     const { result } = renderHook(() => useLibrary('/a.csv'));

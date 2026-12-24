@@ -17,11 +17,13 @@ const fs = require('fs');
 const { APP_NAME } = require('./app-info');
 const backend = require('./backend');
 const { HIDDEN_ARG, launchedAtLogin, ownAppImage, setOpenAtLogin } = require('./login-item');
+const { createUpdater, installMethod, isReleaseUrl } = require('./updater');
 
 const DEV_SERVER_URL = 'http://localhost:5173';
 const THEMES = new Set(['system', 'light', 'dark']);
-// The page's canvas colour in each theme, so the window never flashes the wrong one before it paints.
-const WINDOW_BACKGROUND = { dark: '#0c0e11', light: '#f7f8fa' };
+// The page's canvas color in each theme (--color-canvas in src/index.css), so the window never flashes
+// the wrong one before it paints.
+const WINDOW_BACKGROUND = { dark: '#0e1513', light: '#f0f4f0' };
 // How long "Stop sorting and quit" waits for the sort to wind down before quitting anyway.
 const CANCEL_WAIT_MS = 5_000;
 // Written once the "still running in the tray" notice has been shown, so it is shown only once.
@@ -45,6 +47,8 @@ let showRequestedBeforeWindow = false;
 let lastPageCrash = 0;
 // The backend has answered once. Until then a failure is reported as "did not start", not "stopped".
 let backendReady = false;
+// Updates the app when the user asks for it; made once the app is ready.
+let updater = null;
 
 function isDev() {
   return !app.isPackaged;
@@ -78,6 +82,9 @@ function createWindow({ reveal }) {
     minWidth: 720,
     minHeight: 560,
     frame: false,
+    // Windows and macOS take the icon from the installed app; Linux shows the window's own, and so
+    // does every system while the app runs from source.
+    icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: windowBackground(),
     show: false,
     webPreferences: {
@@ -309,9 +316,10 @@ async function askAboutRunningSort() {
 
 /**
  * Quits, but asks first when a sort is running, because quitting stops it partway through. Resolves
- * to whether the app is quitting: false when the user kept it running or called it off.
+ * to whether the app is quitting: false when the user kept it running or called it off. `atQuit` is
+ * called at the very end, when it does.
  */
-async function quitWhenSafe() {
+async function quitWhenSafe({ atQuit } = {}) {
   // A second click on close or Quit while the question is up must not ask twice.
   if (quitPromptOpen) return false;
   quitPromptOpen = true;
@@ -329,6 +337,7 @@ async function quitWhenSafe() {
     }
 
     quitting = true;
+    if (atQuit) app.once('quit', atQuit);
     app.quit();
     return true;
   } finally {
@@ -409,6 +418,48 @@ function registerIpcHandlers() {
     nativeTheme.themeSource = theme;
     syncWindowBackground();
   });
+
+  ipcMain.handle('update:state', () => updater.state());
+  ipcMain.handle('update:start', (_, request) => updater.start(request?.version, request?.thenInstall === true));
+  ipcMain.handle('update:install', () => updater.installDownloaded());
+  ipcMain.handle('update:cancel', () => updater.cancel());
+  ipcMain.handle('update:openReleasePage', (_, url) => {
+    if (isReleaseUrl(url)) shell.openExternal(url);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Updating the app
+
+function createAppUpdater() {
+  const appImage = ownAppImage();
+  return createUpdater({
+    method: installMethod({
+      packaged: app.isPackaged,
+      platform: process.platform,
+      resourcesPath: process.resourcesPath,
+      appImage,
+    }),
+    program: process.execPath,
+    appImage,
+    getSortState,
+    quit: (atQuit) => quitWhenSafe({ atQuit }),
+    relaunch: relaunchOnQuit,
+    onState: (state) => {
+      if (hasWindow()) mainWindow.webContents.send('update:state-changed', state);
+    },
+  });
+}
+
+/**
+ * 'running', 'idle' or 'unknown'. Unlike quitting, updating can wait, so an organizer that does not
+ * answer is not taken to be idle; one that has stopped for good is, and an update may be the cure.
+ */
+async function getSortState() {
+  if (backend.stoppedForGood()) return 'idle';
+  const status = await backend.request('/api/sort/progress');
+  if (!status) return 'unknown';
+  return status.state === 'running' ? 'running' : 'idle';
 }
 
 function withWindow(action) {
@@ -432,18 +483,25 @@ function onBackendRestarted() {
 }
 
 /**
- * Quits and opens the app again. Only asked for once the backend has stopped for good, so there is
- * no sort to ask about. Never hidden in the tray, even when this launch was a sign-in start. An
- * AppImage is started again from its file: the program Electron would restart lives in the AppImage's
- * mount, which is gone by the time the relauncher, waiting for this copy to exit, starts it.
+ * Opens the app again once this copy has quit. Never hidden in the tray, even when this launch was a
+ * sign-in start. An AppImage is started again from its file: the program Electron would restart lives
+ * in the AppImage's mount, which is gone by the time the relauncher, waiting for this copy to exit,
+ * starts it.
  */
-function relaunchApp() {
-  quitting = true;
-  const appImage = ownAppImage();
+function relaunchOnQuit(appImage = ownAppImage()) {
   app.relaunch({
     ...(appImage && { execPath: appImage }),
     args: process.argv.slice(1).filter((arg) => arg !== HIDDEN_ARG),
   });
+}
+
+/**
+ * Quits and opens the app again. Only asked for once the backend has stopped for good, so there is
+ * no sort to ask about.
+ */
+function relaunchApp() {
+  quitting = true;
+  relaunchOnQuit();
   app.quit();
 }
 
@@ -526,6 +584,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('activate', () => onOpenedAgain());
 
   app.whenReady().then(async () => {
+    updater = createAppUpdater();
     registerIpcHandlers();
     nativeTheme.on('updated', syncWindowBackground);
     // macOS and Linux are shutting down: never hold that up with a prompt.

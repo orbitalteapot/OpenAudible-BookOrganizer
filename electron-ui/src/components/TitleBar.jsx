@@ -9,7 +9,7 @@ function WindowButton({ label, onClick, danger = false, children }) {
       aria-label={label}
       title={label}
       className={[
-        'flex h-9 w-11 items-center justify-center text-fg-muted transition-colors',
+        'flex h-full w-11 items-center justify-center text-fg-muted transition-colors duration-150 focus-visible:outline-offset-[-2px]',
         danger ? 'hover:bg-critical-solid hover:text-critical-solid-fg' : 'hover:bg-raised hover:text-fg',
       ].join(' ')}
     >
@@ -23,6 +23,9 @@ function WindowButton({ label, onClick, danger = false, children }) {
  *
  * While closing the window keeps the app running, it also offers Quit: the tray icon that otherwise
  * does is missing on desktops without a tray (stock GNOME), where the app could not be quit at all.
+ *
+ * Its height is a variable (App sets it) because dialogs start below it: the window can be moved and
+ * closed whatever is open in it.
  */
 export default function TitleBar() {
   const [isMaximized, setIsMaximized] = useState(false);
@@ -34,8 +37,8 @@ export default function TitleBar() {
   }, []);
 
   useEffect(() => {
-    // Ask once on mount: the window can start maximised, and assuming otherwise shows the wrong
-    // restore/maximise glyph until the user clicks it.
+    // Ask once on mount: the window can start maximized, and assuming otherwise shows the wrong
+    // restore/maximize glyph until the user clicks it.
     window.electronAPI?.isMaximized().then((value) => setIsMaximized(!!value));
 
     // And keep listening, because the window can also be snapped or restored by the OS without
@@ -47,19 +50,19 @@ export default function TitleBar() {
   const handleMaximize = () => window.electronAPI?.maximize();
 
   return (
-    <header className="titlebar-drag flex h-9 shrink-0 select-none items-center justify-between border-b border-line bg-canvas pl-4">
-      <span className="text-xs text-fg-subtle">OpenAudible Book Organizer</span>
+    <header className="titlebar-drag flex h-[var(--titlebar-height)] shrink-0 select-none items-center justify-between border-b border-line bg-canvas pl-4">
+      <span className="truncate text-xs text-fg-subtle">OpenAudible Book Organizer</span>
 
-      <div className="titlebar-no-drag flex items-center">
+      <div className="titlebar-no-drag flex h-full items-center">
         {staysInBackground && (
           <WindowButton label="Quit Book Organizer" onClick={() => window.electronAPI?.quit?.()}>
             <Power size={14} aria-hidden="true" />
           </WindowButton>
         )}
-        <WindowButton label="Minimise" onClick={() => window.electronAPI?.minimize()}>
+        <WindowButton label="Minimize" onClick={() => window.electronAPI?.minimize()}>
           <Minus size={14} aria-hidden="true" />
         </WindowButton>
-        <WindowButton label={isMaximized ? 'Restore' : 'Maximise'} onClick={handleMaximize}>
+        <WindowButton label={isMaximized ? 'Restore' : 'Maximize'} onClick={handleMaximize}>
           {isMaximized ? <Copy size={12} aria-hidden="true" /> : <Square size={12} aria-hidden="true" />}
         </WindowButton>
         <WindowButton

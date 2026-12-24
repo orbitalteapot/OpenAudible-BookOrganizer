@@ -35,6 +35,8 @@ const cmd = [
   '-p:PublishSingleFile=true',
   '-p:IncludeNativeLibrariesForSelfExtract=true',
   '-p:EnableCompressionInSingleFile=true',
+  // The release workflow puts the version in package.json; the backend reports the same one.
+  `-p:Version=${require('../package.json').version}`,
   '-o', `"${outputDir}"`,
 ].join(' ');
 
