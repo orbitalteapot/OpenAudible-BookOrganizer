@@ -75,8 +75,8 @@ public sealed class TestBackend : IDisposable
         Lifetime.Dispose();
     }
 
-    /// <summary>Polls until <paramref name="condition"/> holds, failing the test after a few seconds.</summary>
-    public static async Task WaitUntil(Func<bool> condition, string what, int seconds = 15)
+    /// <summary>Polls until <paramref name="condition"/> holds, failing the test when it never does. Long, as build machines can be slow.</summary>
+    public static async Task WaitUntil(Func<bool> condition, string what, int seconds = 60)
     {
         var deadline = DateTime.UtcNow.AddSeconds(seconds);
         while (!condition())

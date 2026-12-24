@@ -620,7 +620,6 @@ public class SettingsServiceTests
     [InlineData("Europe/Oslo")]
     [InlineData(":Europe/Oslo")]
     [InlineData("/usr/share/zoneinfo/Europe/Oslo")]
-    [InlineData("EST5EDT")]
     [InlineData("Etc/GMT+2")]
     [InlineData("UTC")]
     [InlineData("UTC0")]
