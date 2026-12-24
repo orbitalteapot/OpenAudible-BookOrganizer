@@ -65,4 +65,17 @@ describe('BookCover', () => {
 
     expect(container.textContent).not.toContain('1, 2, 3');
   });
+
+  it('sets the title small enough for its longest word to stay whole, going by how wide its letters are', () => {
+    const size = (title) => {
+      const { container, unmount } = render(<BookCover book={book({ title })} />);
+      const style = container.querySelector('.cloth-words > span').getAttribute('style');
+      unmount();
+      return Number(/font-size: ([\d.]+)cqw/.exec(style)[1]);
+    };
+    // As wide as the browser draws them, in type one unit high.
+    expect(size('Greenmantle') * 6.4).toBeLessThan(78);
+    expect(size('Emma')).toBe(14);
+    expect(size('Mammamammam')).toBeLessThan(size('Illiterally'));
+  });
 });

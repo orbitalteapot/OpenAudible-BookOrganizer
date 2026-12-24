@@ -9,8 +9,19 @@ const missing = new Set();
 
 /** Room for the words on a cover, in hundredths of its width (cqw), clear of the hinge and the edge. */
 const LINE_WIDTH = 78;
-// A Literata letter is a little over half as wide as the type is tall.
-const LETTER_WIDTH = 0.56;
+
+/** How wide Literata's letters are, as a share of the type's height: the widest of each group, measured. */
+const LETTER_WIDTHS = [
+  [/[ijl.,:!'’()]/, 0.35],
+  [/[ftI1rszc]/, 0.52],
+  [/[MW]/, 1.1],
+  [/[mw]/, 0.98],
+  [/\p{Lu}/u, 0.84],
+];
+const OTHER_LETTER_WIDTH = 0.67;
+
+const letterWidth = (letter) => LETTER_WIDTHS.find(([letters]) => letters.test(letter))?.[1] ?? OTHER_LETTER_WIDTH;
+const wordWidth = (word) => [...word].reduce((width, letter) => width + letterWidth(letter), 0);
 
 /** The smallest a title is set. A word too long even for that is broken over two lines. */
 const SMALLEST_TITLE = 6.5;
@@ -18,8 +29,8 @@ const SMALLEST_TITLE = 6.5;
 /** The title's type size: larger for a short one, and small enough for its longest word to stay whole. */
 function titleSize(title) {
   const byLength = title.length <= 12 ? 14 : title.length <= 28 ? 11.5 : title.length <= 60 ? 9.5 : 8;
-  const longestWord = Math.max(...title.split(/[\s-]+/).map((word) => word.length), 1);
-  return Math.max(SMALLEST_TITLE, Math.min(byLength, LINE_WIDTH / (longestWord * LETTER_WIDTH)));
+  const longestWord = Math.max(...title.split(/[\s-]+/).map(wordWidth), 1);
+  return Math.max(SMALLEST_TITLE, Math.min(byLength, LINE_WIDTH / longestWord));
 }
 
 /** The number as stamped on a cover. "1", "2.5" and "1-3" fit; a list of ten numbers does not. */
