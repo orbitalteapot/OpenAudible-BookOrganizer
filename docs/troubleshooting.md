@@ -23,6 +23,9 @@ the bottom of the sidebar), how you installed it, and the exact message.
 distribution's ICU library: `libicu` on Fedora, `libicu-dev` on Debian and Ubuntu. The `.deb` and `.rpm` packages bring it
 along; the AppImage and the plain archives do not.
 
+**Linux: the desktop app's file window closes and nothing is chosen** when you double-click a file or press Enter. Select
+the file and press **Open**. To cure it, install `xdg-desktop-portal-gtk` and start the app again.
+
 **Alpine Linux.** The program does not run there. Use [Docker](docker.md).
 
 **"Another copy of the Book Organizer is already using … settings.json".** Two copies cannot share settings. Close the

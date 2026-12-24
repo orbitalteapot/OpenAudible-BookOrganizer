@@ -6,8 +6,6 @@
 FROM --platform=$BUILDPLATFORM node:24-slim AS frontend-build
 WORKDIR /src/electron-ui
 
-# The desktop shell's browser is a 100 MB download the web page has no use for.
-ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY electron-ui/package*.json ./
 RUN npm ci --no-audit --no-fund
 

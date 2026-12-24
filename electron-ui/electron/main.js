@@ -48,6 +48,9 @@ let showRequestedBeforeWindow = false;
 let lastPageCrash = 0;
 // The backend has answered once. Until then a failure is reported as "did not start", not "stopped".
 let backendReady = false;
+// Where the last file or folder was chosen. A dialog that is not told where to open would open in
+// Downloads every time: Electron no longer lets the system go back to where the last one was.
+let lastPickedIn;
 // Updates the app when the user asks for it; made once the app is ready.
 let updater = null;
 
@@ -282,7 +285,10 @@ function announceTrayOnce() {
     // Works without the app ID that Windows toast notifications need, so it also shows in development.
     tray.displayBalloon({ title: APP_NAME, content: body });
   } else if (Notification.isSupported()) {
-    new Notification({ title: APP_NAME, body }).show();
+    const notice = new Notification({ title: APP_NAME, body });
+    // macOS shows notifications of signed apps only, and this one is not signed.
+    notice.once('failed', () => showMessage({ type: 'info', title: APP_NAME, message: body }));
+    notice.show();
   }
 }
 
@@ -373,29 +379,34 @@ function pickerOptions(request) {
   return options;
 }
 
-function registerIpcHandlers() {
-  ipcMain.handle('dialog:openFile', async (_, request) => {
-    if (!hasWindow()) return null;
+/** Shows a file or folder dialog; resolves to the chosen path, or null when there is none. */
+async function pick(request, options) {
+  if (!hasWindow()) return null;
 
-    const result = await dialog.showOpenDialog(mainWindow, {
-      ...pickerOptions(request),
+  const result = await dialog.showOpenDialog(mainWindow, {
+    defaultPath: lastPickedIn,
+    ...pickerOptions(request),
+    ...options,
+  });
+  if (result.canceled) return null;
+
+  const [chosen] = result.filePaths;
+  lastPickedIn = path.dirname(chosen);
+  return chosen;
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle('dialog:openFile', (_, request) =>
+    pick(request, {
       properties: ['openFile'],
       filters: Array.isArray(request?.filters) ? request.filters : [{ name: 'CSV Files', extensions: ['csv'] }],
-    });
-    return result.canceled ? null : result.filePaths[0];
-  });
-
-  ipcMain.handle('dialog:openFolder', async (_, request) => {
-    if (!hasWindow()) return null;
-
-    // createDirectory: macOS only offers "New Folder" with it, and a first destination is often a
-    // folder that has yet to be made.
-    const result = await dialog.showOpenDialog(mainWindow, {
-      ...pickerOptions(request),
-      properties: ['openDirectory', 'createDirectory'],
-    });
-    return result.canceled ? null : result.filePaths[0];
-  });
+    })
+  );
+  // createDirectory: macOS only offers "New Folder" with it, and a first destination is often a
+  // folder that has yet to be made.
+  ipcMain.handle('dialog:openFolder', (_, request) =>
+    pick(request, { properties: ['openDirectory', 'createDirectory'] })
+  );
 
   ipcMain.handle('window:minimize', withWindow((window) => window.minimize()));
   ipcMain.handle(
@@ -591,7 +602,11 @@ if (!app.requestSingleInstanceLock()) {
     nativeTheme.on('updated', syncWindowBackground);
     // Before there is a window: Electron would otherwise download a spell-check dictionary from Google,
     // for an app with nothing to spell. macOS has a spell checker of its own, and no languages to set.
-    if (process.platform !== 'darwin') session.defaultSession.setSpellCheckerLanguages([]);
+    // The updater downloads in a session of its own, made once an update is asked for.
+    if (process.platform !== 'darwin') {
+      session.defaultSession.setSpellCheckerLanguages([]);
+      app.on('session-created', (created) => created.setSpellCheckerLanguages([]));
+    }
     // macOS and Linux are shutting down: never hold that up with a prompt.
     powerMonitor.on('shutdown', () => {
       quitting = true;

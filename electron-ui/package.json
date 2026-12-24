@@ -33,7 +33,7 @@
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^5.3.1",
     "@fontsource-variable/literata": "^5.3.1",
-    "electron-updater": "^6.8.11",
+    "electron-updater": "^6.8.12",
     "lucide-react": "^0.300.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
@@ -41,18 +41,23 @@
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
-    "@vitejs/plugin-react": "^6.0.2",
+    "@vitejs/plugin-react": "^6.4.0",
     "autoprefixer": "^10.4.16",
     "concurrently": "^8.2.2",
-    "electron": "^39.8.5",
-    "electron-builder": "^26.15.3",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.1",
     "jsdom": "^29.1.1",
     "postcss": "^8.5.25",
     "sharp": "^0.35.6",
     "tailwindcss": "^3.4.0",
-    "vite": "^8.0.16",
-    "vitest": "^4.1.10",
+    "vite": "^8.4.6",
+    "vitest": "^4.1.12",
     "wait-on": "^7.2.0"
+  },
+  "overrides": {
+    "minimatch@>=9": "^11.0.22",
+    "semver@^7": "^7.8.6",
+    "tar@^7": "^8.2.0"
   },
   "build": {
     "appId": "com.openaudible.bookorganizer",
@@ -132,13 +137,22 @@
       "syncDesktopName": true
     },
     "deb": {
+      "recommends": [
+        "libappindicator3-1",
+        "xdg-desktop-portal-gtk"
+      ],
       "fpm": [
+        "--depends=libasound2t64 | libasound2",
+        "--depends=libgbm1",
         "--depends=libicu78 | libicu76 | libicu74 | libicu72 | libicu70 | libicu67 | libicu-dev"
       ]
     },
     "rpm": {
       "fpm": [
-        "--depends=libicu"
+        "--depends=alsa-lib",
+        "--depends=mesa-libgbm",
+        "--depends=libicu",
+        "--rpm-tag=Recommends: xdg-desktop-portal-gtk"
       ]
     },
     "mac": {
