@@ -70,6 +70,51 @@ public class KeptByRenamingTests(ITestOutputHelper output)
             select new object[] { rename.Item1, rename.Item2, newDownload, withPdf, mode };
     }
 
+    /// <summary>The quick check does not see the change, and the sort would take the file for its own copy, moved: off the record, only all it holds tells.</summary>
+    [Theory]
+    [InlineData("Tolkien/Middle-earth/Book 1", "Tolkien/Middle-earth/The Hobbit")]
+    [InlineData("Tolkien/Middle-earth/Book 1", "Tolkien/Middle-earth/Book 1 - The Hobbit")]
+    [InlineData("Tolkien/Middle-earth/Book 1", "Tolkien/The Hobbit")]
+    [InlineData("Tolkien/Middle-earth/Book 1", "Tolkien/Middle-earth/Book 1 (2)")]
+    [InlineData("Tolkien/Middle-earth", "Tolkien/The Middle-earth")]
+    [InlineData("Tolkien", "Tol.kien")]
+    [InlineData("Tolkien/Middle-earth/Book 1/The Hobbit.m4b", "Tolkien/Middle-earth/Book 1/The Hobbit!.m4b")]
+    public async Task A_copy_that_was_changed_unseen_and_then_renamed_stays_as_it_is(string renamed, string to)
+    {
+        var (download, edited) = TempWorkspace.SameSizeEditedPair();
+        foreach (var isFoundFirst in new[] { false, true })
+        {
+            using var workspace = new TempWorkspace();
+            workspace.WriteSourceFile("hobbit.m4b", download);
+            var book = TempWorkspace.Book(title: "The Hobbit", author: "Tolkien", filename: "hobbit", seriesName: "Middle-earth", seriesSequence: "1", asin: "h1");
+            await Sort(FileComparisonMode.Quick);
+            workspace.WriteDestinationFile("Tolkien/Middle-earth/Book 1/The Hobbit.m4b", edited);
+            if (isFoundFirst)
+            {
+                await Sort(FileComparisonMode.Full);
+            }
+
+            Directory.Move(Path.Combine(workspace.Destination, renamed), Path.Combine(workspace.Destination, to));
+            var kept = Assert.Single(workspace.DestinationFiles());
+            var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [book], SortOptions.Default);
+            var first = await Sort(FileComparisonMode.Quick);
+            output.WriteLine($"{first.Counts} {string.Join(" | ", first.Problems.Select(problem => problem.Message))}");
+            Assert.Equal((first.Counts, 1), (preview.Counts, first.Counts.New));
+
+            for (var sort = 1; sort <= 3; sort++)
+            {
+                workspace.WriteSourceFile("hobbit.m4b", $"edition {sort}");
+                var summary = await Sort(FileComparisonMode.Quick);
+                output.WriteLine($"{summary.Counts} {string.Join(", ", workspace.DestinationFiles())}");
+                Assert.Equal(1, summary.Counts.Updated);
+            }
+
+            Assert.Equal(edited, File.ReadAllText(Path.Combine(workspace.Destination, kept)));
+
+            Task<SortSummary> Sort(FileComparisonMode mode) => new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, [book], new SortOptions { ComparisonMode = mode });
+        }
+    }
+
     [Fact]
     public async Task Only_a_sort_that_is_to_move_files_marks_the_record_and_takes_the_mark_off_again()
     {

@@ -101,6 +101,9 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// <summary>See <see cref="LibraryManifest.WasToMoveTo"/>.</summary>
     private Func<string, bool> _wasToMoveTo = _ => false;
 
+    /// <summary>See <see cref="LibraryManifest.WasOnRecord"/>.</summary>
+    private Func<string, bool> _wasOnRecord = _ => false;
+
     /// <summary>What the last <see cref="Plan"/> found wrong with the destination as a whole rather than with one book.</summary>
     public IReadOnlyList<string> Warnings => _warnings;
 
@@ -131,6 +134,7 @@ public sealed class SortPlanner(SortOptions? options = null)
         _root = Path.GetFullPath(destinationRoot);
         _cancellationToken = cancellationToken;
         _wasToMoveTo = manifest.WasToMoveTo;
+        _wasOnRecord = manifest.WasOnRecord;
         _folderOwners = manifest.Books
             .DistinctBy(pair => pair.Value.Folder, FolderComparer)
             .ToDictionary(pair => pair.Value.Folder, pair => pair.Key, FolderComparer);
@@ -167,7 +171,9 @@ public sealed class SortPlanner(SortOptions? options = null)
         foreach (var book in waiting)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!ClaimFolderBeingEmptied(book, inSource))
+
+            // Not one that a sort was moving to a "(2)" when it was killed: what is there already would stay behind.
+            if (FolderBeingMovedTo(book) is not null || !ClaimFolderBeingEmptied(book, inSource))
             {
                 ClaimFolder(book);
             }
@@ -962,7 +968,7 @@ public sealed class SortPlanner(SortOptions? options = null)
             var audio = _disk.AudioFiles(inner);
             return audio.All(onRecord.Contains) &&
                    audio.DistinctBy(Path.GetExtension, StringComparer.OrdinalIgnoreCase).Count() == audio.Count &&
-                   (occupant == book ||
+                   ((occupant == book && (_disk.AudioFiles(folder).Count == 0 || audio.All(file => IsDownload(book, book.AudioSource!, file)))) ||
                     (occupant is { WaitsForFolder: false, Folder: { } target } &&
                      !FolderComparer.Equals(target, folder) && !PathSanitizer.IsWithin(folder, target) &&
                      _disk.AudioFiles(target).Count == 0));
@@ -1005,10 +1011,11 @@ public sealed class SortPlanner(SortOptions? options = null)
 
     /// <summary>
     /// Whether <paramref name="file"/>, which is not on record, is a copy of <paramref name="download"/>, one of the book's. Read whole for a book on
-    /// record: a copy that a person has changed must not pass for its own. For the others, a whole library at its first sort, that would take too long.
+    /// record, or that was until a person moved or renamed its files: a copy they have changed must not pass for its own. For the others, a whole
+    /// library at its first sort, that would take too long.
     /// </summary>
     private bool IsDownload(Book book, string download, string file) =>
-        FileComparison.AreSameQuick(download, file) && (book.Record is null || AreIdentical(download, file));
+        FileComparison.AreSameQuick(download, file) && ((book.Record is null && !book.Ids.Any(_wasOnRecord)) || AreIdentical(download, file));
 
     /// <summary>
     /// Whether <paramref name="folder"/> holds other books' folders, as a series folder does, even one that has left the export. In that of a

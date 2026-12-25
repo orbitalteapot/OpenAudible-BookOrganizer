@@ -95,10 +95,16 @@ public sealed class LibraryManifest
     /// </summary>
     private readonly HashSet<string> _movesTo = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>See <see cref="WasOnRecord"/>.</summary>
+    private readonly HashSet<string> _namedOnDisk = new(StringComparer.Ordinal);
+
     /// <summary>Every book on record, by book id (see <see cref="PlannedCopy.BookId"/>).</summary>
     public IReadOnlyDictionary<string, ManifestEntry> Books => _books;
 
     public ManifestEntry? Get(string bookId) => _books.GetValueOrDefault(bookId);
+
+    /// <summary>Whether the record named the book when it was read, whatever has become of its files since.</summary>
+    internal bool WasOnRecord(string bookId) => _namedOnDisk.Contains(bookId);
 
     /// <summary>
     /// The files dropped when the record was read, as they no longer hold what they held when they went on record for the
@@ -324,6 +330,7 @@ public sealed class LibraryManifest
             var disk = new DiskNames();
             foreach (var book in books.EnumerateObject())
             {
+                manifest._namedOnDisk.Add(book.Name);
                 var entry = manifest.ReadEntry(book.Value, disk, out var changed);
                 if (entry is not null && folders.Add(entry.Folder))
                 {

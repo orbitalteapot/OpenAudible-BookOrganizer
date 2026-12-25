@@ -16,7 +16,7 @@ public static partial class ReleaseNotes
         text = Comments().Replace(text, "");
         text = Images().Replace(text, "");
         text = Links().Replace(text, "$1");
-        text = Tags().Replace(text, "");
+        text = CodeOrTag().Replace(text, "$1");
         text = Headings().Replace(text, "");
         text = Bullets().Replace(text, "$1• ");
         text = Fences().Replace(text, "");
@@ -49,8 +49,9 @@ public static partial class ReleaseNotes
     [GeneratedRegex(@"\[([^\]\n]*)\]\([^)\n]*\)", Safe)]
     private static partial Regex Links();
 
-    [GeneratedRegex(@"</?[A-Za-z][^>\n]*>", Safe)]
-    private static partial Regex Tags();
+    // What stands in code is no tag, such as "<version>" in a command, and GitHub shows it too.
+    [GeneratedRegex(@"(^[ \t]*```[^`]*```|`[^`\n]+`)|</?[A-Za-z][^>\n]*>", Safe | RegexOptions.Multiline)]
+    private static partial Regex CodeOrTag();
 
     [GeneratedRegex(@"^#{1,6}[ \t]+", Safe | RegexOptions.Multiline)]
     private static partial Regex Headings();

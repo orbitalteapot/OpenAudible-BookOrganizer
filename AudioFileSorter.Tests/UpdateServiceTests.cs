@@ -227,6 +227,16 @@ public class UpdateServiceTests
     }
 
     [Fact]
+    public void Notes_keep_what_stands_between_angle_brackets_in_code()
+    {
+        Assert.Equal(
+            "app-<version>-x64.exe, not hidden\n\nsh -s -- --version <version>\n\nMore",
+            ReleaseNotes.ToPlainText(
+                "`app-<version>-x64.exe`, <b>not</b> <br/>hidden\n\n```sh\nsh -s -- --version <version>\n```\n\n<details open>\nMore\n</details>",
+                4000));
+    }
+
+    [Fact]
     public void Each_edition_is_told_how_it_is_updated()
     {
         Assert.Equal("docker compose pull && docker compose up -d", UpdateService.HowToUpdate(AppEdition.Docker));

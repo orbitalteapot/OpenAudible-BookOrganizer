@@ -1073,7 +1073,17 @@ uninstall() {
             if [ "$delete_settings" = yes ]; then find_left_settings; else left=; fi
             [ -n "$left" ] || die "Nothing to remove was found${dir:+ in $dir}."
             case $left in *home*) delete_home_settings ;; esac
-            case $left in *system*) delete_system_settings ;; esac
+            case $left in
+                *system*)
+                    # dpkg still knows a removed .deb. With only its files deleted, the next installation
+                    # would leave out server.env, as one the administrator does not want.
+                    if [ "$(package_kind)" = deb ] &&
+                        dpkg-query -W -f '${db:Status-Status}' book-organizer 2> /dev/null | grep -qx config-files; then
+                        as_root dpkg --purge book-organizer
+                    fi
+                    delete_system_settings
+                    ;;
+            esac
             say "Deleted the settings and the history."
             ;;
         *home*docker | *system*docker) usage_error "Both the server and the Docker version are here. Add --server or --docker to say which one." ;;

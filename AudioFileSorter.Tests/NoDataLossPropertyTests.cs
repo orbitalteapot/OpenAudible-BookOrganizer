@@ -1456,7 +1456,10 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
     private const string KeptPrefix = "kept ";
 
-    /// <summary>Has the person rename a file in a book's folder, or the folder, to a name the sort gives to none.</summary>
+    /// <summary>
+    /// Has the person rename a file in a book's folder, or the folder, to a name the sort gives to none. Or change its audio where the quick check does
+    /// not look, and rename the folder to one the sort might have given it.
+    /// </summary>
     private static void Keep(string destination, int slot, int run)
     {
         var files = Snapshot(destination).Keys.Where(path => path.Contains('/') && !path.Contains(KeptPrefix) && !IsNoOnes(path)).Order(StringComparer.Ordinal).ToList();
@@ -1467,7 +1470,18 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
         var file = Path.Combine(destination, files[slot / 2 % files.Count]);
         var folder = Path.GetDirectoryName(file)!;
-        if (slot % 2 == 0)
+        if (slot % 5 == 4)
+        {
+            var renamed = new[] { Path.Combine(Path.GetDirectoryName(folder)!, Path.GetFileNameWithoutExtension(file)), $"{folder} (2)" }.FirstOrDefault(path => !Path.Exists(path));
+            if (IsAudio(file) && renamed is not null && Directory.GetDirectories(folder).Length == 0)
+            {
+                var written = File.GetLastWriteTimeUtc(file);
+                File.WriteAllText(file, Edited(File.ReadAllText(file), new Edit(0, true, null), $"user|edited|{run}, renamed"));
+                File.SetLastWriteTimeUtc(file, written.AddMinutes(1));
+                Directory.Move(folder, renamed);
+            }
+        }
+        else if (slot % 2 == 0)
         {
             File.Move(file, Path.Combine(folder, $"{KeptPrefix}{run}{Path.GetExtension(file)}"));
         }
@@ -1820,7 +1834,13 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 .Select(name => Relative(facts.Destination, Path.Combine(entry.Folder, name)))
                 .FirstOrDefault(path => IsAudio(path) && IsEdited(facts.After[path]) && path != facts.EditMade?.Path &&
                                         facts.Before.GetValueOrDefault(path) == facts.After[path] && !own.Any(file => facts.Before.GetValueOrDefault(file) == facts.After[path]));
-            if (hadItsOwn && adopted is not null)
+
+            // Nor when its own has gone, as the person renamed it: only what a record knows nothing of may be found by the quick check.
+            adopted ??= !facts.RecordBefore.WasOnRecord(key) ? null : entry.Files
+                .Select(name => Relative(facts.Destination, Path.Combine(entry.Folder, name)))
+                .FirstOrDefault(path => IsAudio(path) && facts.After[path].Contains(", renamed") && facts.Before.ContainsValue(facts.After[path]) &&
+                                        !own.Any(file => facts.Before.GetValueOrDefault(file) == facts.After[path]));
+            if ((hadItsOwn || facts.RecordBefore.WasOnRecord(key)) && adopted is not null)
             {
                 return $"\"{adopted}\" ({Label(facts.After[adopted])}) went on record for book {KeyOwner(key)}, which had its own.";
             }
@@ -1853,7 +1873,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 .ToList();
             var wasOnRecord = records.Count == 1 && records.All(pair => pair.Value.Files.Any(name =>
                 facts.Before.GetValueOrDefault(Relative(facts.Destination, Path.Combine(pair.Value.Folder, name))) == download.Audio));
-            var wasFound = before > 0 && facts.NamedAsLeft.Contains(id);
+            var wasFound = before > 0 && facts.NamedAsLeft.Contains(id) && facts.Run.Renamed is null;
             if (download.Audio is not null && (wasOnRecord || wasFound) && after > before)
             {
                 return $"The audio of book {id} was in the destination {before} times before the run, and is {after} times after it.";
@@ -2041,10 +2061,11 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
     /// <summary>
     /// Whether a folder below <paramref name="folder"/> holds audio: a book's folder, or a series of them. Not audio of the
-    /// person's own, or that they changed: a folder of that may well be in a book's.
+    /// person's own, or that they changed, or in a folder they renamed to keep it: a folder of that may well be in a book's.
     /// </summary>
     private static bool HoldsBookFolders(Dictionary<string, string> files, string folder) =>
-        files.Any(file => IsAudio(file.Key) && IsInside(Parent(file.Key), folder) && ContentOwner(file.Value) is not null && !IsEdited(file.Value));
+        files.Any(file => IsAudio(file.Key) && IsInside(Parent(file.Key), folder) && !Parent(file.Key).Contains(KeptPrefix) &&
+                          ContentOwner(file.Value) is not null && !IsEdited(file.Value));
 
     /// <summary>
     /// As <see cref="HoldsBookFolders"/>, after the run, but for a file the person changed in the middle of it: that is left
@@ -2374,7 +2395,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
             if (run.Renamed is { } kept)
             {
-                notes.Add($"{(kept % 2 == 0 ? "file" : "the folder of file")} #{kept / 2} renamed by the person to keep it");
+                notes.Add($"{(kept % 5 == 4 ? "changed, and the folder of file" : kept % 2 == 0 ? "file" : "the folder of file")} #{kept / 2} renamed by the person to keep it");
             }
 
             if (run.EditedCourtesyFile is { } edited)

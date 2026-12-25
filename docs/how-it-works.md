@@ -57,7 +57,8 @@ The export can be a CSV or a JSON file. The organizer goes by what is in it, not
 
 For each book, it looks for the file under the names and paths in the export: **File name**, **File Paths**, and the
 **M4B**, **MP3** and **PDF** columns. A path from another computer is no problem, as it also looks for the bare file name
-in the source folder. It does not search subfolders for a book that the export does not place there.
+in the source folder. It does not search subfolders for a book that the export does not place there. The file itself has to
+be there: a symbolic link to a file somewhere else is not copied, and that book counts as **Failed**.
 
 It copies one audio file per book, in the format `.m4b`, `.mp3` or `.m4a`, and the companion PDF if there is one. A file that
 is still empty is not taken for a book. A file that changes while it is copied is not kept, and is copied again at the next
