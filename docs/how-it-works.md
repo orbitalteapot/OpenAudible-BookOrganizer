@@ -36,7 +36,7 @@ Each book gets one result, so the numbers add up to the number of books. A book 
 **Updated**.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/finished-dark.png">
-  <img src="images/finished-light.png" alt="A finished sort: 9 new, 1 updated, 0 moved, 31 up to date, 5 not found and 0 failed, with a list of the books that were not found.">
+  <img src="images/finished-light.png" alt="A finished sort: 9 new, 1 updated, 0 moved, 31 up to date, 5 not found and 0 failed. Below it, Not found (5) opens the list of those books.">
 </picture>
 
 **Preview** goes through the same steps and writes nothing. It cannot tell beforehand that a disk will fill up or that a
