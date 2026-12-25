@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -60,7 +61,7 @@ public sealed class LibraryManifest
 
     private readonly Dictionary<string, ManifestEntry> _books = new(StringComparer.Ordinal);
 
-    /// <summary>See <see cref="ChangedFiles"/>.</summary>
+    /// <summary>See <see cref="ChangedFiles"/> and <see cref="LostFiles"/>.</summary>
     private readonly Dictionary<string, ManifestEntry> _changed = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -100,7 +101,17 @@ public sealed class LibraryManifest
     /// recorded, or a sort killed before it is through would leave the next one without them.
     /// </summary>
     internal IReadOnlyList<string> ChangedFiles(string bookId) =>
-        _changed.TryGetValue(bookId, out var entry) ? [.. entry.Files.Select(name => Path.Combine(entry.Folder, name))] : [];
+        _changed.TryGetValue(bookId, out var entry) ? [.. entry.Files.Select(name => Path.Combine(entry.Folder, name)).Where(File.Exists)] : [];
+
+    /// <summary>
+    /// What every file dropped when the record was read held, those no longer there included: a sort that was killed before it could
+    /// save its record may have moved them. Kept on disk as <see cref="ChangedFiles"/> are.
+    /// </summary>
+    internal IReadOnlyDictionary<string, ContentStamp> LostFiles(string bookId) =>
+        _changed.TryGetValue(bookId, out var entry) ? entry.Stamps : ImmutableDictionary<string, ContentStamp>.Empty;
+
+    /// <summary>As <see cref="LostFiles"/>, of every book.</summary>
+    internal IReadOnlyDictionary<string, ManifestEntry> Lost => _changed;
 
     internal void ForgetChangedFiles() => _changed.Clear();
 
@@ -164,18 +175,31 @@ public sealed class LibraryManifest
     /// </summary>
     internal ContentStamp? RecordedStamp(string bookId, string path, ContentStamp now)
     {
-        if (Get(bookId) is not { } entry)
+        // In a folder the book comes back to, what it left there (see IdOfLeftBehind) is its own as well.
+        var fullPath = Path.GetFullPath(path);
+        if ((Get(IdOfLeftBehind(bookId, Path.GetDirectoryName(fullPath)!)) ?? Get(bookId)) is not { } entry)
         {
             return null;
         }
 
-        var fullPath = Path.GetFullPath(path);
         var name = entry.Files.FirstOrDefault(name =>
             string.Equals(Path.GetFullPath(Path.Combine(entry.Folder, name)), fullPath, PathSanitizer.PathComparison));
 
         return name is not null && entry.Stamps.TryGetValue(name, out var recorded) && now.LooksLike(recorded)
             ? recorded with { WrittenUtc = recorded.WrittenUtc ?? now.WrittenUtc }
             : null;
+    }
+
+    /// <summary>One to add to and save while this one is read, once it has been saved itself.</summary>
+    internal LibraryManifest Copy()
+    {
+        var copy = new LibraryManifest(Root, Existed, Problem);
+        foreach (var (bookId, entry) in _books)
+        {
+            copy._books.Add(bookId, entry);
+        }
+
+        return copy;
     }
 
     /// <summary>
@@ -387,7 +411,7 @@ public sealed class LibraryManifest
     }
 
     /// <summary>One book's entry, or null when it is malformed, leads outside the destination, or its files are gone.</summary>
-    /// <param name="changed">The same entry with those of its files that are there and hold something else by now, or null when there are none.</param>
+    /// <param name="changed">The same entry with those of its files that are gone or hold something else by now, or null when there are none.</param>
     private ManifestEntry? ReadEntry(JsonElement element, DiskNames disk, out ManifestEntry? changed)
     {
         changed = null;
@@ -400,14 +424,14 @@ public sealed class LibraryManifest
 
         var relative = folderElement.GetString()!;
         var folder = FullFolder(relative) is null ? null : disk.Spelled(Root, relative);
-        if (folder is null || IsGone(folder))
+        if (folder is null)
         {
             return null;
         }
 
         // A folder that cannot be looked into right now (its permissions, or its parent's, a network
         // hiccup) is not a book the person deleted: it stays the book's, with the files on record.
-        var canLook = Directory.Exists(folder) && disk.In(folder) is not null;
+        var canLook = IsGone(folder) || (Directory.Exists(folder) && disk.In(folder) is not null);
         var files = new List<string>();
         var stamps = new Dictionary<string, ContentStamp>(StringComparer.Ordinal);
         var changedStamps = new Dictionary<string, ContentStamp>(StringComparer.Ordinal);
@@ -428,11 +452,7 @@ public sealed class LibraryManifest
 
             if (canLook && !StillHolds(path, stamp))
             {
-                if (File.Exists(path))
-                {
-                    changedStamps[name] = stamp;
-                }
-
+                changedStamps[name] = stamp;
                 continue;
             }
 

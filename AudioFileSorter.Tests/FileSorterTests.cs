@@ -2741,7 +2741,7 @@ public class FileSorterTests
         Assert.Equal(
             ["An Author/S/Book 1 (2)/Alpha.m4b", "An Author/S/Book 1 (2)/Alpha.pdf", "An Author/S/Book 1/Alpha.m4b", "An Author/S/Book 1/Alpha.pdf"],
             workspace.DestinationFiles());
-        Assert.Equal(SortCounts.Empty with { New = 1, UpToDate = 1 }, summary.Counts);
+        Assert.Equal(SortCounts.Empty with { Updated = 1, UpToDate = 1 }, summary.Counts);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,6 +20,9 @@ public class FileSorter
 
     /// <summary>What writes to the destination, for tests that stop a sort between any two steps, as a kill does.</summary>
     internal Func<LibraryManifest, DestinationFiles> NewFiles { get; init; } = manifest => new LiveFiles(manifest);
+
+    /// <summary>How often the books sorted so far go on record while a sort is still going (see <see cref="Progress"/>).</summary>
+    internal TimeSpan SaveEvery { get; init; } = TimeSpan.FromMinutes(1);
 
     /// <summary>
     /// Sorts Open Audible books into the provided destination path, going by and then updating the
@@ -71,7 +75,7 @@ public class FileSorter
         var run = new Run(source, destinationRoot, books, options, manifest, new RunTally(books.Count, options.MaxProblems, progress));
         try
         {
-            await SortBooksAsync(run, SaveAsPlanned, () => NewFiles(manifest), cancellationToken);
+            await SortBooksAsync(run, SaveAsPlanned, () => NewFiles(manifest), cancellationToken, new Progress(run, SaveEvery).Add);
             manifest.ThrowIfGoneFromDisk();
         }
         finally
@@ -133,7 +137,7 @@ public class FileSorter
             source, destinationRoot, books, options,
             LibraryManifest.Load(destinationRoot), new RunTally(books.Count, options.MaxProblems, progress));
 
-        var movedAway = PreviewFiles.NothingMoved();
+        var movedAway = new MovedAwayFiles();
         await SortBooksAsync(run, () => { }, () => new PreviewFiles(movedAway), cancellationToken);
         foreach (var attempt in run.Attempts)
         {
@@ -189,6 +193,14 @@ public class FileSorter
 
         private HashSet<string>? _proven;
 
+        /// <summary>Whether <paramref name="file"/> is one of those, also when the disk gives it for another spelling of its name.</summary>
+        public bool IsProven(string file) =>
+            Proven.Contains(file) ||
+            ((_provenKeys ??= Proven.Select(PathSanitizer.AnyDisksKey).ToHashSet(StringComparer.Ordinal)).Contains(PathSanitizer.AnyDisksKey(file)) &&
+             DestinationFiles.IsSpelledOtherwise(file));
+
+        private HashSet<string>? _provenKeys;
+
         /// <summary>What came of each book, in the export's order. Complete once the run is.</summary>
         public BookResult[] Results { get; } = new BookResult[Books.Count];
     }
@@ -201,7 +213,8 @@ public class FileSorter
     /// from <paramref name="newFiles"/>, which alone decides whether anything is written.
     /// </summary>
     /// <param name="onPlanned">Called before the first book is set to work on.</param>
-    private static async Task SortBooksAsync(Run run, Action onPlanned, Func<DestinationFiles> newFiles, CancellationToken cancellationToken)
+    /// <param name="onSorted">Called with each book once it is done with, from any thread.</param>
+    private static async Task SortBooksAsync(Run run, Action onPlanned, Func<DestinationFiles> newFiles, CancellationToken cancellationToken, Action<Attempt>? onSorted = null)
     {
         var (tally, options) = (run.Tally, run.Options);
         if (run.Manifest.Problem is not null)
@@ -247,6 +260,7 @@ public class FileSorter
                 var (outcome, problem) = await SortBookAsync(run, attempt, ownership, ct);
                 run.Results[book.Index] = new BookResult(book.Item, outcome, problem, attempt.Files);
                 tally.Finish(book.Item.Title, outcome, problem);
+                onSorted?.Invoke(attempt);
             });
         }
 
@@ -308,52 +322,9 @@ public class FileSorter
     private static void SaveManifest(Run run)
     {
         var (manifest, tally) = (run.Manifest, run.Tally);
-        var sameFile = StringComparer.FromComparison(PathSanitizer.PathComparison);
-        foreach (var attempt in run.Attempts.Where(attempt => attempt.Item.BookId is not null))
+        foreach (var attempt in run.Attempts)
         {
-            var item = attempt.Item;
-            var recorded = manifest.Get(item.BookId!);
-            if (recorded is not null && attempt.Renewed.Count > 0)
-            {
-                recorded = recorded with
-                {
-                    Stamps = recorded.Stamps.ToDictionary(
-                        file => file.Key,
-                        file => attempt.Renewed.TryGetValue(Path.Combine(recorded.Folder, file.Key), out var renewed) ? renewed : file.Value)
-                };
-                Record(manifest, item.BookId!, recorded, tally);
-            }
-
-            if (attempt.Proven.Count == 0)
-            {
-                continue;
-            }
-
-            var moved = HasMovedFrom(recorded, item);
-            var proven = attempt.Proven.Where(file => File.Exists(file.Key)).ToDictionary(file => Path.GetFileName(file.Key), file => file.Value, sameFile);
-            var kept = recorded is not null && !moved
-                ? recorded.Files
-                    .Where(name => !proven.ContainsKey(name) && recorded.Stamps.ContainsKey(name) && File.Exists(Path.Combine(recorded.Folder, name)))
-                    .ToList()
-                : [];
-
-            if (proven.Count == 0 && kept.Count == 0)
-            {
-                continue;
-            }
-
-            var entry = new ManifestEntry(item.TargetDirectory!, [.. proven.Keys, .. kept], item.Title)
-            {
-                Stamps = proven.Concat(kept.Select(name => KeyValuePair.Create(name, recorded!.Stamps[name]))).ToDictionary(StringComparer.Ordinal)
-            };
-
-            // Asked before the book's entry is replaced: it goes by what was recorded for it.
-            var left = LeftBehindBy(run, attempt);
-            Record(manifest, item.BookId!, entry, tally);
-            if (left is not null)
-            {
-                KeepLeftBehind(manifest, item, left, tally);
-            }
+            PutOnRecord(run, manifest, attempt, tally);
         }
 
         try
@@ -367,6 +338,141 @@ public class FileSorter
                 DestinationProblemSubject,
                 $"Could not save its record of which book is in which folder (the {LibraryManifest.FileName} file): {ex.Message} " +
                 "The next sort finds the books in their folders again."));
+        }
+    }
+
+    /// <summary>Records in <paramref name="manifest"/> where the book of <paramref name="attempt"/> is, by what was proven of it (see <see cref="SaveManifest"/>).</summary>
+    /// <param name="tally">
+    /// Gets the problems there are to tell of. Null while the sort goes on: what a book left behind is only known at the end, so one that moved and seems
+    /// to have left something, which may be the next book's by now, waits for that.
+    /// </param>
+    private static void PutOnRecord(Run run, LibraryManifest manifest, Attempt attempt, RunTally? tally)
+    {
+        var item = attempt.Item;
+        if (item.BookId is null)
+        {
+            return;
+        }
+
+        var sameFile = StringComparer.FromComparison(PathSanitizer.PathComparison);
+        var recorded = manifest.Get(item.BookId!);
+        if (recorded is not null && attempt.Renewed.Count > 0)
+        {
+            recorded = recorded with
+            {
+                Stamps = recorded.Stamps.ToDictionary(
+                    file => file.Key,
+                    file => attempt.Renewed.TryGetValue(Path.Combine(recorded.Folder, file.Key), out var renewed) ? renewed : file.Value)
+            };
+            if (tally is null)
+            {
+                manifest.Set(item.BookId, recorded);
+            }
+            else
+            {
+                Record(manifest, item.BookId, recorded, tally);
+            }
+        }
+
+        if (attempt.Proven.Count == 0)
+        {
+            return;
+        }
+
+        var moved = HasMovedFrom(recorded, item);
+        var proven = attempt.Proven.Where(file => File.Exists(file.Key)).ToDictionary(file => Path.GetFileName(file.Key), file => file.Value, sameFile);
+        var kept = recorded is not null && !moved
+            ? recorded.Files
+                .Where(name => !proven.ContainsKey(name) && recorded.Stamps.ContainsKey(name) && File.Exists(Path.Combine(recorded.Folder, name)))
+                .ToList()
+            : [];
+
+        if (proven.Count == 0 && kept.Count == 0)
+        {
+            return;
+        }
+
+        // What was on record there apart from the book, as it had left it behind or moved it ahead, is with it again.
+        var leftId = manifest.IdOfLeftBehind(item.BookId, item.TargetDirectory!);
+        if (manifest.Get(leftId) is { } back)
+        {
+            foreach (var name in back.Files.Where(name => back.Stamps.ContainsKey(name) && File.Exists(Path.Combine(back.Folder, name))))
+            {
+                proven.TryAdd(name, back.Stamps[name]);
+            }
+
+            kept.RemoveAll(proven.ContainsKey);
+        }
+
+        var entry = new ManifestEntry(item.TargetDirectory!, [.. proven.Keys, .. kept], item.Title)
+        {
+            Stamps = proven.Concat(kept.Select(name => KeyValuePair.Create(name, recorded!.Stamps[name]))).ToDictionary(StringComparer.Ordinal)
+        };
+
+        if (tally is null)
+        {
+            if (!moved || !recorded!.Files.Any(name => File.Exists(Path.Combine(recorded.Folder, name))))
+            {
+                manifest.Remove(leftId);
+                manifest.Set(item.BookId, entry);
+            }
+
+            return;
+        }
+
+        manifest.Remove(leftId);
+
+        // Asked before the book's entry is replaced: it goes by what was recorded for it.
+        var left = LeftBehindBy(run, attempt);
+        Record(manifest, item.BookId!, entry, tally);
+        if (left is not null)
+        {
+            KeepLeftBehind(manifest, item, left, tally);
+        }
+    }
+
+    /// <summary>
+    /// Puts the books sorted so far on record now and then while the sort goes on, which can take hours. A sort that is killed then only leaves the last
+    /// ones off it: those are found again by their content, but only while their author, series and title stay the same.
+    /// The record the sort goes by is left as it is, as every worker reads it.
+    /// </summary>
+    private sealed class Progress(Run run, TimeSpan every)
+    {
+        private readonly object _lock = new();
+        private readonly ConcurrentQueue<Attempt> _sorted = new();
+        private readonly Stopwatch _sinceSaved = Stopwatch.StartNew();
+        private LibraryManifest? _record;
+
+        public void Add(Attempt attempt)
+        {
+            _sorted.Enqueue(attempt);
+            if (_sinceSaved.Elapsed < every || !Monitor.TryEnter(_lock))
+            {
+                return;
+            }
+
+            try
+            {
+                _record ??= run.Manifest.Copy();
+                while (_sorted.TryDequeue(out var sorted))
+                {
+                    PutOnRecord(run, _record, sorted, tally: null);
+                }
+
+                if (!_record.IsGoneFromDisk())
+                {
+                    _record.Save();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Tried again later. What is wrong is told of when the sort ends.
+            }
+            finally
+            {
+                _sinceSaved.Restart();
+                Monitor.Exit(_lock);
+            }
         }
     }
 
@@ -420,7 +526,7 @@ public class FileSorter
         // Nor is what another book has put there since. A download itself is nothing the book left, nor is its file in its
         // folder when that is only the old one reached another way: a person told to delete either would lose the book.
         bool IsLeft(string file) =>
-            attempt.Files.Exists(file) && !run.Proven.Contains(file) && !run.Sources.Contains(file) && !attempt.Proven.Keys.Any(proven => run.Sources.AreOne(file, proven));
+            attempt.Files.Exists(file) && !run.IsProven(file) && !run.Sources.Contains(file) && !attempt.Proven.Keys.Any(proven => run.Sources.AreOne(file, proven));
     }
 
     /// <summary>
@@ -803,13 +909,13 @@ public class FileSorter
             return (PreviewAction.Updated, problem);
         }
 
-        if (audio == FileOutcome.Created || pdf == FileOutcome.Created)
+        if (audio == FileOutcome.Created)
         {
             return (PreviewAction.New, problem);
         }
 
-        // A cover or details added to a book that was there already, or brought up to date.
-        if (new[] { cover, details }.Any(outcome => outcome is FileOutcome.Created or FileOutcome.Replaced))
+        // A PDF, a cover or details added to a book that was there already, or brought up to date.
+        if (new[] { pdf, cover, details }.Any(outcome => outcome is FileOutcome.Created or FileOutcome.Replaced))
         {
             return (PreviewAction.Updated, problem);
         }

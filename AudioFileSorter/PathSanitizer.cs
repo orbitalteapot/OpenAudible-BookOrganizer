@@ -183,6 +183,9 @@ public static class PathSanitizer
         }
     }
 
+    /// <summary>What two paths have in common that some disk takes for one: many shares used from Linux pass over case, and a Mac over how an accent is written.</summary>
+    internal static string AnyDisksKey(string path) => Composed(path).ToUpperInvariant();
+
     /// <summary>
     /// The letters and digits of <paramref name="value"/>, and what is no mere punctuation beside them:
     /// <list type="bullet">

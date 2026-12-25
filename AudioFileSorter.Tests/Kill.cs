@@ -5,10 +5,11 @@ namespace AudioFileSorter.Tests;
 /// <summary>
 /// Kills a sort at a step, counted in what it does to the destination. What it leaves is what it had done by then: a file it
 /// was writing is there in part, one it was moving to another disk is there twice, and the folders it had emptied are there
-/// still. The record is as it saved it before the first book.
+/// still. The record is as it last saved it.
 /// </summary>
 /// <param name="toAnotherDisk">Whether the sort moves files to another disk, which is a copy and then a delete.</param>
-internal sealed class Kill(int step, bool toAnotherDisk = false)
+/// <param name="saveEvery">How often the sort saves its record on the way, a minute when null.</param>
+internal sealed class Kill(int step, bool toAnotherDisk = false, TimeSpan? saveEvery = null)
 {
     private int _steps;
     private byte[]? _record;
@@ -25,15 +26,8 @@ internal sealed class Kill(int step, bool toAnotherDisk = false)
     /// <summary>A sorter to kill. Its sort still ends, so <see cref="LeaveAsKilled"/> then undoes what a killed one would not have done.</summary>
     public FileSorter Sorter() => new()
     {
-        NewFiles = manifest =>
-        {
-            lock (this)
-            {
-                _record ??= File.ReadAllBytes(Path.Combine(manifest.Root, LibraryManifest.FileName));
-            }
-
-            return new KilledFiles(manifest, inPart => Step(manifest.Root, inPart), toAnotherDisk);
-        }
+        SaveEvery = saveEvery ?? TimeSpan.FromMinutes(1),
+        NewFiles = manifest => new KilledFiles(manifest, inPart => Step(manifest.Root, inPart), toAnotherDisk)
     };
 
     public void LeaveAsKilled(string destination)
@@ -53,6 +47,7 @@ internal sealed class Kill(int step, bool toAnotherDisk = false)
         if (!Happened && ++_steps == step)
         {
             inPart?.Invoke();
+            _record = File.ReadAllBytes(Path.Combine(destination, LibraryManifest.FileName));
             _folders = Directory.GetDirectories(destination, "*", SearchOption.AllDirectories);
         }
 

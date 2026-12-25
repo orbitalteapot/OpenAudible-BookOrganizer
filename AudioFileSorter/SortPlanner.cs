@@ -68,6 +68,9 @@ public sealed class SortPlanner(SortOptions? options = null)
     private readonly DestinationListing _disk = new();
     private readonly Dictionary<string, string> _resolvedDirectoryNames = new(StringComparer.Ordinal);
 
+    /// <summary>See <see cref="NewDirectoryName"/>.</summary>
+    private readonly Dictionary<string, string> _newDirectoryNames = new(StringComparer.Ordinal);
+
     /// <summary>The folders given out in this run, to series and to books.</summary>
     private readonly HashSet<string> _claimedFolders = new(FolderComparer);
 
@@ -130,6 +133,11 @@ public sealed class SortPlanner(SortOptions? options = null)
         var rows = ResolveBooks(books, sourceRoot, manifest, cancellationToken);
         var unique = rows.Where(book => !book.IsRepeat).ToList();
         var inSource = unique.Where(book => book.AudioSource is not null).ToList();
+        foreach (var book in inSource.Where(book => book.Lost.Count > 0))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FindMovedRecord(book, manifest);
+        }
 
         // Reserved first, so a standalone book titled like a series ("Bobiverse") gets a
         // "Bobiverse (2)" folder of its own instead of lying loose in the series, wherever it is listed.
@@ -164,6 +172,7 @@ public sealed class SortPlanner(SortOptions? options = null)
         foreach (var book in inSource.Where(book => book.Folder is not null))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            RecordFilesMovedAhead(book, manifest);
             PlanFiles(book);
         }
 
@@ -211,6 +220,12 @@ public sealed class SortPlanner(SortOptions? options = null)
 
         /// <summary>Where the manifest says the book is; null when it does not know the book.</summary>
         public ManifestEntry? Record { get; set; }
+
+        /// <summary>What the files held that were on record for the book and are no longer where it says (see <see cref="LibraryManifest.LostFiles"/>).</summary>
+        public List<KeyValuePair<string, ContentStamp>> Lost { get; } = [];
+
+        /// <summary>The files on record as left behind by the book in the folders it moved out of.</summary>
+        public HashSet<string> LeftFiles { get; } = new(PathComparer);
 
         /// <summary>
         /// Whether the folder on record is the book's by its audio or PDF. Only its cover or details may be
@@ -282,6 +297,7 @@ public sealed class SortPlanner(SortOptions? options = null)
             book.PdfSource = SourceFileLocator.FindPdfFile(book.Row, sourceRoot);
             book.CoverSource = _options.CopyCovers ? covers.Find(book.Row, book.AudioSource) : null;
             PutUpdatedFilesBackOnRecord(book, manifest);
+            book.Lost.AddRange(book.Ids.Distinct().SelectMany(id => manifest.LostFiles(id)));
         }
 
         manifest.ForgetChangedFiles();
@@ -328,6 +344,13 @@ public sealed class SortPlanner(SortOptions? options = null)
             }
         }
 
+        foreach (var book in books.Where(book => !book.IsRepeat && book.Record is not null))
+        {
+            book.LeftFiles.UnionWith(manifest.LeftBehindBy(book.Id!)
+                .Where(left => MayBeRecordedAs(book, book.Id!, left.Value))
+                .SelectMany(left => left.Value.Files.Select(name => Path.Combine(left.Value.Folder, name))));
+        }
+
         // Before any folder is named: a series must not be filed in the folder of a book that stays.
         var sortedIds = books.Where(book => !book.IsRepeat && book.AudioSource is not null && book.Record is not null).Select(book => book.Id!).ToHashSet(StringComparer.Ordinal);
         _heldFolders.UnionWith(_folderOwners.Where(pair => !sortedIds.Contains(pair.Value)).Select(pair => pair.Key));
@@ -363,6 +386,94 @@ public sealed class SortPlanner(SortOptions? options = null)
                 _folderOwners[folder] = id;
             }
         }
+    }
+
+    /// <summary>
+    /// Puts a book on record where a sort that was killed before it saved its record moved it. The audio would be found there by the
+    /// download, but not what this run has no download for: an older format, a cover or details since turned off.
+    /// </summary>
+    private void FindMovedRecord(Book book, LibraryManifest manifest)
+    {
+        // The rest of what an earlier killed sort had moved ahead (see RecordFilesMovedAhead), or what is where it was on record.
+        if (book.Record is { } record)
+        {
+            var rest = LostFilesIn(book, record.Folder).Where(file => !record.Files.Contains(file.Key, PathComparer)).ToDictionary();
+            if (rest.Count > 0 && Record(manifest, book.Id!, book, record.Folder, record.Stamps.Concat(rest).ToDictionary(StringComparer.Ordinal)))
+            {
+                book.Record = WithoutSources(manifest.Get(book.Id!)!);
+            }
+
+            return;
+        }
+
+        var folder = FreeFolders(book).Concat(FormerFolders(book))
+            .Where(folder => _disk.Files(folder).Length > 0 && !_folderOwners.ContainsKey(folder) && !HoldsBookFolders(folder) && !Sources.Cover(folder))
+            .FirstOrDefault(folder => LostFilesIn(book, folder).Any(file => SourceFileLocator.IsAudioFile(file.Key)) || HoldsCopyOf(book, folder));
+        if (folder is not null && LostFilesIn(book, folder) is { Count: > 0 } found && Record(manifest, book.Id!, book, folder, found))
+        {
+            book.Record = manifest.Get(book.Id!);
+        }
+    }
+
+    /// <summary>
+    /// The same for a book the sort was killed in the middle of: what it had moved ahead of the rest goes on record apart from the
+    /// book until that is in the folder too (see <see cref="LibraryManifest.IdOfLeftBehind"/>).
+    /// </summary>
+    private void RecordFilesMovedAhead(Book book, LibraryManifest manifest)
+    {
+        if (book.Lost.Count == 0 || book.Record is not { } record || PathComparer.Equals(record.Folder, book.Folder))
+        {
+            return;
+        }
+
+        var id = manifest.IdOfLeftBehind(book.Id!, book.Folder!);
+        if (_folderOwners.GetValueOrDefault(book.Folder!, id) == id && LostFilesIn(book, book.Folder!) is { Count: > 0 } found)
+        {
+            foreach (var (name, stamp) in manifest.Get(id)?.Stamps ?? found)
+            {
+                found[name] = stamp;
+            }
+
+            Record(manifest, id, book, book.Folder!, found);
+        }
+    }
+
+    private bool Record(LibraryManifest manifest, string id, Book book, string folder, Dictionary<string, ContentStamp> files)
+    {
+        if (!manifest.Set(id, new ManifestEntry(folder, [.. files.Keys], book.Title) { Stamps = files }))
+        {
+            return false;
+        }
+
+        _folderOwners[folder] = id;
+        return true;
+    }
+
+    /// <summary>The files in <paramref name="folder"/> that hold what one of the book's lost files of the kind did, by name.</summary>
+    private Dictionary<string, ContentStamp> LostFilesIn(Book book, string folder)
+    {
+        var found = new Dictionary<string, ContentStamp>(StringComparer.Ordinal);
+        foreach (var name in _disk.Files(folder).Where(name => !Sources.Contains(Path.Combine(folder, name))))
+        {
+            if (LostStamp(book, Path.Combine(folder, name)) is { } stamp)
+            {
+                found[name] = stamp;
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>What the book's lost file of the kind held that <paramref name="file"/> now holds, to the quick check or in whole; null when it is none. Nor when
+    /// the record, one of an earlier version, has too little of it to show later that a person changed it: found off the record, it is left alone.</summary>
+    private ContentStamp? LostStamp(Book book, string file, bool inWhole = false)
+    {
+        var ofKind = book.Lost.Where(lost => string.Equals(Path.GetExtension(lost.Key), Path.GetExtension(file), StringComparison.OrdinalIgnoreCase)).ToList();
+        return ofKind.Count > 0 && FileComparison.Stamp(file) is { } now && ofKind.FirstOrDefault(lost => lost.Value.LooksLike(now)) is { Key: not null, Value: var held } &&
+               (held.Hash is not null || FileComparison.IsSampledWhole(file, held.Size)) &&
+               (!inWhole || held.Hash is null || FileComparison.HashAsync(file, _cancellationToken).GetAwaiter().GetResult() == held.Hash)
+            ? held
+            : null;
     }
 
     /// <summary>Whether <paramref name="file"/> holds what the book's file of its kind is to hold now, by <paramref name="areSame"/> for all but its details.</summary>
@@ -626,13 +737,13 @@ public sealed class SortPlanner(SortOptions? options = null)
 
     /// <summary>
     /// The folder a sort was moving the book to when it was killed, a "(2)" or not. In any other, what it moved there would stay behind,
-    /// a second time when that is on another disk.
+    /// a second time when that is on another disk. Or one it has moved out of before and left a file in, of which it needs no other copy.
     /// </summary>
     private string? FolderBeingMovedTo(Book book)
     {
         return book.Record is not { } record || KeepsItsFolder(book)
             ? null
-            : FreeFolders(book).FirstOrDefault(folder =>
+            : FreeFolders(book, orLeftBehind: true).FirstOrDefault(folder =>
                 !FolderComparer.Equals(folder, record.Folder) && _disk.HasFolder(book.Parent, Path.GetFileName(folder)) &&
                 _disk.Files(folder).Length > 0 && IsFreeFor(book, folder));
     }
@@ -716,15 +827,23 @@ public sealed class SortPlanner(SortOptions? options = null)
         var there = _disk.Files(folder);
         return DestinationListing.IsVacant(folder) ||
                (there.Length > 0 && _disk.Folders(folder).Length == 0 &&
-                there.All(name => WasMovedThere(name, FileComparison.AreSameQuick)) && there.All(name => WasMovedThere(name, AreIdentical)));
+                there.All(name => WasMovedThere(name, inWhole: false)) && there.All(name => WasMovedThere(name, inWhole: true)));
 
-        bool WasMovedThere(string name, Func<string, string, bool> areSame)
+        bool WasMovedThere(string name, bool inWhole)
         {
+            Func<string, string, bool> areSame = inWhole ? AreIdentical : FileComparison.AreSameQuick;
             var file = Path.Combine(folder, name);
             var left = record.Files.Where(recorded => string.Equals(Path.GetExtension(recorded), Path.GetExtension(name), StringComparison.OrdinalIgnoreCase)).ToList();
             return left.All(recorded => areSame(Path.Combine(record.Folder, recorded), file)) &&
-                   (PlannedCopy.IsCourtesyFile(name) || IsUpToDate(book, file, left.Count > 0 ? FileComparison.AreSameQuick : areSame));
+                   (PlannedCopy.IsCourtesyFile(name) || book.LeftFiles.Contains(file) ||
+                    IsUpToDate(book, file, left.Count > 0 ? FileComparison.AreSameQuick : areSame) ||
+                    (HasNoDownload(name) && (left.Count > 0 || LostStamp(book, file, inWhole) is not null)));
         }
+
+        // An older format, or a PDF no longer in the source: only what the record says of it can tell.
+        bool HasNoDownload(string name) => SourceFileLocator.IsAudioFile(name)
+            ? !string.Equals(Path.GetExtension(name), Path.GetExtension(book.AudioSource), StringComparison.OrdinalIgnoreCase)
+            : book.PdfSource is null;
     }
 
     /// <summary>Planning runs on one thread, so it waits for the two files to be read.</summary>
@@ -739,11 +858,12 @@ public sealed class SortPlanner(SortOptions? options = null)
     }
 
     /// <summary>The folders the book can be given by its name, in order: none that another book has been given or is on record in.</summary>
-    private IEnumerable<string> FreeFolders(Book book)
+    /// <param name="orLeftBehind">Also those the book itself left a file behind in.</param>
+    private IEnumerable<string> FreeFolders(Book book, bool orLeftBehind = false)
     {
         return Enumerable.Range(1, MaxDisambiguationAttempts)
             .Select(attempt => AsRecorded(book, _disk.Spelled(book.Parent, book.BaseName + Suffix(attempt))))
-            .Where(folder => !_claimedFolders.Contains(folder) && !IsOfAnother(book, folder) && !IsOfTheSource(book, folder));
+            .Where(folder => !_claimedFolders.Contains(folder) && (!IsOfAnother(book, folder) || (orLeftBehind && book.LeftFiles.Any(file => PathComparer.Equals(Path.GetDirectoryName(file), folder)))) && !IsOfTheSource(book, folder));
     }
 
     /// <summary>
@@ -897,9 +1017,13 @@ public sealed class SortPlanner(SortOptions? options = null)
     private void PlanFiles(Book book)
     {
         var audioDestination = DestinationFile(book, Path.GetExtension(book.AudioSource!));
-        var pdfDestination = book.PdfSource is null ? null : DestinationFile(book, ".pdf");
-        var coverDestination = book.CoverSource is null ? null : DestinationFile(book, Path.GetExtension(book.CoverSource).ToLowerInvariant());
-        var detailsDestination = _options.WriteDetails ? DestinationFile(book, DetailsFile.Extension) : null;
+
+        // Under the name of the audio, which keeps the one it has when the title only changed in case or punctuation: players
+        // find the others by it.
+        var stem = Path.GetFileNameWithoutExtension(audioDestination);
+        var pdfDestination = book.PdfSource is null ? null : DestinationFile(book, ".pdf", stem);
+        var coverDestination = book.CoverSource is null ? null : DestinationFile(book, Path.GetExtension(book.CoverSource).ToLowerInvariant(), stem);
+        var detailsDestination = _options.WriteDetails ? DestinationFile(book, DetailsFile.Extension, stem) : null;
         if (!new[] { book.Folder, audioDestination, pdfDestination, coverDestination, detailsDestination }.OfType<string>().All(path => PathSanitizer.IsWithin(_root, path)))
         {
             book.Folder = null;
@@ -927,7 +1051,7 @@ public sealed class SortPlanner(SortOptions? options = null)
                 .Where(name => moves || PlannedCopy.IsCourtesyFile(name))
                 .Select(name => Path.Combine(record.Folder, name))
                 .Where(file => !PathComparer.Equals(file, book.AudioMoveFrom) && !PathComparer.Equals(file, book.PdfMoveFrom))
-                .Select(file => (From: file, To: DestinationFile(book, Path.GetExtension(file))))
+                .Select(file => (From: file, To: DestinationFile(book, Path.GetExtension(file), stem)))
                 .Where(move => !PathComparer.Equals(move.From, move.To)));
         }
     }
@@ -936,9 +1060,10 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// The book's file in its folder: one already there under a name that means the same, or the stem. Of several the one on
     /// record, or else the one of that very name: the others are a person's own.
     /// </summary>
-    private string DestinationFile(Book book, string extension)
+    /// <param name="stem">The name when there is none, if not the one from the export.</param>
+    private string DestinationFile(Book book, string extension, string? stem = null)
     {
-        var (folder, name) = (book.Folder!, book.Naming.FileStem + extension);
+        var (folder, name) = (book.Folder!, (stem ?? book.Naming.FileStem) + extension);
         var onRecord = FilesOnRecordIn(book, folder);
         var existing = FilesInFolderOf(book)
             .Where(file => string.Equals(Path.GetExtension(file), extension, StringComparison.OrdinalIgnoreCase) &&
@@ -1500,7 +1625,7 @@ public sealed class SortPlanner(SortOptions? options = null)
                 isSeries && PathSanitizer.NormalizeSeriesKey(name) == normalized && !IsBookFolder(Path.Combine(parentDirectory, name)))
             ?? spelledAlike.FirstOrDefault()
             ?? emptied.OrderByDescending(name => PathSanitizer.NormalizeComparisonKey(name) == exactKey).FirstOrDefault()
-            ?? requestedName;
+            ?? NewDirectoryName(parentDirectory, requestedName, exactKey);
 
         if (isSeries)
         {
@@ -1510,6 +1635,29 @@ public sealed class SortPlanner(SortOptions? options = null)
         _resolvedDirectoryNames.TryAdd(sharedKey, resolved);
         _resolvedDirectoryNames[spellingKey] = resolved;
         return resolved;
+    }
+
+    /// <summary>
+    /// The spelling of a name that no folder has yet: one for a series and a book alike, or the book "Mr. Mercedes" would lie beside the
+    /// series "Mr Mercedes", and once either is on the disk both would be taken for that one, and the book would move. It is that of a
+    /// "Mr. Mercedes (2)" on the disk, or else of the first listed.
+    /// </summary>
+    private string NewDirectoryName(string parentDirectory, string requestedName, string exactKey)
+    {
+        if (WithoutSuffix(requestedName) is not null)
+        {
+            return requestedName;
+        }
+
+        var key = $"{parentDirectory}\u0000{exactKey}";
+        if (!_newDirectoryNames.TryGetValue(key, out var name))
+        {
+            _newDirectoryNames[key] = name = _disk.Folders(parentDirectory)
+                .Select(WithoutSuffix)
+                .FirstOrDefault(plain => plain is not null && PathSanitizer.NormalizeComparisonKey(plain) == exactKey) ?? requestedName;
+        }
+
+        return name;
     }
 
     /// <summary>

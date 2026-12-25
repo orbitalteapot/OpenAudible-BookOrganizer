@@ -58,6 +58,23 @@ internal abstract class DestinationFiles
     /// <summary>Writes <paramref name="content"/> into place. Otherwise as <see cref="CopyAsync"/>.</summary>
     public abstract Task<ContentStamp?> WriteAsync(byte[] content, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether the disk only has <paramref name="file"/> under another spelling of its name. On a share that passes over case "It.m4b" is
+    /// there once "IT.m4b" is, and it is not a file of its own.
+    /// </summary>
+    public static bool IsSpelledOtherwise(string file)
+    {
+        try
+        {
+            return File.Exists(file) &&
+                   !Directory.EnumerateFiles(Path.GetDirectoryName(file)!).Contains(file, StringComparer.FromComparison(PathSanitizer.PathComparison));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Whether a folder in <paramref name="folder"/>, other than <paramref name="except"/>, holds audio.</summary>
     public bool HoldsBookFolders(string folder, string? except)
     {
@@ -359,19 +376,35 @@ internal class LiveFiles(LibraryManifest manifest) : DestinationFiles
     }
 }
 
+/// <summary>What a preview has moved so far, by where it still is on the disk. Safe to use from several threads.</summary>
+internal sealed class MovedAwayFiles
+{
+    private readonly ConcurrentDictionary<string, bool> _files = new(StringComparer.FromComparison(PathSanitizer.PathComparison));
+    private readonly ConcurrentDictionary<string, bool> _keys = new(StringComparer.Ordinal);
+
+    public void Add(string file)
+    {
+        _files[file] = true;
+        _keys[PathSanitizer.AnyDisksKey(file)] = true;
+    }
+
+    public void Remove(string file) => _files.TryRemove(file, out _);
+
+    /// <summary>Whether that is the file the disk gives for <paramref name="file"/>, which may be another spelling of its name.</summary>
+    public bool Contains(string file) =>
+        _files.ContainsKey(file) || (_keys.ContainsKey(PathSanitizer.AnyDisksKey(file)) && DestinationFiles.IsSpelledOtherwise(file));
+}
+
 /// <summary>
 /// Only remembers what a sort would have done, and answers as the disk would after it. The planner gives
 /// every book a folder of its own, so one book never depends on what is done for another, except for one
 /// that waits for others to leave a folder: hence <paramref name="movedAway"/>, shared by the whole preview.
 /// </summary>
 /// <param name="movedAway">The files the preview has moved so far, by where they are on the disk.</param>
-internal sealed class PreviewFiles(ConcurrentDictionary<string, bool> movedAway) : DestinationFiles
+internal sealed class PreviewFiles(MovedAwayFiles movedAway) : DestinationFiles
 {
     /// <summary>What the book's moves and copies would have put in the destination, and where on the disk that can be read.</summary>
     private readonly Dictionary<string, string> _arrived = new(StringComparer.FromComparison(PathSanitizer.PathComparison));
-
-    /// <summary>What the preview has moved so far, by where it is on the disk, before anything has been.</summary>
-    public static ConcurrentDictionary<string, bool> NothingMoved() => new(StringComparer.FromComparison(PathSanitizer.PathComparison));
 
     public override void CreateFolder(string folder)
     {
@@ -384,7 +417,7 @@ internal sealed class PreviewFiles(ConcurrentDictionary<string, bool> movedAway)
         }
     }
 
-    public override bool Exists(string file) => _arrived.ContainsKey(file) || (!movedAway.ContainsKey(file) && File.Exists(file));
+    public override bool Exists(string file) => _arrived.ContainsKey(file) || (!movedAway.Contains(file) && File.Exists(file));
 
     public override string Readable(string file) => _arrived.GetValueOrDefault(file, file);
 
@@ -393,13 +426,13 @@ internal sealed class PreviewFiles(ConcurrentDictionary<string, bool> movedAway)
         RefuseFolder(to);
         _arrived[to] = Readable(from);
         _arrived.Remove(from);
-        movedAway.TryRemove(to, out _);
+        movedAway.Remove(to);
         return Task.FromResult(FinishMove(from, to));
     }
 
     public override bool FinishMove(string from, string to)
     {
-        movedAway[from] = true;
+        movedAway.Add(from);
         LeftFolders.Add(Path.GetDirectoryName(Path.GetFullPath(from))!);
         return true;
     }

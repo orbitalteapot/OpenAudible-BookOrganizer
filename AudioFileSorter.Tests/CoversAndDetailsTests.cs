@@ -83,6 +83,20 @@ public class CoversAndDetailsTests
         Assert.Equal(["An Author/Saga/Book 1/Again.jpg", "An Author/Saga/Book 1/Again.m4b", "An Author/Saga/Book 1/Again.opf"], workspace.DestinationFiles());
     }
 
+    [Theory]
+    [InlineData("A BOOK")]
+    [InlineData("A Book!")]
+    public async Task Turned_on_later_they_get_the_name_the_audio_kept_when_only_the_spelling_changed(string title)
+    {
+        using var workspace = Library();
+        await Sort(workspace, SortOptions.Default, Book());
+
+        await Sort(workspace, Both, Book(title: title));
+
+        Assert.Equal(["An Author/A Book/A Book.jpg", "An Author/A Book/A Book.m4b", "An Author/A Book/A Book.opf"], workspace.DestinationFiles());
+        Assert.Equal(SortCounts.Empty with { UpToDate = 1 }, (await Sort(workspace, Both, Book(title: title))).Counts);
+    }
+
     [Fact]
     public async Task One_a_person_put_there_or_changed_is_left_alone_without_a_word()
     {
@@ -123,6 +137,23 @@ public class CoversAndDetailsTests
         await Sort(workspace, Both, book);
 
         Assert.Equal('b', File.ReadAllText(path)[12_000]);
+    }
+
+    [Fact]
+    public async Task A_pdf_added_to_a_sorted_book_counts_as_updated_too()
+    {
+        using var workspace = Library();
+        await Sort(workspace, SortOptions.Default, Book());
+        workspace.WriteSourceFile("a-book.pdf", "pdf");
+        var book = Book();
+        book.PDF = "a-book.pdf";
+
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [book], SortOptions.Default);
+        var summary = await Sort(workspace, SortOptions.Default, book);
+
+        Assert.Equal(SortCounts.Empty with { Updated = 1 }, summary.Counts);
+        Assert.Equal(summary.Counts, preview.Counts);
+        Assert.Equal("pdf", Read(workspace, "A Book.pdf"));
     }
 
     [Fact]

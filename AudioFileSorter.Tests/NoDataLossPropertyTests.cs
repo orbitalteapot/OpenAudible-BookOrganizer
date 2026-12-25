@@ -254,14 +254,15 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         log.AppendLine($"  {SortOptions.ToWireValue(options.Layout)}{(options.CopyCovers ? ", covers" : "")}{(options.WriteDetails ? ", details" : "")}, killed:");
 
         var toAnotherDisk = Chance(random, 0.3);
-        var kill = new Kill(step, toAnotherDisk);
+        TimeSpan? saveEvery = seed % 2 == 0 ? TimeSpan.Zero : null;
+        var kill = new Kill(step, toAnotherDisk, saveEvery);
         await kill.SortAsync(workspace, books.Select(ToRow).ToList(), options);
 
         // Not twice on the way to another disk: the copy the first left may then stay beside the book, as no record says whose it is.
         if (kill.Happened && !toAnotherDisk && Chance(random, 0.5))
         {
             var again = random.Next(1, 8);
-            await new Kill(again).SortAsync(workspace, books.Select(ToRow).ToList(), options);
+            await new Kill(again, saveEvery: saveEvery).SortAsync(workspace, books.Select(ToRow).ToList(), options);
             log.AppendLine($"  (and the next sort at step {again})");
         }
 
@@ -491,7 +492,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             var toAnotherDisk = Chance(random, 0.3);
             for (var kills = toAnotherDisk ? 1 : random.Next(1, 3); kills > 0; kills--)
             {
-                await new Kill(random.Next(1, 25), toAnotherDisk).SortAsync(workspace, books.Select(ToRow).ToList(), options with { MaxParallelism = 1 });
+                await new Kill(random.Next(1, 25), toAnotherDisk, seed % 3 == 0 ? TimeSpan.Zero : null).SortAsync(workspace, books.Select(ToRow).ToList(), options with { MaxParallelism = 1 });
                 log.AppendLine("  killed:");
                 AppendFiles(log, Snapshot(workspace.Destination));
             }
@@ -1183,7 +1184,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             {
                 AtReport = report => editMade ??= run.Edit is { } late && late.AtReport == report ? EditFile(destination, late, $"user|edited|{index}, midway") : null
             };
-            var kill = run.KillAtStep is { } step ? new Kill(step, toAnotherDisk: scenario.Seed % 2 == 0) : null;
+            var kill = run.KillAtStep is { } step ? new Kill(step, toAnotherDisk: scenario.Seed % 2 == 0, scenario.Seed % 3 == 0 ? TimeSpan.Zero : null) : null;
             SortSummary? summary = null;
             Exception? failure = null;
             try
@@ -1608,7 +1609,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
     /// <summary>
     /// Whether <paramref name="path"/> held its own book's copy, recorded for that book in the manifest
-    /// the run started with, and the book's download in this run is a different one of the same kind.
+    /// the run started with, there or where a sort that never saved its record moved it from, and the book's download in this run is a different one of the same kind.
     /// </summary>
     private static bool IsOwnCopyBeingUpdated(RunFacts facts, string path, string content)
     {
@@ -1627,9 +1628,14 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             download.Of(kind.Kind) is { } current &&
             current != content &&
             ContentOwner(current)!.Extension == kind.Extension &&
-            facts.RecordBefore.Books.Any(pair =>
+            (facts.RecordBefore.Books.Any(pair =>
                 KeyOwner(pair.Key) == id &&
-                pair.Value.Files.Any(name => PathComparer.Equals(Relative(facts.Destination, Path.Combine(pair.Value.Folder, name)), path))));
+                pair.Value.Files.Any(name => PathComparer.Equals(Relative(facts.Destination, Path.Combine(pair.Value.Folder, name)), path))) ||
+             facts.RecordBefore.Lost.Any(pair =>
+                KeyOwner(pair.Key) == id &&
+                pair.Value.Stamps.Values.Any(stamp => stamp.Hash is { } hash
+                    ? hash == Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content)))
+                    : stamp.Size == Encoding.UTF8.GetByteCount(content) && !IsEdited(content)))));
     }
 
     /// <summary>

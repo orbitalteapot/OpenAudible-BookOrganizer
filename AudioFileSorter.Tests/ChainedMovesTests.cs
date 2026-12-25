@@ -252,6 +252,66 @@ public class ChainedMovesTests
         }
     }
 
+    /// <summary>
+    /// With covers and details turned off since, and an audio file in a format of before, the source has nothing to tell those files by.
+    /// The sort after the killed one is killed too, or canceled, before a last one carries on and the series is numbered anew again.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    [InlineData(false, 2)]
+    [InlineData(false, 5)]
+    public async Task What_the_source_has_nothing_of_still_goes_along_after_a_sort_was_killed(bool toAnotherDisk, int secondStep)
+    {
+        var off = Options with { CopyCovers = false, WriteDetails = false };
+        string[] names = ["one", "two", "three"];
+        var step = 1;
+        for (var wasKilled = true; wasKilled; step++)
+        {
+            using var workspace = new TempWorkspace();
+            File.WriteAllText(Path.Combine(workspace.Source, "two.mp3"), "two, older format");
+            var first = Numbered(workspace, 1);
+            (first[1].M4B, first[1].MP3) = (null, "Yes");
+            File.Delete(Path.Combine(workspace.Source, "two.m4b"));
+            await SortAsync(workspace, first);
+            File.Delete(Path.Combine(workspace.Source, "two.mp3"));
+            await SortAsync(workspace, Numbered(workspace, 1));
+
+            var kill = new Kill(step, toAnotherDisk);
+            await kill.SortAsync(workspace, Numbered(workspace, 2), off);
+            wasKilled = kill.Happened;
+            if (secondStep > 0)
+            {
+                await new Kill(secondStep).SortAsync(workspace, Numbered(workspace, 2), off);
+            }
+
+            await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, Numbered(workspace, 2), off);
+            AssertAllInPlace(2);
+            var summary = await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, Numbered(workspace, 3), off);
+            Assert.Empty(summary.Problems);
+            AssertAllInPlace(3);
+
+            void AssertAllInPlace(int from)
+            {
+                var contents = Contents(workspace);
+                Assert.Equal(13, contents.Count);
+                Assert.Equal("two, older format", contents[$"An Author/Saga/Book {from + 1}/Foo.mp3"]);
+                foreach (var (name, number) in names.Select((name, index) => (name, from + index)))
+                {
+                    Assert.Equal($"{name}, old", contents[$"An Author/Saga/Book {number}/Foo.m4b"]);
+                    Assert.Equal($"{name}, old pdf", contents[$"An Author/Saga/Book {number}/Foo.pdf"]);
+                    Assert.Equal($"{name}, old cover", contents[$"An Author/Saga/Book {number}/Foo.jpg"]);
+                    Assert.Contains($"An Author/Saga/Book {number}/Foo.opf", contents.Keys);
+                }
+            }
+        }
+
+        Assert.True(step > 5);
+
+        OpenAudible[] Numbered(TempWorkspace workspace, int from) => names.Select((name, index) => Book(workspace, name, from + index)).ToArray();
+    }
+
     private static async Task KillAtEveryStepAsync(
         bool toAnotherDisk,
         Func<TempWorkspace, OpenAudible[]> first,

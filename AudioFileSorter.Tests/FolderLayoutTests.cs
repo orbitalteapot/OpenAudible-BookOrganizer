@@ -126,6 +126,36 @@ public class FolderLayoutTests
         Assert.Equal(original, workspace.DestinationFiles());
     }
 
+    /// <summary>The person's stays in the one folder, so the organizer's own has to stay in the other: the book then goes back to that.</summary>
+    [Fact]
+    public async Task Changing_the_layout_back_and_forth_copies_no_pdf_again_beside_one_a_person_changed()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a-book.m4b");
+        workspace.WriteSourceFile("a-book.pdf", "pdf");
+        var book = TempWorkspace.Book("Title", seriesName: "Saga", seriesSequence: "1", pdf: "a-book.pdf", asin: "one");
+        await Sort(FolderLayout.BookNumber);
+        workspace.WriteDestinationFile("An Author/Saga/Book 1/Title.pdf", "pdf with notes");
+
+        await Sort(FolderLayout.BookNumberTitle);
+        for (var round = 0; round < 3; round++)
+        {
+            Assert.Equal(SortCounts.Empty with { Moved = 1 }, (await Sort(FolderLayout.BookNumber)).Counts);
+            Assert.Equal(
+                ["An Author/Saga/Book 1 - Title/Title.pdf", "An Author/Saga/Book 1/Title.m4b", "An Author/Saga/Book 1/Title.pdf"], workspace.DestinationFiles());
+
+            Assert.Equal(SortCounts.Empty with { Moved = 1 }, (await Sort(FolderLayout.BookNumberTitle)).Counts);
+            Assert.Equal(
+                ["An Author/Saga/Book 1 - Title/Title.m4b", "An Author/Saga/Book 1 - Title/Title.pdf", "An Author/Saga/Book 1/Title.pdf"], workspace.DestinationFiles());
+            Assert.Equal(["Title.m4b", "Title.pdf"], Assert.Single(LibraryManifest.Load(workspace.Destination).Books).Value.Files.Order());
+        }
+
+        Assert.Equal("pdf with notes", File.ReadAllText(Path.Combine(workspace.Destination, "An Author/Saga/Book 1/Title.pdf")));
+
+        Task<SortSummary> Sort(FolderLayout layout) =>
+            new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, [book], new SortOptions { Layout = layout });
+    }
+
     [Fact]
     public async Task The_first_book_of_a_series_takes_the_folder_of_the_series_named_like_it_once_the_others_have_left()
     {
