@@ -326,6 +326,16 @@ public sealed class SortPlanner(SortOptions? options = null)
             var recordedId = book.Ids.FirstOrDefault(id => manifest.Get(id) is { } entry && !recordsTaken.Contains(id) && MayBeRecordedAs(book, id, entry));
             if (recordedId is not null)
             {
+                // Under its own id from now on, no longer the file name it was known by before it had one: that finds it only until its
+                // next download. Not while more is on record under the name, as of a folder it left something in.
+                if (recordedId.StartsWith(FileIdPrefix, StringComparison.Ordinal) && !book.Ids[0].StartsWith(FileIdPrefix, StringComparison.Ordinal) &&
+                    manifest.Get(book.Ids[0]) is null && !manifest.LeftBehindBy(recordedId).Any())
+                {
+                    manifest.Rename(recordedId, book.Ids[0]);
+                    recordedId = book.Ids[0];
+                    _folderOwners[manifest.Get(recordedId)!.Folder] = recordedId;
+                }
+
                 recordsTaken.Add(recordedId);
                 book.Id = recordedId;
                 book.Record = WithoutSources(manifest.Get(recordedId)!);

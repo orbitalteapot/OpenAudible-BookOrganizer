@@ -2377,6 +2377,33 @@ public class FileSorterTests
     }
 
     [Theory]
+    [InlineData("Foo", "An Author/Foo/Foo.m4b", 1, 0)]
+    [InlineData("Foo: The Novel", "An Author/Foo The Novel/Foo The Novel.m4b", 0, 1)]
+    public async Task A_book_that_got_its_asin_later_is_updated_by_its_next_download(string title, string expected, int upToDate, int moved)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("foo.m4b", "audio");
+        await Sort(workspace, TempWorkspace.Book(title: "Foo", filename: "foo", asin: null));
+        var book = TempWorkspace.Book(title: title, filename: "foo", asin: "UK");
+
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [book]);
+        var summary = await Sort(workspace, book);
+        var record = File.ReadAllText(Path.Combine(workspace.Destination, LibraryManifest.FileName));
+        var again = await Sort(workspace, book);
+        Assert.Equal(record, File.ReadAllText(Path.Combine(workspace.Destination, LibraryManifest.FileName)));
+        workspace.WriteSourceFile("foo.m4b", "audio, downloaded again");
+        var updated = await Sort(workspace, book);
+
+        Assert.Equal(SortCounts.Empty with { UpToDate = upToDate, Moved = moved }, summary.Counts);
+        Assert.Equal(summary.Counts, preview.Counts);
+        Assert.Equal(SortCounts.Empty with { UpToDate = 1 }, again.Counts);
+        Assert.Equal(SortCounts.Empty with { Updated = 1 }, updated.Counts);
+        Assert.Empty(updated.Problems);
+        Assert.Equal([expected], workspace.DestinationFiles());
+        Assert.Equal("uk", Assert.Single(LibraryManifest.Load(workspace.Destination).Books).Key);
+    }
+
+    [Theory]
     [InlineData("UK", "Foo", "An Author/Foo/Foo.m4b", 1, 0)]
     [InlineData("UK", "Foo: The Novel", "An Author/Foo The Novel/Foo The Novel.m4b", 0, 1)]
     [InlineData(null, "Foo", "An Author/Foo/Foo.m4b", 1, 0)]
