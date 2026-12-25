@@ -160,7 +160,7 @@ export default function LibraryBrowser({ books, inSource, settings, searchRef })
   const common = { inSource, onOpen: handleOpen, resetKey: filterKey, handleRef: viewRef };
 
   return (
-    <div ref={ref} className="flex min-h-0 flex-1 flex-col gap-3">
+    <div ref={ref} className="flex flex-[1_0_auto] flex-col gap-3">
       <LibraryToolbar
         width={width}
         searchRef={searchRef}
@@ -204,12 +204,27 @@ export default function LibraryBrowser({ books, inSource, settings, searchRef })
         >
           <Button onClick={handleClear}>{countActive(filters) > 0 ? 'Clear search and filters' : 'Clear search'}</Button>
         </EmptyState>
-      ) : isSeries ? (
-        <SeriesShelves shelves={shelves} {...common} />
-      ) : view === 'list' ? (
-        <LibraryTable books={rows} sortField={sort.field} sortDir={sort.dir} onSort={handleHeader} {...common} />
       ) : (
-        <CoverGrid books={rows} {...common} />
+        // As tall as the page has room for, but never so short that no book shows: then the page scrolls too.
+        // At most half the window, or a phone on its side would have no strip left to scroll the page by.
+        // The view is placed inside it, so that all its books do not count as the height it needs.
+        // A finger that starts on the books scrolls them and not the page, so the page follows to show them all.
+        <div
+          className="relative min-h-[min(16rem,50vh)] flex-1"
+          onScrollCapture={(event) => {
+            if (event.target.scrollTop > 0) event.currentTarget.scrollIntoView?.({ block: 'nearest' });
+          }}
+        >
+          <div className="absolute inset-0 flex flex-col">
+            {isSeries ? (
+              <SeriesShelves shelves={shelves} {...common} />
+            ) : view === 'list' ? (
+              <LibraryTable books={rows} sortField={sort.field} sortDir={sort.dir} onSort={handleHeader} {...common} />
+            ) : (
+              <CoverGrid books={rows} {...common} />
+            )}
+          </div>
+        </div>
       )}
 
       <BookDrawer

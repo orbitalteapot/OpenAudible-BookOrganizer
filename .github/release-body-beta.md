@@ -7,6 +7,15 @@ version are at the end of this page.
 Press **Preview** on the Sort page before you sort with a test version. It shows what a sort would do and changes nothing.
 If something is wrong, please [open an issue](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/issues) and say which version you used.
 
+## Coming from version 3
+
+- **Desktop app on Windows:** install this version over version 3. Do not uninstall version 3 first: its uninstaller
+  deletes your settings.
+- **Desktop app on Linux:** quit version 3 first, with **Quit** in its title bar or its tray icon. While it runs, opening
+  the new one only brings the old one back.
+- **Docker:** the [Docker guide](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/main/docs/docker.md#upgrade-from-3x) has the steps.
+- **Your library:** the first sort, also an automatic one, [may move a few books](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/main/docs/how-it-works.md#libraries-sorted-by-version-3).
+
 ## Download
 
 In the names below, `<version>` stands for the version at the top of this page.
@@ -74,6 +83,15 @@ check it for you. The [install guide](https://github.com/orbitalteapot/OpenAudib
 
 Your settings and your library stay where they are. Install the [latest release](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest) over this version, or set
 the Docker tag back to `latest`. With an install script, use the command above with the number of the latest release:
-without a number, it keeps the test version when that is the newer one. A layout you chose in the test version may be one an older version does not know.
+without a number, it keeps the test version when that is the newer one.
+A layout you chose in the test version may be one an older version does not know.
+
+If the latest release is still version 3, that is only a desktop app and a Docker image. It has no install script, no server
+without Docker and no desktop `.rpm`. Uninstall those of this version [the usual way](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/main/docs/install.md#uninstall), and what the script installed on macOS or
+Linux with:
+
+```sh
+curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/download/<version>/install.sh | sh -s -- --uninstall
+```
 
 The guides are in the [README](https://github.com/orbitalteapot/OpenAudible-BookOrganizer#guides).

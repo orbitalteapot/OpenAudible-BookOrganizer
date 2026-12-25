@@ -25,7 +25,10 @@ public sealed class TestBackend : IDisposable
         History = new RunHistory(config, NullLogger<RunHistory>.Instance);
         Webhook = new WebhookNotifier(config, new StubHttpClients(WebhookCalls), Time, NullLogger<WebhookNotifier>.Instance);
         Journal = new RunJournal(History, Webhook);
-        Sort = new SortService(Settings, Library, Scanner, Preview, Journal, Time, Lifetime, NullLogger<SortService>.Instance);
+        Sort = new SortService(Settings, Library, Scanner, Preview, Journal, Time, Lifetime, NullLogger<SortService>.Instance)
+        {
+            Sorter = new FileSorter { NewFiles = manifest => new HookedFiles(manifest) { OnCopy = file => OnCopy?.Invoke(file) } }
+        };
     }
 
     public TimeProvider Time { get; }
@@ -39,6 +42,17 @@ public sealed class TestBackend : IDisposable
     public WebhookNotifier Webhook { get; }
     public RunJournal Journal { get; }
     public SortService Sort { get; }
+
+    /// <summary>Called with the destination before anything is copied to it.</summary>
+    private Action<string>? OnCopy { get; set; }
+
+    /// <summary>Has the next sort wait with the first book it copies, until told to go on.</summary>
+    public HeldUpCopy HoldUpCopying()
+    {
+        var copy = new HeldUpCopy();
+        OnCopy = _ => copy.Wait();
+        return copy;
+    }
 
     /// <summary>A backend whose three paths are fixed, as a container's would be.</summary>
     public static TestBackend LockedTo(
@@ -89,6 +103,25 @@ public sealed class TestBackend : IDisposable
             await Task.Delay(10);
         }
     }
+}
+
+/// <summary>A copy that is under way until told to go on, or until the test that asked for it has ended.</summary>
+public sealed class HeldUpCopy : IDisposable
+{
+    private readonly TaskCompletionSource _goOn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool _isUnderWay;
+
+    public bool IsUnderWay => _isUnderWay;
+
+    public void Wait()
+    {
+        _isUnderWay = true;
+        _goOn.Task.Wait();
+    }
+
+    public void GoOn() => _goOn.TrySetResult();
+
+    public void Dispose() => GoOn();
 }
 
 /// <summary>A clock that only moves when told, and that can be set, as a computer's can: that says nothing about how long anything took.</summary>

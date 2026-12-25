@@ -160,7 +160,7 @@ export default function ProgressCard({ status, cancel, focusRequested = false, o
             {/* Reported as each book finishes, so that is what it is: with Gentle, the book being
                 copied now can take minutes, and naming the finished one as current misled. */}
             <p className="text-xs text-fg-subtle">Last finished</p>
-            <p className="truncate text-fg-muted" title={status.currentTitle}>
+            <p className="one-line text-fg-muted" title={status.currentTitle}>
               {status.currentTitle}
             </p>
           </div>

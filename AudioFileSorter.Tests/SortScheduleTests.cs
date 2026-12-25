@@ -557,6 +557,70 @@ public class SortScheduleTests
         Assert.Contains("Set PUID and PGID", response.PathMessages.Source);
     }
 
+    /// <summary>A drive that is not mounted leaves an empty folder in its place, in which no book is found.</summary>
+    [Theory]
+    [InlineData("interval")]
+    [InlineData("daily")]
+    [InlineData("weekly")]
+    public async Task An_automatic_run_that_finds_an_empty_source_has_failed_and_is_tried_again(string mode)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("book.m4b", "audio");
+        var time = new FakeTimeProvider(Now);
+        time.SetLocalTimeZone(TimeZoneInfo.Utc);
+        using var backend = new TestBackend(new ServerConfig(), time);
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch
+        {
+            CsvPath = workspace.WriteCsv("A Book,An Author,book"),
+            SourcePath = workspace.Source,
+            DestinationPath = workspace.Destination,
+            Schedule = new SchedulePatch(mode, 60, "13:00", "sunday")
+        }, out var error), error?.Message);
+        var elsewhere = workspace.Source + "-unmounted";
+        Directory.Move(workspace.Source, elsewhere);
+        Directory.CreateDirectory(workspace.Source);
+
+        time.Advance(TimeSpan.FromMinutes(60));
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastAttemptUtc is not null, "the regular run");
+        var status = scheduler.GetStatus();
+        Assert.Equal($"The source folder {workspace.Source} is empty. Is the drive connected?", status.LastRun!.Error);
+        Assert.True(status.Retrying);
+        Assert.Null(backend.Settings.Schedule.LastSuccessUtc);
+        Assert.Equal(Now.AddMinutes(75), status.NextRunUtc);
+
+        Directory.Delete(workspace.Source);
+        Directory.Move(elsewhere, workspace.Source);
+        time.Advance(TimeSpan.FromMinutes(14));
+        await AdvanceUntil(time, () => backend.Settings.Schedule.LastRun is { Error: null }, "the retry");
+        Assert.Equal(1, backend.Settings.Schedule.LastRun!.Counts.New);
+        await scheduler.StopAsync(CancellationToken.None);
+    }
+
+    /// <summary>The export can name each book's file in full, and then the source folder does not matter.</summary>
+    [Fact]
+    public async Task An_automatic_run_with_an_empty_source_that_finds_its_books_elsewhere_is_done()
+    {
+        using var workspace = new TempWorkspace();
+        var other = Directory.CreateDirectory(Path.Combine(workspace.Root, "other")).FullName;
+        File.WriteAllText(Path.Combine(other, "dune.m4b"), "audio");
+        var export = Path.Combine(workspace.Root, "export.csv");
+        File.WriteAllText(export, $"Title,Author,File name,File Paths\nDune,Herbert,dune,{Path.Combine(other, "dune.m4b")}\n");
+        using var backend = new TestBackend(new ServerConfig
+        {
+            CsvPath = export, SourcePath = workspace.Source, DestinationPath = workspace.Destination
+        });
+
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.True(backend.Sort.TryStartSort(RunTrigger.Scheduled, SortOptions.Default, out var run));
+            var result = await run;
+            Assert.Null(result.Error);
+            Assert.Equal(0, result.Counts.NotFound);
+        }
+    }
+
     [Fact]
     public async Task An_automatic_run_sorts_into_a_destination_chosen_since_the_last_one_was_marked()
     {
@@ -713,13 +777,16 @@ public class SortScheduleTests
     {
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(Now);
-        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(20), 1440, time: time);
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(2), 1440, time: time);
         MakeOverdue(backend);
+        using var copy = backend.HoldUpCopying();
         Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var manual));
         using var scheduler = backend.CreateScheduler();
 
         // Due at once, the scheduler finds the manual sort running and waits for it.
         await scheduler.StartAsync(CancellationToken.None);
+        await WaitForSlotToJoin(backend);
+        copy.GoOn();
         await manual;
         await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastRun is not null, "the slot to be recorded");
         await scheduler.StopAsync(CancellationToken.None);

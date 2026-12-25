@@ -72,7 +72,7 @@ const Spine = memo(function Spine({ book, position, width, withAuthor, missing, 
           >
             {title}
           </span>
-          {withAuthor && width >= 46 && <span className="truncate text-2xs text-cloth-fg/80">{book.author}</span>}
+          {withAuthor && width >= 46 && <span className="one-line text-2xs text-cloth-fg/80">{book.author}</span>}
         </Downwards>
       </span>
       <span
@@ -133,7 +133,7 @@ function ShelfHeading({ shelf }) {
 
   return (
     <div className="flex flex-col justify-end pb-2" style={{ height: HEADING_HEIGHT }}>
-      <h2 className="title truncate text-lg" title={shelf.name}>
+      <h2 className="title one-line text-lg" title={shelf.name}>
         {shelf.name}
       </h2>
       <p className="tabular truncate text-xs text-fg-muted">

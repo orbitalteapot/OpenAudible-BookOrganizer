@@ -84,10 +84,12 @@ public class SortServiceTests
     public async Task A_second_start_joins_the_run_already_going()
     {
         using var workspace = new TempWorkspace();
-        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(200));
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(2));
+        using var copy = backend.HoldUpCopying();
 
-        Assert.True(backend.Sort.TryStartSort(RunTrigger.Scheduled, new SortOptions { MaxParallelism = 1 }, out var first));
+        Assert.True(backend.Sort.TryStartSort(RunTrigger.Scheduled, SortOptions.Default, out var first));
         var startedAgain = backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var joined);
+        copy.GoOn();
 
         Assert.False(startedAgain);
         Assert.Same(first, joined);
@@ -98,7 +100,8 @@ public class SortServiceTests
     public async Task Parallel_start_attempts_only_ever_start_one_run()
     {
         using var workspace = new TempWorkspace();
-        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(40, 200_000));
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(2));
+        using var copy = backend.HoldUpCopying();
 
         var started = 0;
         var runs = new List<Task>();
@@ -115,6 +118,7 @@ public class SortServiceTests
             }
         });
 
+        copy.GoOn();
         await Task.WhenAll(runs);
         Assert.Equal(1, started);
     }
@@ -266,15 +270,17 @@ public class SortServiceTests
     public async Task ReadAsync_is_allowed_while_a_sort_runs_and_the_run_keeps_its_own_list()
     {
         using var workspace = new TempWorkspace();
-        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(100));
+        using var backend = TestBackend.LockedTo(workspace, workspace.WriteLargeLibrary(2));
+        using var copy = backend.HoldUpCopying();
 
-        Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, new SortOptions { MaxParallelism = 1 }, out var run));
-        await TestBackend.WaitUntil(() => backend.Sort.GetStatus().CurrentBook > 0, "the first book");
+        Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out var run));
+        await TestBackend.WaitUntil(() => copy.IsUnderWay, "the first book");
 
         var parsed = await backend.Library.ReadAsync();
+        copy.GoOn();
 
-        Assert.Equal(100, parsed.Library.Books.Count);
-        Assert.Equal(100, (await run).TotalBooks);
+        Assert.Equal(2, parsed.Library.Books.Count);
+        Assert.Equal(2, (await run).TotalBooks);
     }
 
     [Fact]

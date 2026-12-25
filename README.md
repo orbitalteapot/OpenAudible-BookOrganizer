@@ -90,8 +90,9 @@ This asks for your folders, writes a `docker-compose.yml`, starts the container 
 curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest/download/install.sh | sh -s -- --docker
 ```
 
-To do it by hand, start from [docker-compose.yml](docker-compose.yml): change the two folders, set `PUID` and `PGID` to
-your own numbers, which the command `id` shows, and put your export in `data` as `books.csv`. Then run
+To do it by hand, start from [docker-compose.yml](docker-compose.yml): change the three `/path/to/...` folders, set `PUID`
+and `PGID` to your own numbers, which the command `id` shows, and put your export in `data` as `books.csv`. If you have no
+folder `art` beside OpenAudible's `books`, take its entry out, or the container does not start. Then run
 `docker compose up -d` and open <http://localhost:5123>. The image is
 `ghcr.io/orbitalteapot/openaudible-bookorganizer`, with no hyphen between "book" and "organizer". The
 [Docker guide](docs/docker.md) covers every setting, and libraries on a USB disk or a network share.

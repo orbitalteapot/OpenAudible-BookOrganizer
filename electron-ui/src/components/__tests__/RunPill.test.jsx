@@ -15,5 +15,7 @@ describe('RunPill', () => {
     render(<RunPill status={runningStatus({ trigger: 'scheduled', percentage: 42 })} onOpen={vi.fn()} />);
 
     expect(screen.getByRole('button', { name: 'Automatic sort running · 42%. Show progress' })).toBeTruthy();
+    // What the sidebar has room for.
+    expect(screen.getByText('Automatic sort · 42%')).toBeTruthy();
   });
 });

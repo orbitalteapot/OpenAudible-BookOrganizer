@@ -62,12 +62,12 @@ function TitleCell({ book, position, stacked, missing, tabStop, onOpen }) {
       <BookCover book={book} size={stacked ? 48 : 30} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
-          <span className="truncate font-medium text-fg">{bookTitle(book)}</span>
+          <span className="one-line font-medium text-fg">{bookTitle(book)}</span>
           {missing && <MissingIcon className="text-fg-subtle" />}
         </span>
         {stacked && (
           <>
-            <span className="block truncate text-xs text-fg-muted">{book.author}</span>
+            <span className="one-line block text-xs text-fg-muted">{book.author}</span>
             <SeriesLabel book={book} className="text-xs text-fg-subtle" />
           </>
         )}
@@ -92,7 +92,7 @@ const Row = memo(function Row({ book, columns, position, height, stacked, missin
             key={key}
             title={cellTitle(book, key, value)}
             className={
-              key === 'title' ? 'p-0' : `truncate px-4 text-fg-muted ${align === 'right' ? 'tabular text-right' : ''}`
+              key === 'title' ? 'p-0' : `px-4 text-fg-muted ${align === 'right' ? 'tabular truncate text-right' : 'one-line'}`
             }
             style={{ height }}
           >
@@ -179,7 +179,8 @@ export default function LibraryTable({ books, inSource, sortField, sortDir, onSo
       ref={containerRef}
       className={`mb-4 flex min-h-0 flex-1 flex-col overflow-hidden sm:mb-6 ${PANEL}`}
     >
-      <div ref={ref} {...listProps} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-offset-[-2px]">
+      {/* Positioned, so that the words for a screen reader in its rows scroll with them, not the page. */}
+      <div ref={ref} {...listProps} className="relative min-h-0 flex-1 overflow-y-auto focus-visible:outline-offset-[-2px]">
         <table
           aria-label="Audiobooks"
           aria-rowcount={books.length + 1}

@@ -12,7 +12,10 @@ export default function RunPill({ status, onOpen }) {
   const percentage = status.preparing ? 0 : Math.round(status.percentage || 0);
   const percent = status.preparing ? '…' : `${percentage}%`;
   const progress = status.preparing ? 'getting ready' : percent;
-  const text = status.trigger === 'scheduled' ? `Automatic sort running · ${progress}` : `Sorting… ${progress}`;
+  const automatic = status.trigger === 'scheduled';
+  const text = automatic ? `Automatic sort running · ${progress}` : `Sorting… ${progress}`;
+  // The sidebar has no room for all of an automatic sort's, which would lose its end: how far it is.
+  const shown = !automatic ? text : status.preparing ? 'Automatic sort…' : `Automatic sort · ${percent}`;
 
   return (
     <button
@@ -27,7 +30,7 @@ export default function RunPill({ status, onOpen }) {
       ].join(' ')}
     >
       <Loader2 size={14} className="shrink-0 animate-spin text-brass" aria-hidden="true" />
-      <span className="tabular hidden truncate lg:inline">{text}</span>
+      <span className="tabular hidden truncate lg:inline">{shown}</span>
       <span className="tabular lg:hidden">{percent}</span>
       <span
         className="absolute bottom-0 left-0 h-0.5 bg-brass transition-[width] duration-300 ease-out"

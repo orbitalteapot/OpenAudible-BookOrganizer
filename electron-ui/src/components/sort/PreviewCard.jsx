@@ -103,7 +103,7 @@ const Row = memo(function Row({ item, position, count, wide }) {
       {wide ? (
         <>
           {action}
-          <span className="truncate text-sm font-medium text-fg" title={note ? `${item.title}\n${note}` : item.title}>
+          <span className="one-line text-sm font-medium text-fg" title={note ? `${item.title}\n${note}` : item.title}>
             {item.title}
           </span>
           <span className="min-w-0 text-xs">
@@ -114,7 +114,7 @@ const Row = memo(function Row({ item, position, count, wide }) {
       ) : (
         <>
           <span className="flex items-center gap-3">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg" title={item.title}>
+            <span className="min-w-0 flex-1 one-line text-sm font-medium text-fg" title={item.title}>
               {item.title}
             </span>
             {size}

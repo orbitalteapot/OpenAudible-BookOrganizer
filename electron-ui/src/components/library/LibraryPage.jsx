@@ -181,8 +181,10 @@ function LibraryPage({
     );
   }
 
+  // It scrolls only where a window is too short for the list's least height under all of the rest: a phone
+  // with a notice, or on its side. The margins leave room for the focus outlines at the edges.
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="-mx-2 -mt-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pt-1">
       <div>
         <PageHeader
           title="Library"

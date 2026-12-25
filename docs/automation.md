@@ -138,7 +138,11 @@ wrong. Once the drive is back, they go on by themselves.
 If you emptied the folder on purpose, press **Start sorting** and confirm.
 
 When the source folder is missing, does not answer for five minutes, or suddenly holds nothing at all, **When new books
-arrive** waits too, and the page says so.
+arrive** waits too, and the page says so. If the folder was already empty when you made that choice, the organizer cannot
+tell a new folder from an unplugged drive: every book that appears in it then counts as new.
+
+An automatic sort **on a schedule** that finds the source folder missing or empty has failed, and is tried again after 15
+minutes.
 
 ## Fix the schedule with SORT_SCHEDULE
 

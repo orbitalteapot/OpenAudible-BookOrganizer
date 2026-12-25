@@ -42,6 +42,8 @@ export default function useItemFocus({ count, first, last, move, reveal, handleR
       const item = list.querySelector(`[data-item="${wanted.current}"]`);
       wanted.current = null;
       item?.focus({ preventScroll: true });
+      // The list has scrolled to it; the page around the list may have to as well.
+      item?.scrollIntoView?.({ block: 'nearest' });
     } else if (holdsFocus.current && document.activeElement === document.body) {
       // Scrolled off and gone, with focus on it. The list takes it, so the arrow keys go on from here.
       list.focus({ preventScroll: true });

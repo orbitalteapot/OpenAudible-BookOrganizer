@@ -58,9 +58,39 @@ export function compareBooks(field, dir) {
   };
 }
 
+const UNMARKED = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ð: 'd', þ: 'th', ı: 'i' };
+
+/**
+ * Text as it is compared in a search: without case, accents or curled quotes, so that "nesbo" finds Nesbø
+ * and an iPhone, which types ’ for ', finds "Ender's Game". Only the marks on Latin, Greek and Cyrillic
+ * letters go: in other scripts, such as Hindi, they are vowels.
+ */
+export function searchable(text) {
+  return text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu, '$1')
+    .normalize('NFC')
+    .replace(/[ßæœøłđðþı]/g, (letter) => UNMARKED[letter])
+    .replace(/[‘’‛ʼʻ′`´]/g, "'")
+    .replace(/[“”„‟″]/g, '"');
+}
+
+// Worked out once for each book, not on every pause in typing.
+const searchTexts = new WeakMap();
+
+function searchText(book) {
+  let texts = searchTexts.get(book);
+  if (!texts) {
+    texts = SEARCH_FIELDS.filter((field) => book[field]).map((field) => searchable(book[field]));
+    searchTexts.set(book, texts);
+  }
+  return texts;
+}
+
 export function filterBooks(books, query) {
-  const needle = query.trim().toLowerCase();
+  const needle = searchable(query).trim();
   if (!needle) return books;
 
-  return books.filter((book) => SEARCH_FIELDS.some((field) => book[field]?.toLowerCase().includes(needle)));
+  return books.filter((book) => searchText(book).some((text) => text.includes(needle)));
 }

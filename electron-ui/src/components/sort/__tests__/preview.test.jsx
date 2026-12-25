@@ -232,6 +232,20 @@ describe('the folder layout', () => {
     expect(example('Author and title')).toBe('For example Dennis E. Taylor / We Are Legion / We Are Legion.m4b');
   });
 
+  it('names the book as each layout does when another has the same short title', async () => {
+    const thrawn = {
+      asin: '1', title: 'Star Wars: Thrawn', shortTitle: 'Star Wars', author: 'Timothy Zahn', seriesName: 'Thrawn', seriesSequence: '1',
+    };
+    await openSortPage({ library: libraryResponse([thrawn, { ...thrawn, asin: '2', title: 'Star Wars: Treason', seriesSequence: '3' }]) });
+
+    const example = (name) =>
+      document.getElementById(within(layouts()).getByRole('radio', { name }).getAttribute('aria-describedby')).textContent;
+    await waitFor(() => expect(example('Book number')).toBe('For example Timothy Zahn / Thrawn / Book 1 / Star Wars.m4b'));
+    expect(example('Number and title')).toBe('For example Timothy Zahn / Thrawn / Book 1 - Star Wars / Star Wars.m4b');
+    expect(example('Series and title')).toBe('For example Timothy Zahn / Thrawn / Star Wars Thrawn / Star Wars Thrawn.m4b');
+    expect(example('Author and title')).toBe('For example Timothy Zahn / Star Wars Thrawn / Star Wars Thrawn.m4b');
+  });
+
   it('says that changing it moves the books already sorted, until it is changed back', async () => {
     await openSortPage();
     saves();

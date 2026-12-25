@@ -307,6 +307,16 @@
 }
 
 @layer components {
+  /*
+   * One line of a book's own words, cut off at its end. In Arabic or Hebrew that is the left: plain
+   * `truncate` cut such a title from its start, as the page itself reads from left to right.
+   */
+  .one-line {
+    @apply truncate;
+    text-align: left;
+    unicode-bidi: plaintext;
+  }
+
   .titlebar-drag {
     -webkit-app-region: drag;
   }

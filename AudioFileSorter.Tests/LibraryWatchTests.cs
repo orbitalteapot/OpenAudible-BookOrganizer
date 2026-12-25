@@ -262,6 +262,36 @@ public class LibraryWatchTests
         Assert.Null(library.Due);
     }
 
+    /// <summary>
+    /// Whether that is a new folder or the place of a drive cannot be told, so it says so, and whatever
+    /// comes is sorted: the first download must not be passed over.
+    /// </summary>
+    [Fact]
+    public async Task Watching_from_an_empty_source_says_so_and_takes_what_comes_for_new()
+    {
+        using var library = new WatchedLibrary();
+        var elsewhere = library.Workspace.Source + "-unplugged";
+        Directory.Move(library.Workspace.Source, elsewhere);
+        Directory.CreateDirectory(library.Workspace.Source);
+        library.StartWatchingAnew();
+
+        await library.Look(minutes: 3);
+        Assert.Equal(WatchState.Waiting, library.Status.State);
+        Assert.Equal($"The source folder {library.Workspace.Source} is empty. Is the drive connected?", library.Status.Message);
+        Assert.Null(library.Due);
+
+        library.Workspace.WriteSourceFile("notes.txt");
+        await library.Look();
+        Assert.Null(library.Status.Message);
+
+        Directory.Delete(library.Workspace.Source, recursive: true);
+        Directory.Move(elsewhere, library.Workspace.Source);
+        await library.Look();
+        Assert.Equal(WatchState.Settling, library.Status.State);
+        Assert.Null(library.Status.Message);
+        Assert.NotNull(library.Due);
+    }
+
     /// <summary>A sort would find none of the books, and count the new one as seen to.</summary>
     [Fact]
     public async Task A_new_book_waits_while_the_source_may_not_be_opened()
@@ -335,18 +365,16 @@ public class LibraryWatchTests
     {
         using var library = new WatchedLibrary();
         await library.Look();
-        for (var i = 0; i < 300; i++)
-        {
-            library.Workspace.WriteSourceFile($"extra-{i}.m4b", new string('x', 100_000));
-        }
-
+        library.Workspace.WriteSourceFile("extra.m4b");
         await library.Look();
         Assert.NotNull(library.Due);
 
         // A person did not wait for it. What was there when their sort began is taken care of.
+        using var copy = library.Backend.HoldUpCopying();
         Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
-        await TestBackend.WaitUntil(() => library.Backend.Sort.GetStatus().CurrentBook > 0, "the sort to be under way");
+        await TestBackend.WaitUntil(() => copy.IsUnderWay, "the sort to be under way");
         library.Workspace.WriteSourceFile("late.m4b");
+        copy.GoOn();
         Assert.Null((await run).Error);
 
         await library.Look();
@@ -942,21 +970,16 @@ public class LibraryWatchTests
     public async Task Books_that_arrive_after_choosing_this_during_a_scheduled_sort_are_new_when_it_ends()
     {
         using var library = new WatchedLibrary();
-        for (var i = 0; i < 400; i++)
-        {
-            library.AddBook($"Extra {i}", $"extra-{i}", new string('x', 300_000));
-        }
-
-        Assert.True(library.Backend.Settings.TryUpdate(
-            new AppSettingsPatch { Schedule = new SchedulePatch("interval", 15), CopySpeed = "gentle" }, out _));
+        using var copy = library.Backend.HoldUpCopying();
+        Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch("interval", 15) }, out _));
         using var scheduler = library.Backend.CreateScheduler();
         await scheduler.StartAsync(CancellationToken.None);
-        await AdvanceUntil(library.Time, () => library.Backend.Sort.GetStatus().CurrentBook > 0, "the scheduled sort");
+        await AdvanceUntil(library.Time, () => copy.IsUnderWay, "the scheduled sort");
 
         Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch("changes") }, out _));
-        await TestBackend.WaitUntil(() => library.Backend.Settings.Schedule.Baseline is not null || !library.Backend.Sort.IsSorting, "the first look");
-        Assert.True(library.Backend.Sort.IsSorting);
+        await TestBackend.WaitUntil(() => library.Backend.Settings.Schedule.Baseline is not null, "the first look");
         library.AddBook("Late", "late");
+        copy.GoOn();
 
         await TestBackend.WaitUntil(() => !library.Backend.Sort.IsSorting, "the sort to end");
         Assert.Empty(library.Backend.History.Runs[0].Problems);
@@ -971,19 +994,15 @@ public class LibraryWatchTests
     {
         using var library = new WatchedLibrary();
         await library.Look();
-        for (var i = 0; i < 300; i++)
-        {
-            library.AddBook($"Extra {i}", $"extra-{i}", new string('x', 300_000));
-        }
-
+        using var copy = library.Backend.HoldUpCopying();
         var other = Directory.CreateDirectory(Path.Combine(library.Workspace.Root, "other")).FullName;
         File.WriteAllText(Path.Combine(other, "the-hobbit.m4b"), "audio");
-        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default with { MaxParallelism = 1 }, out var run));
-        await TestBackend.WaitUntil(() => library.Backend.Sort.GetStatus().CurrentBook > 0, "the sort to be under way");
+        Assert.True(library.Backend.Sort.TryStartSort(RunTrigger.Manual, Model.SortOptions.Default, out var run));
+        await TestBackend.WaitUntil(() => copy.IsUnderWay, "the sort to be under way");
         Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { SourcePath = other }, out _));
         await library.Look();
-        Assert.False(run.IsCompleted);
         File.WriteAllText(Path.Combine(other, "dune.m4b"), "audio");
+        copy.GoOn();
         await run;
 
         await library.Look();
@@ -1297,6 +1316,7 @@ public class LibraryWatchTests
 
         private LibraryWatch NewWatch() => new(Backend.Settings, Backend.Scanner, Time, NullLogger<LibraryWatch>.Instance);
     }
+
     /// <summary>A scanner whose looks take their time: what they find is what was there when they began.</summary>
     private sealed class SlowScanner(ServerConfig config, WatchedLibrary library) : LibraryScanner(config)
     {

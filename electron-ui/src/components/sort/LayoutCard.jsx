@@ -16,24 +16,33 @@ const LONGEST_EXAMPLE_NAME = 24;
 
 /**
  * A book from the library to show the layouts with: one in a numbered series, since only those differ
- * between all four, and with names short enough to be read whole in the small trees.
+ * between all four, and with names short enough to be read whole in the small trees. It is named for each
+ * layout, by its value, as which books share a folder, and so need their full titles, differs with the layout.
  */
 function pickExample(books) {
+  const named = nameTogether(books, 'seriesTitle');
+  // Only a book by the same author can make a difference, and naming a large library four times takes a while.
+  const inEach = (index) => {
+    const isAuthors = ({ author }) => author === named[index].author;
+    const position = named.slice(0, index).filter(isAuthors).length;
+    const authors = books.filter((_, other) => isAuthors(named[other]));
+    return Object.fromEntries(FOLDER_LAYOUTS.map(({ value }) => [value, nameTogether(authors, value)[position]]));
+  };
   let best = null;
   let bestLength = Infinity;
 
-  for (const book of books) {
+  for (const [index, book] of named.entries()) {
     if (!seriesNumber(book.seriesSequence)) continue;
     const folders = bookFolders(book, 'seriesTitle');
     if (folders.length < 3) continue;
     const length = Math.max(...folders.map(({ name }) => name.length));
-    if (length <= LONGEST_EXAMPLE_NAME) return book;
+    if (length <= LONGEST_EXAMPLE_NAME) return inEach(index);
     if (length < bestLength) {
-      best = book;
+      best = index;
       bestLength = length;
     }
   }
-  return best ?? EXAMPLE_BOOK;
+  return best === null ? Object.fromEntries(FOLDER_LAYOUTS.map(({ value }) => [value, EXAMPLE_BOOK])) : inEach(best);
 }
 
 /** The example's folders, one inside the other, with the file at the end. */
@@ -66,7 +75,6 @@ function LayoutChoices({ value, example, disabled, describedBy, onChange }) {
   const buttonRefs = useRef([]);
   const id = useId();
   const current = Math.max(0, FOLDER_LAYOUTS.findIndex((layout) => layout.value === value));
-  const file = `${bookFileStem(example)}.m4b`;
 
   const choose = (index) => {
     const layout = FOLDER_LAYOUTS[index].value;
@@ -102,7 +110,8 @@ function LayoutChoices({ value, example, disabled, describedBy, onChange }) {
     >
       {FOLDER_LAYOUTS.map((layout, index) => {
         const selected = index === current;
-        const folders = bookFolders(example, layout.value);
+        const folders = bookFolders(example[layout.value], layout.value);
+        const file = `${bookFileStem(example[layout.value])}.m4b`;
         const exampleId = `${id}-${layout.value}`;
 
         return (
@@ -149,7 +158,7 @@ function LayoutChoices({ value, example, disabled, describedBy, onChange }) {
  * being made.
  */
 export default function LayoutCard({ settings, update, saving, error, runActive, runStarted, books, previewed, previewing, onPreview }) {
-  const example = useMemo(() => pickExample(nameTogether(books)), [books]);
+  const example = useMemo(() => pickExample(books), [books]);
   const hintId = useId();
   const layout = settings.folderLayout;
 

@@ -336,7 +336,7 @@ export function summariseSchedule(chosen, status, run, now = new Date()) {
       return say('settling', 'New files found. Sorting when they have finished downloading.', watch.message ?? null);
     }
     const checked = watch?.lastCheckedUtc ? ` Checked ${formatChecked(watch.lastCheckedUtc, now)}.` : '';
-    return say('waiting', `Waiting for new books.${checked}`);
+    return say('waiting', `Waiting for new books.${checked}`, watch?.message ?? null);
   }
   if (!when) return say('next', `${describeSchedule(chosen)}.`);
   if (isDue) return say('next', 'The next sort is due and starts in a moment.');

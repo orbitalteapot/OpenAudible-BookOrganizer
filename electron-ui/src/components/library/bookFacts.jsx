@@ -33,7 +33,7 @@ export function SeriesLabel({ book, className = '' }) {
   if (!book.seriesName) return null;
   return (
     <span className={`flex min-w-0 gap-1 ${className}`}>
-      <span className="truncate">{book.seriesName}</span>
+      <span className="one-line">{book.seriesName}</span>
       {book.seriesSequence && (
         <span className="tabular max-w-[50%] shrink-0 truncate font-medium text-brass">#{book.seriesSequence}</span>
       )}

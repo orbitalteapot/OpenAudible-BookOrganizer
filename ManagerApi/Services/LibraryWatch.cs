@@ -1,3 +1,5 @@
+using AudioFileSorter;
+
 namespace ManagerApi.Services;
 
 public enum WatchState
@@ -203,7 +205,7 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
         // would seem to be gone now, and to be new again once it is back.
         if (found.HasEmptySourceSince(next))
         {
-            _last = Unavailable(armedAt, $"The source folder {found.SourcePath} is empty. Is the drive connected?");
+            _last = Unavailable(armedAt, IsEmptyMessage(found));
             return;
         }
 
@@ -229,7 +231,10 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
         var emptySince = found.EmptyFiles.Distinct().ToDictionary(file => file, file => last?.EmptySince?.GetValueOrDefault(file, timestamp) ?? timestamp);
         if (!hasNews)
         {
-            _last = new Observation(armedAt, new WatchStatus(WatchState.Waiting, now, null, null), EmptySince: emptySince);
+            // Watching began like this, so it may be a new folder as well as the place of a drive. Whatever comes
+            // is taken for new either way: the first download must not be passed over.
+            var message = found.Files.Length == 0 && SortPathValidator.IsEmptyFolder(found.SourcePath) ? IsEmptyMessage(found) : null;
+            _last = new Observation(armedAt, new WatchStatus(WatchState.Waiting, now, null, message), EmptySince: emptySince);
             return;
         }
 
@@ -260,6 +265,9 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
 
         TimeSpan UpToThisLook(long since) => since < started ? time.GetElapsedTime(since, started) : TimeSpan.Zero;
     }
+
+    private static string IsEmptyMessage(LibraryFingerprint found) =>
+        $"The source folder {found.SourcePath} is empty. Is the drive connected?";
 
     /// <summary>
     /// Nothing could be found. Once it can, a change is given its time again: a drive that was pulled out in the

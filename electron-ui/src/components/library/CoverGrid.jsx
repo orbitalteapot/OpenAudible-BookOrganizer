@@ -32,7 +32,7 @@ const Cover = memo(function Cover({ book, position, count, missing, name, tabSto
         <span className="mt-2 block" title={bookTitle(book)}>
           <span className="line-clamp-2 break-words text-sm font-medium text-fg">{bookTitle(book)}</span>
           <span className="flex items-center gap-1 text-xs text-fg-muted">
-            <span className="truncate">{book.author}</span>
+            <span className="one-line">{book.author}</span>
             {missing && <MissingIcon label={false} className="ml-auto text-fg-subtle" />}
           </span>
           <SeriesLabel book={book} className="text-xs text-fg-subtle" />

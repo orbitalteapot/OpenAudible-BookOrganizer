@@ -16,7 +16,6 @@ public sealed class SortService : IHostedService
 {
     private const string AppClosedMessage = "Canceled because the app closed.";
 
-    private readonly FileSorter _fileSorter = new();
     private readonly SettingsService _settings;
     private readonly LibraryService _library;
     private readonly LibraryScanner _scanner;
@@ -50,6 +49,9 @@ public sealed class SortService : IHostedService
         _logger = logger;
         _status = journal.Interrupted ?? RunStatus.Idle;
     }
+
+    /// <summary>What does the sorting, for tests that need a sort to be under way for as long as they like.</summary>
+    internal FileSorter Sorter { get; init; } = new();
 
     public bool IsSorting
     {
@@ -232,10 +234,12 @@ public sealed class SortService : IHostedService
             // Deliberately not Progress<T>: it marshals each report through the thread pool, so a
             // per-book report could be delivered after the final one.
             var progress = new InlineProgress<SortProgressInfo>(info => Update(run, status => status.With(info)));
-            var summary = await _fileSorter.SortAudioFiles(settings.SourcePath!, destinationPath, library.Books, options, progress, token);
+            var summary = await Sorter.SortAudioFiles(settings.SourcePath!, destinationPath, library.Books, options, progress, token);
 
             RememberSortedDestination(destinationPath);
-            finish = status => status.Completed(summary, UtcNow());
+            finish = trigger == RunTrigger.Scheduled && FoundOnlyAnEmptySource(summary, settings.SourcePath!) is { } problem
+                ? status => status.Completed(summary, UtcNow()).Failed(RunFailure.From(problem), UtcNow())
+                : status => status.Completed(summary, UtcNow());
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -278,6 +282,18 @@ public sealed class SortService : IHostedService
                 _settings.RecordSorted(startedUtc, armedAtUtc, seen, final.IsCanceled);
             }
         });
+    }
+
+    /// <summary>
+    /// A drive that is not mounted leaves an empty folder in its place, in which no book is found. Counted as
+    /// done, an automatic sort would leave the library until its next regular time, however soon the drive is
+    /// back. Only when no book was found: the export can name files in other folders, and those are sorted.
+    /// </summary>
+    private static SortPathProblem? FoundOnlyAnEmptySource(SortSummary summary, string sourcePath)
+    {
+        return summary.TotalBooks > 0 && summary.Counts.NotFound == summary.TotalBooks && SortPathValidator.IsEmptyFolder(sourcePath)
+            ? new SortPathProblem(SortPathField.Source, SortPathProblemCode.NotFound, $"The source folder {sourcePath} is empty. Is the drive connected?")
+            : null;
     }
 
     /// <summary>
