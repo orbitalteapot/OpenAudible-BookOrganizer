@@ -152,7 +152,8 @@ download is in the source folder, even **Verify contents** cannot tell such a ch
 **A PDF, cover or details file you changed** is left as it is.
 
 **If you move or rename a book in the library,** the next sort does not find it in its folder, and copies it again. Yours
-stays where you put it.
+stays where you put it, unless you gave its folder a name the organizer could have chosen itself, such as the book's title.
+Then, as long as the file is the same as the download, the sort takes it for its own and moves it back.
 
 **If you delete a book from the library,** the next sort copies it again, as long as it is in the export and in the source
 folder.

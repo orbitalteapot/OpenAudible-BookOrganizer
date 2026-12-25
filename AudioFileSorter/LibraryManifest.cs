@@ -89,6 +89,12 @@ public sealed class LibraryManifest
     /// </summary>
     public string? Problem { get; }
 
+    /// <summary>
+    /// Where a sort that is under way, or was cut off before it saved where they are, was to move files to. Only at one of these may
+    /// a file that is not where the record says be because of a sort. Anywhere else, a person moved or renamed it, and it is theirs.
+    /// </summary>
+    private readonly HashSet<string> _movesTo = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Every book on record, by book id (see <see cref="PlannedCopy.BookId"/>).</summary>
     public IReadOnlyDictionary<string, ManifestEntry> Books => _books;
 
@@ -105,15 +111,24 @@ public sealed class LibraryManifest
 
     /// <summary>
     /// What every file dropped when the record was read held, those no longer there included: a sort that was killed before it could
-    /// save its record may have moved them. Kept on disk as <see cref="ChangedFiles"/> are.
+    /// save its record may have moved them, to where <see cref="WasToMoveTo"/> says. Kept on disk as <see cref="ChangedFiles"/> are.
     /// </summary>
     internal IReadOnlyDictionary<string, ContentStamp> LostFiles(string bookId) =>
-        _changed.TryGetValue(bookId, out var entry) ? entry.Stamps : ImmutableDictionary<string, ContentStamp>.Empty;
+        _movesTo.Count > 0 && _changed.TryGetValue(bookId, out var entry) ? entry.Stamps : ImmutableDictionary<string, ContentStamp>.Empty;
 
     /// <summary>As <see cref="LostFiles"/>, of every book.</summary>
     internal IReadOnlyDictionary<string, ManifestEntry> Lost => _changed;
 
     internal void ForgetChangedFiles() => _changed.Clear();
+
+    /// <summary>Whether a sort that was cut off may have moved a file to <paramref name="path"/>.</summary>
+    internal bool WasToMoveTo(string path) => _movesTo.Contains(path);
+
+    /// <summary>To be saved before the first file is moved, beside what is left of an earlier sort that was cut off.</summary>
+    internal void StartMoving(IEnumerable<string> destinations) => _movesTo.UnionWith(destinations.Select(Path.GetFullPath));
+
+    /// <summary>Every file is where the record says.</summary>
+    internal void FinishMoving() => _movesTo.Clear();
 
     /// <summary>
     /// Puts some of the book's <see cref="ChangedFiles"/>, found to be the book's all the same, on record again with what they hold
@@ -194,6 +209,7 @@ public sealed class LibraryManifest
     internal LibraryManifest Copy()
     {
         var copy = new LibraryManifest(Root, Existed, Problem);
+        copy._movesTo.UnionWith(_movesTo);
         foreach (var (bookId, entry) in _books)
         {
             copy._books.Add(bookId, entry);
@@ -303,6 +319,7 @@ public sealed class LibraryManifest
             }
 
             var manifest = new LibraryManifest(root, existed: true, problem: null);
+            manifest.ReadMoves(document.RootElement);
             var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var disk = new DiskNames();
             foreach (var book in books.EnumerateObject())
@@ -378,7 +395,8 @@ public sealed class LibraryManifest
             });
         }
 
-        var file = new { format = FormatName, version = FormatVersion, note = Note, books };
+        var moving = _movesTo.Count == 0 ? null : _movesTo.Select(RelativeFolder).OfType<string>().Order(StringComparer.Ordinal);
+        var file = new { format = FormatName, version = FormatVersion, note = Note, moving, books };
         var content = JsonSerializer.SerializeToUtf8Bytes(file, WriteOptions);
         var path = Path.Combine(Root, FileName);
 
@@ -410,8 +428,20 @@ public sealed class LibraryManifest
                root.TryGetProperty("books", out books) && books.ValueKind == JsonValueKind.Object;
     }
 
+    /// <summary>See <see cref="StartMoving"/>. Not in the record of a sort that ended.</summary>
+    private void ReadMoves(JsonElement root)
+    {
+        if (root.TryGetProperty("moving", out var moving) && moving.ValueKind == JsonValueKind.Array)
+        {
+            _movesTo.UnionWith(moving.EnumerateArray()
+                .Where(path => path.ValueKind == JsonValueKind.String)
+                .Select(path => FullFolder(path.GetString()!))
+                .OfType<string>());
+        }
+    }
+
     /// <summary>One book's entry, or null when it is malformed, leads outside the destination, or its files are gone.</summary>
-    /// <param name="changed">The same entry with those of its files that are gone or hold something else by now, or null when there are none.</param>
+    /// <param name="changed">The same entry with those of its files that hold something else by now, or are gone since a sort was cut off (see <see cref="StartMoving"/>), or null when there are none.</param>
     private ManifestEntry? ReadEntry(JsonElement element, DiskNames disk, out ManifestEntry? changed)
     {
         changed = null;
@@ -452,7 +482,11 @@ public sealed class LibraryManifest
 
             if (canLook && !StillHolds(path, stamp))
             {
-                changedStamps[name] = stamp;
+                if (_movesTo.Count > 0 || File.Exists(path))
+                {
+                    changedStamps[name] = stamp;
+                }
+
                 continue;
             }
 

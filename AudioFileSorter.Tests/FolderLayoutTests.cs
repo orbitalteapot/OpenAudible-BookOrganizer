@@ -405,4 +405,65 @@ public class FolderLayoutTests
     {
         return new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books, new SortOptions { Layout = layout });
     }
+
+    /// <summary>The series is gone, so its folder is empty once the book has left it: no "(2)" is needed on the way.</summary>
+    [Theory]
+    [InlineData(FolderLayout.BookNumber, false)]
+    [InlineData(FolderLayout.BookNumber, true)]
+    [InlineData(FolderLayout.BookNumberTitle, false)]
+    [InlineData(FolderLayout.BookNumberTitle, true)]
+    [InlineData(FolderLayout.SeriesTitle, false)]
+    [InlineData(FolderLayout.SeriesTitle, true)]
+    public async Task A_book_that_leaves_the_series_named_like_it_takes_its_folder_when_no_book_is_left_in_it(FolderLayout layout, bool withAnother)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("dune.m4b", "dune");
+        workspace.WriteSourceFile("messiah.m4b", "messiah");
+        var options = new SortOptions { Layout = layout };
+        await Sort("Dune", "Dune");
+
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, Books(null, "Dune Chronicles"), options);
+        var summary = await Sort(null, "Dune Chronicles");
+
+        Assert.Equal(SortCounts.Empty with { Moved = withAnother ? 2 : 1 }, summary.Counts);
+        Assert.Equal(summary.Counts, preview.Counts);
+        Assert.Empty(summary.Problems);
+        var numbered = layout switch { FolderLayout.BookNumber => "Book 2", FolderLayout.BookNumberTitle => "Book 2 - Messiah", _ => "Messiah" };
+        string[] another = withAnother ? [$"An Author/Dune Chronicles/{numbered}/Messiah.m4b"] : [];
+        Assert.Equal([.. another, "An Author/Dune/Dune.m4b"], workspace.DestinationFiles());
+        Assert.Equal(SortCounts.Empty with { UpToDate = withAnother ? 2 : 1 }, (await Sort(null, "Dune Chronicles")).Counts);
+
+        Task<SortSummary> Sort(string? series, string other) =>
+            new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, Books(series, other), options);
+
+        OpenAudible[] Books(string? series, string other)
+        {
+            var dune = TempWorkspace.Book("Dune", seriesName: series, seriesSequence: series is null ? null : "1", filename: "dune", asin: "one");
+            return withAnother ? [dune, TempWorkspace.Book("Messiah", seriesName: other, seriesSequence: "2", filename: "messiah", asin: "two")] : [dune];
+        }
+    }
+
+    [Fact]
+    public async Task A_book_that_leaves_the_series_named_like_it_gets_a_number_while_another_book_or_file_is_left_in_it()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("dune.m4b", "dune");
+        workspace.WriteSourceFile("messiah.m4b", "messiah");
+        await Sort(true, true);
+
+        await Sort(false, true);
+        Assert.Equal(["An Author/Dune (2)/Dune.m4b", "An Author/Dune/Book 2/Messiah.m4b"], workspace.DestinationFiles());
+
+        // Back again, and then with the other one gone from the export: its folder stays.
+        await Sort(true, true);
+        await Sort(false, false);
+        Assert.Equal(["An Author/Dune (2)/Dune.m4b", "An Author/Dune/Book 2/Messiah.m4b"], workspace.DestinationFiles());
+
+        Task Sort(bool inSeries, bool withAnother)
+        {
+            var dune = TempWorkspace.Book("Dune", seriesName: inSeries ? "Dune" : null, seriesSequence: inSeries ? "1" : null, filename: "dune", asin: "one");
+            var messiah = TempWorkspace.Book("Messiah", seriesName: "Dune", seriesSequence: "2", filename: "messiah", asin: "two");
+            return new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, withAnother ? [dune, messiah] : [dune], SortOptions.Default);
+        }
+    }
 }

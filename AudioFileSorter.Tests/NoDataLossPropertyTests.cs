@@ -45,6 +45,9 @@ public sealed class NoDataLossPropertyCollection;
 /// the library has the download of every book in the source folder, but for one whose copy a person changed;
 /// </item>
 /// <item>
+/// a file or a folder that a person renamed to keep it stays where it is, as it is;
+/// </item>
+/// <item>
 /// while a person changes nothing the sort put there, no book is refused, moved aside to a "(2)", or put with another author's;
 /// </item>
 /// <item>
@@ -66,7 +69,7 @@ public sealed class NoDataLossPropertyCollection;
 /// Between runs books join and leave the export, change title, author, series and number, gain, lose or change an ASIN,
 /// gain or lose a PDF, are downloaded again with new content, change format, go missing or are left empty in the source; the
 /// folder layout changes, covers and details are turned on and off, and a person edits those, puts files of their own under
-/// their names or a folder of their own beside them, copies a book's folder, or changes any file, before a run or while it is going; macOS
+/// their names or a folder of their own beside them, copies a book's folder, renames a file or a book's folder, or changes any file, before a run or while it is going; macOS
 /// and a NAS put files of their own there; the manifest is deleted, damaged or one of version 3.1.4, and runs are cancelled or killed part way. Half start from the loose layout
 /// the version on main left (see <see cref="WriteMainLayout"/>).
 ///
@@ -597,6 +600,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     /// <param name="CancelAtReport">Cancel the run at this progress report: 1 is the one made once planning is done.</param>
     /// <param name="Companions">macOS keeps a "._Foo.m4b" beside every "Foo.m4b", as on a disk of exFAT, and a NAS a folder of what it knows of it.</param>
     /// <param name="UserFile">Put a file of the person's own in the destination folder with this index, before the run (see <see cref="AddUserFile"/>).</param>
+    /// <param name="Renamed">Have the person rename a file or a book's folder to keep it, before the run (see <see cref="Keep"/>).</param>
     /// <param name="KillAtStep">Kill the run at this step (see <see cref="Kill"/>), on every other seed while moving files to another disk.</param>
     /// <param name="LoseRecord">The run's record never reaches the disk, as when the app is killed or the power goes: the one before it stays.</param>
     /// <param name="OldRecord">The record is one of version 3.1.4, with no more than the size and sample of each file.</param>
@@ -612,6 +616,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         int? UserFile,
         int? EditedCourtesyFile,
         Edit? Edit,
+        int? Renamed,
         int? KillAtStep,
         bool LoseRecord,
         FolderLayout Layout,
@@ -634,6 +639,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     private static Scenario Generate(int seed)
     {
         var random = new Random(seed);
+        var renames = new Random(seed ^ 0x4B454550);
         var names = Chance(random, 0.25) ? MarkedNames : LatinNames;
         var books = Enumerable.Range(0, random.Next(2, 7)).Select(id => NewBook(random, id, names)).ToArray();
 
@@ -696,6 +702,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 UserFile: Chance(random, 0.15) ? random.Next(10_000) : null,
                 EditedCourtesyFile: Chance(random, 0.1) ? random.Next(1000) : null,
                 Edit: Chance(random, 0.3) ? new Edit(random.Next(1000), Chance(random, 0.6), Chance(random, 0.6) ? random.Next(1, rows.Count + 2) : null) : null,
+                Renamed: Chance(renames, 0.12) ? renames.Next(1000) : null,
                 KillAtStep: Chance(random, 0.12) ? random.Next(1, 5 * (rows.Count + 1)) : null,
                 LoseRecord: Chance(random, 0.1),
                 Layout: layout,
@@ -719,7 +726,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     private static RunSpec Quiet(RunSpec run) => run with
     {
         DeleteManifest = false, DamageManifest = false, OldRecord = false, CancelAtReport = null, Companions = false,
-        UserFile = null, EditedCourtesyFile = null, Edit = null, KillAtStep = null, LoseRecord = false
+        UserFile = null, EditedCourtesyFile = null, Edit = null, Renamed = null, KillAtStep = null, LoseRecord = false
     };
 
     private static BookState NewBook(Random random, int id, Names names)
@@ -1034,6 +1041,9 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         /// <summary>A file's content is gone from the destination, and it was not its own book's copy being updated.</summary>
         Lost,
 
+        /// <summary>A file a person renamed to keep it is no longer there as it was.</summary>
+        NotKept,
+
         /// <summary>A file was moved into a folder that is not its own book's.</summary>
         Misfiled,
 
@@ -1158,6 +1168,11 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             if (run.EditedCourtesyFile is { } edited)
             {
                 EditCourtesyFile(destination, edited, index);
+            }
+
+            if (run.Renamed is { } kept)
+            {
+                Keep(destination, kept, index);
             }
 
             if (run.Edit is { AtReport: null } early)
@@ -1439,6 +1454,29 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         }
     }
 
+    private const string KeptPrefix = "kept ";
+
+    /// <summary>Has the person rename a file in a book's folder, or the folder, to a name the sort gives to none.</summary>
+    private static void Keep(string destination, int slot, int run)
+    {
+        var files = Snapshot(destination).Keys.Where(path => path.Contains('/') && !path.Contains(KeptPrefix) && !IsNoOnes(path)).Order(StringComparer.Ordinal).ToList();
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        var file = Path.Combine(destination, files[slot / 2 % files.Count]);
+        var folder = Path.GetDirectoryName(file)!;
+        if (slot % 2 == 0)
+        {
+            File.Move(file, Path.Combine(folder, $"{KeptPrefix}{run}{Path.GetExtension(file)}"));
+        }
+        else if (Directory.GetDirectories(folder).Length == 0)
+        {
+            Directory.Move(folder, Path.Combine(Path.GetDirectoryName(folder)!, $"{KeptPrefix}{run}"));
+        }
+    }
+
     /// <summary>Has the person change a file, some time after it was last written; null when there is none.</summary>
     private static EditMade? EditFile(string destination, Edit edit, string by)
     {
@@ -1559,6 +1597,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     private static (ViolationKind Kind, string Message, string? Cause)? Check(RunFacts facts)
     {
         return Lost(facts) is { } lost ? (ViolationKind.Lost, lost, Misrecorded(facts))
+            : NotKept(facts) is { } kept ? (ViolationKind.NotKept, kept, null)
             : Misfiled(facts) is { } misfiled ? (ViolationKind.Misfiled, misfiled, Misrecorded(facts))
             : Unnamed(facts) is { } unnamed ? (ViolationKind.Unnamed, unnamed.Message, unnamed.WasLoose ? "already loose" : null)
             : Nested(facts) is { } nested ? (ViolationKind.Nested, nested, null)
@@ -1651,6 +1690,14 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             .Where(entry => PathComparer.Equals(entry.Folder, Path.GetDirectoryName(file)))
             .Any(entry => entry.Stamps.TryGetValue(Path.GetFileName(file), out var stamp) && stamp.Hash is null &&
                           (stamp.WrittenUtc is not { } recorded || FileComparison.SameTime(recorded, facts.Written[path])));
+    }
+
+    private static string? NotKept(RunFacts facts)
+    {
+        return facts.Before
+            .Where(file => file.Key.Contains(KeptPrefix) && facts.After.GetValueOrDefault(file.Key) != file.Value)
+            .Select(file => $"\"{file.Key}\" ({Label(file.Value)}) was renamed by the person to keep it, and is no longer there as it was.")
+            .FirstOrDefault();
     }
 
     /// <summary>
@@ -1798,8 +1845,9 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
         foreach (var (id, download) in facts.Downloads.OrderBy(pair => pair.Key))
         {
-            var before = facts.Before.Count(file => file.Value == download.Audio);
-            var after = facts.After.Count(file => file.Value == download.Audio);
+            // One that a person renamed to keep it is theirs, and the book is copied again beside it.
+            var before = facts.Before.Count(file => file.Value == download.Audio && !file.Key.Contains(KeptPrefix));
+            var after = facts.After.Count(file => file.Value == download.Audio && !file.Key.Contains(KeptPrefix));
             var records = facts.RecordBefore.Books
                 .Where(pair => KeyOwner(pair.Key) == id && !pair.Key.Contains(" left in ", StringComparison.Ordinal))
                 .ToList();
@@ -2131,6 +2179,11 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 yield return WithRun(scenario, r, run with { UserFile = null });
             }
 
+            if (run.Renamed is not null)
+            {
+                yield return WithRun(scenario, r, run with { Renamed = null });
+            }
+
             if (run.EditedCourtesyFile is not null)
             {
                 yield return WithRun(scenario, r, run with { EditedCourtesyFile = null });
@@ -2317,6 +2370,11 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             {
                 notes.Add($"file #{edit.File} changed by the person{(edit.Hidden ? " where the quick check does not look" : "")}" +
                           (edit.AtReport is { } at ? $" at progress report {at}" : " before it"));
+            }
+
+            if (run.Renamed is { } kept)
+            {
+                notes.Add($"{(kept % 2 == 0 ? "file" : "the folder of file")} #{kept / 2} renamed by the person to keep it");
             }
 
             if (run.EditedCourtesyFile is { } edited)

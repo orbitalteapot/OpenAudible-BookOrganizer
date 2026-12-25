@@ -98,6 +98,9 @@ public sealed class SortPlanner(SortOptions? options = null)
     private string _root = string.Empty;
     private CancellationToken _cancellationToken;
 
+    /// <summary>See <see cref="LibraryManifest.WasToMoveTo"/>.</summary>
+    private Func<string, bool> _wasToMoveTo = _ => false;
+
     /// <summary>What the last <see cref="Plan"/> found wrong with the destination as a whole rather than with one book.</summary>
     public IReadOnlyList<string> Warnings => _warnings;
 
@@ -127,6 +130,7 @@ public sealed class SortPlanner(SortOptions? options = null)
 
         _root = Path.GetFullPath(destinationRoot);
         _cancellationToken = cancellationToken;
+        _wasToMoveTo = manifest.WasToMoveTo;
         _folderOwners = manifest.Books
             .DistinctBy(pair => pair.Value.Folder, FolderComparer)
             .ToDictionary(pair => pair.Value.Folder, pair => pair.Key, FolderComparer);
@@ -322,6 +326,14 @@ public sealed class SortPlanner(SortOptions? options = null)
             }
         }
 
+        // Its audio may be on record apart from the rest of it: one sort was cut off while it moved the book, and so was the next (see
+        // RecordFilesMovedAhead). Where the audio is, is where the book is, and the rest is what it left behind.
+        foreach (var book in books.Where(book => !book.IsRepeat && book.AudioSource is not null && book is { Record: not null, HasRecordedAudio: false }))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            TakeBackRecord(book, [book.Id!], manifest);
+        }
+
         var idsInExport = books.SelectMany(book => book.Ids).ToHashSet(StringComparer.Ordinal);
         var idsGone = manifest.Books
             .Where(record => !idsInExport.Contains(record.Key))
@@ -469,9 +481,14 @@ public sealed class SortPlanner(SortOptions? options = null)
     }
 
     /// <summary>What the book's lost file of the kind held that <paramref name="file"/> now holds, to the quick check or in whole; null when it is none. Nor when
-    /// the record, one of an earlier version, has too little of it to show later that a person changed it: found off the record, it is left alone.</summary>
+    /// the record, one of an earlier version, has too little of it to show later that a person changed it, nor where no sort was to move it: found off the record, it is left alone.</summary>
     private ContentStamp? LostStamp(Book book, string file, bool inWhole = false)
     {
+        if (!_wasToMoveTo(file))
+        {
+            return null;
+        }
+
         var ofKind = book.Lost.Where(lost => string.Equals(Path.GetExtension(lost.Key), Path.GetExtension(file), StringComparison.OrdinalIgnoreCase)).ToList();
         return ofKind.Count > 0 && FileComparison.Stamp(file) is { } now && ofKind.FirstOrDefault(lost => lost.Value.LooksLike(now)) is { Key: not null, Value: var held } &&
                (held.Hash is not null || FileComparison.IsSampledWhole(file, held.Size)) &&
@@ -583,7 +600,7 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// <summary>
     /// Gives a book back the record that was set aside when another book had its file name (see <see cref="SetAsideRecordOfAnother"/>), or
     /// of a copy it left behind when it moved, when it is on record as nothing else: its folder is no other book's, and
-    /// the book would be copied again beside it. The one with its own audio, if there are more. The other
+    /// the book would be copied again beside it. Or when only a cover or details are, and that has its audio. The one with its own audio, if there are more. The other
     /// book's record is set aside in turn, and nothing has to be said of it: which is which is known now.
     /// </summary>
     /// <returns>The id it is on record by, or null when there is no such record.</returns>
@@ -591,7 +608,7 @@ public sealed class SortPlanner(SortOptions? options = null)
     {
         var found = ids
             .SelectMany(id => manifest.LeftBehindBy(id).Select(record => (Id: id, LeftBehindId: record.Key, Entry: record.Value)))
-            .Where(record => MayBeRecordedAs(book, record.Id, record.Entry))
+            .Where(record => book.Record is null ? MayBeRecordedAs(book, record.Id, record.Entry) : HoldsAudioOf(book, record.Entry))
             .OrderByDescending(record => HoldsAudioOf(book, record.Entry))
             .ThenBy(record => record.LeftBehindId, StringComparer.Ordinal)
             .FirstOrDefault();
@@ -895,14 +912,14 @@ public sealed class SortPlanner(SortOptions? options = null)
     }
 
     /// <summary>
-    /// Whether the folder the book would have but for its name, "Author/Dune", is that of a series this
-    /// layout has no folder for. The first book of a series often shares its name, and changing to
-    /// <see cref="FolderLayout.AuthorTitle"/> would leave every one of them in a "Dune (2)" for good.
+    /// Whether the folder the book would have but for its name, "Author/Dune", is that of a series which has
+    /// none now: this layout gives it none, or no book in the export is in it any more. The first book of a series
+    /// often shares its name, and changing to <see cref="FolderLayout.AuthorTitle"/> would leave every one of them in a "Dune (2)" for good.
     /// Not a book that already has a folder it keeps: that never changes for another book's sake.
     /// </summary>
     private bool WantsFolderOfASeries(Book book)
     {
-        return _options.Layout == FolderLayout.AuthorTitle &&
+        return !_claimedFolders.Contains(PlainFolder(book)) &&
                HoldsBookFolders(PlainFolder(book)) &&
                !KeepsItsFolder(book);
     }

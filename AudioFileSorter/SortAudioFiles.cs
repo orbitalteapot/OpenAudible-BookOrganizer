@@ -73,6 +73,7 @@ public class FileSorter
         SaveBeforeSorting(manifest);
 
         var run = new Run(source, destinationRoot, books, options, manifest, new RunTally(books.Count, options.MaxProblems, progress));
+        var isPlanned = false;
         try
         {
             await SortBooksAsync(run, SaveAsPlanned, () => NewFiles(manifest), cancellationToken, new Progress(run, SaveEvery).Add);
@@ -81,7 +82,8 @@ public class FileSorter
         finally
         {
             // Not in the empty folder a drive that went has left: a record there would make it the library.
-            if (!manifest.IsGoneFromDisk())
+            // Nor when it was canceled while planning: nothing was sorted, and the next sort may still need all there is on record.
+            if (isPlanned && !manifest.IsGoneFromDisk())
             {
                 // Only once every copy has finished: a folder one book moved out of can be the folder
                 // another book is about to be copied into.
@@ -89,6 +91,7 @@ public class FileSorter
 
                 // Whatever ended the run: the books sorted before a cancel or a failure are where they
                 // are, and the next sort has to know they are theirs.
+                manifest.FinishMoving();
                 SaveManifest(run);
             }
         }
@@ -97,10 +100,14 @@ public class FileSorter
 
         // Planning may have found a book's record under another id than it has now. Should this sort be killed, the next one looks
         // for the files it updated and moved under the id.
-        void SaveAsPlanned()
+        void SaveAsPlanned(IReadOnlyList<PlannedCopy> planned)
         {
             manifest.ThrowIfGoneFromDisk();
+
+            // Before the first file is moved. Not when none is to be: a sort that finds nothing to do leaves the record as it is.
+            manifest.StartMoving(planned.SelectMany(MovesOf).Select(move => move.To));
             SaveBeforeSorting(manifest);
+            isPlanned = true;
         }
     }
 
@@ -138,7 +145,7 @@ public class FileSorter
             LibraryManifest.Load(destinationRoot), new RunTally(books.Count, options.MaxProblems, progress));
 
         var movedAway = new MovedAwayFiles();
-        await SortBooksAsync(run, () => { }, () => new PreviewFiles(movedAway), cancellationToken);
+        await SortBooksAsync(run, _ => { }, () => new PreviewFiles(movedAway), cancellationToken);
         foreach (var attempt in run.Attempts)
         {
             if (LeftBehindBy(run, attempt) is { } left && LeftBehindProblem(run.Manifest, attempt.Item, left) is { } problem)
@@ -214,7 +221,7 @@ public class FileSorter
     /// </summary>
     /// <param name="onPlanned">Called before the first book is set to work on.</param>
     /// <param name="onSorted">Called with each book once it is done with, from any thread.</param>
-    private static async Task SortBooksAsync(Run run, Action onPlanned, Func<DestinationFiles> newFiles, CancellationToken cancellationToken, Action<Attempt>? onSorted = null)
+    private static async Task SortBooksAsync(Run run, Action<IReadOnlyList<PlannedCopy>> onPlanned, Func<DestinationFiles> newFiles, CancellationToken cancellationToken, Action<Attempt>? onSorted = null)
     {
         var (tally, options) = (run.Tally, run.Options);
         if (run.Manifest.Problem is not null)
@@ -233,7 +240,7 @@ public class FileSorter
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        onPlanned();
+        onPlanned(planned);
         tally.ReportStart();
 
         var parallelOptions = new ParallelOptions
@@ -270,6 +277,21 @@ public class FileSorter
         {
             tally.AddProblem(new SortProblem(SortProblemKind.Warning, DestinationProblemSubject, warning));
         }
+    }
+
+    /// <summary>Every file of the book that is to move inside the destination.</summary>
+    private static IEnumerable<(string From, string To)> MovesOf(PlannedCopy item)
+    {
+        return new[]
+            {
+                (From: item.AudioMoveFrom, To: item.AudioDestination),
+                (From: item.PdfMoveFrom, To: item.PdfDestination),
+                (From: item.CoverMoveFrom, To: item.CoverDestination),
+                (From: item.DetailsMoveFrom, To: item.DetailsDestination)
+            }
+            .Where(move => move.From is not null && move.To is not null)
+            .Select(move => (move.From!, move.To!))
+            .Concat(item.OtherMoves);
     }
 
     /// <summary>
@@ -736,16 +758,8 @@ public class FileSorter
                 (file, mayReplace) => files.WriteAsync(content, file, mayReplace, cancellationToken));
         }
 
-        var moves = new[]
-            {
-                (From: item.AudioMoveFrom, To: item.AudioDestination),
-                (From: item.PdfMoveFrom, To: item.PdfDestination),
-                (From: item.CoverMoveFrom, To: item.CoverDestination),
-                (From: item.DetailsMoveFrom, To: item.DetailsDestination)
-            }
-            .Concat(item.OtherMoves.Select(move => (From: (string?)move.From, To: (string?)move.To)))
-            .Where(move => move.From is not null && move.To is not null)
-            .Select(move => (From: move.From!, To: move.To!, Wanted: wanted.GetValueOrDefault(move.To!), IsCourtesy: PlannedCopy.IsCourtesyFile(move.From!)))
+        var moves = MovesOf(item)
+            .Select(move => (move.From, move.To, Wanted: wanted.GetValueOrDefault(move.To), IsCourtesy: PlannedCopy.IsCourtesyFile(move.From)))
             .ToList();
 
         // Nothing of the book moves then, nor is it copied elsewhere: it stays whole where it is until all of it can be read.

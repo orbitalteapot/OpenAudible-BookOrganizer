@@ -1897,8 +1897,9 @@ public class FileSorterTests
         workspace.WriteSourceFile("src-4.m4b", "book-4-audio");
         await Sort(workspace, TempWorkspace.Book(title: "Foo", filename: "src-4"));
 
-        BlockManifestSaves(workspace);
-        var moved = await Sort(workspace, TempWorkspace.Book(title: "Foo", filename: "src-4", seriesName: "Saga"));
+        // Once it has planned: it does not move a file under a record that it cannot mark as unfinished.
+        var moved = await new FileSorter().SortAudioFiles(
+            workspace.Source, workspace.Destination, [TempWorkspace.Book(title: "Foo", filename: "src-4", seriesName: "Saga")], progress: new OnReport(() => BlockManifestSaves(workspace)));
         Assert.Contains(moved.Problems, problem => problem.Message.StartsWith("Could not save its record", StringComparison.Ordinal));
         var files = workspace.DestinationFiles();
 
@@ -1914,6 +1915,11 @@ public class FileSorterTests
 
         Assert.Equal("book-1-audio", ReadDestination(workspace, "An Author", "Foo", "Foo.m4b"));
         Assert.Equal("book-4-audio", ReadDestination(workspace, "An Author", "Saga", "Foo", "Foo.m4b"));
+    }
+
+    private sealed class OnReport(Action act) : IProgress<SortProgressInfo>
+    {
+        public void Report(SortProgressInfo value) => act();
     }
 
     private static string ManifestPath(TempWorkspace workspace) => Path.Combine(workspace.Destination, LibraryManifest.FileName);
