@@ -9,6 +9,30 @@ namespace AudioFileSorter.Tests;
 public class SortPreviewTests
 {
     [Fact]
+    public async Task A_preview_counts_what_is_copied_for_a_book_that_then_fails()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", "a-book");
+        var pdf = workspace.WriteSourceFile("a.pdf", "a-pdf");
+        await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, [Book("A")]);
+        workspace.WriteSourceFile("a.m4b", "a new a-book");
+
+        // The audio is brought up to date before the PDF is looked at.
+        using (new FileStream(pdf, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [Book("B")]);
+            var summary = await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, [Book("B")]);
+
+            Assert.Equal(SortCounts.Empty with { Failed = 1 }, summary.Counts);
+            Assert.Equal((summary.Counts, "a new a-book".Length), (preview.Counts, preview.BytesToCopy));
+        }
+
+        Assert.Equal("a new a-book", File.ReadAllText(Path.Combine(workspace.Destination, "An Author", "A", "A.m4b")));
+
+        static OpenAudible Book(string title) => TempWorkspace.Book(title, filename: "a", asin: "1", pdf: "a.pdf");
+    }
+
+    [Fact]
     public async Task A_preview_says_where_each_book_goes_and_how_much_is_copied()
     {
         using var workspace = new TempWorkspace();

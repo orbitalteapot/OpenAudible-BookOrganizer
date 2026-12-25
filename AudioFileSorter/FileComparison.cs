@@ -78,29 +78,70 @@ internal static class FileComparison
     {
         try
         {
-            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, SampleSize);
-            var length = stream.Length;
-            var written = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
-            if (IsDetailsFile(storedAs ?? filePath))
-            {
-                return new ContentStamp(length, Convert.ToHexStringLower(SHA256.HashData(stream))) { WrittenUtc = written };
-            }
-
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[SampleSize];
-            foreach (var offset in GetSampleOffsets(length))
-            {
-                stream.Seek(offset, SeekOrigin.Begin);
-                var read = stream.ReadAtLeast(buffer, SampleSize, throwOnEndOfStream: false);
-                hash.AppendData(buffer, 0, read);
-            }
-
-            return new ContentStamp(length, Convert.ToHexStringLower(hash.GetHashAndReset())) { WrittenUtc = written };
+            return ReadStamp(filePath, storedAs ?? filePath);
         }
         catch (Exception ex) when (IsFileSystemError(ex))
         {
             return null; // Proves nothing, so a file on record is not taken for the book's.
         }
+    }
+
+    /// <summary>What keeps <see cref="Stamp"/> from reading a file, in the system's words. Null when nothing does, or no such file is there.</summary>
+    internal static string? WhyUnreadable(string filePath)
+    {
+        try
+        {
+            ReadStamp(filePath, filePath);
+            return null;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// Whether two paths lead to one file, as through a second mount or an accent spelled otherwise: then it cannot be opened by the
+    /// one while it is held for the other alone. Some network shares know no such hold. Also true when either cannot be opened.
+    /// </summary>
+    internal static bool AreHeldAsOne(string filePath1, string filePath2)
+    {
+        try
+        {
+            using var held = new FileStream(filePath1, FileMode.Open, FileAccess.Read, FileShare.None, bufferSize: 1);
+            using var other = new FileStream(filePath2, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 1);
+            return false;
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            return true;
+        }
+    }
+
+    private static ContentStamp ReadStamp(string filePath, string storedAs)
+    {
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, SampleSize);
+        var length = stream.Length;
+        var written = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
+        if (IsDetailsFile(storedAs))
+        {
+            return new ContentStamp(length, Convert.ToHexStringLower(SHA256.HashData(stream))) { WrittenUtc = written };
+        }
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[SampleSize];
+        foreach (var offset in GetSampleOffsets(length))
+        {
+            stream.Seek(offset, SeekOrigin.Begin);
+            var read = stream.ReadAtLeast(buffer, SampleSize, throwOnEndOfStream: false);
+            hash.AppendData(buffer, 0, read);
+        }
+
+        return new ContentStamp(length, Convert.ToHexStringLower(hash.GetHashAndReset())) { WrittenUtc = written };
     }
 
     /// <summary>Whether the sample in a file's stamp is a hash of all it holds, so there is nothing more to ask.</summary>

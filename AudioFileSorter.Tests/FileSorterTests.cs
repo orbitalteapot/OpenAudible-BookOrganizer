@@ -369,18 +369,471 @@ public class FileSorterTests
     [Fact]
     public async Task A_book_moves_out_of_its_recorded_folder_once_book_folders_are_in_it()
     {
-        // As a sort cancelled after filing a series "Saga" inside the standalone "Saga"'s folder, before
-        // that book moved out, leaves it. Staying would leave its audio loose beside a book folder.
+        // As a sort cancelled after filing a series "Saga" inside the standalone "Saga"'s folder, before that book moved
+        // out, leaves it, when the series has left the export since. Staying would leave its audio loose beside a book folder.
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("saga.m4b", "saga");
         var saga = TempWorkspace.Book(title: "Saga", filename: "saga", asin: "S1");
         await Sort(workspace, saga);
-        workspace.WriteDestinationFile(Path.Combine("An Author", "Saga", "Foo", "Foo.m4b"), "foo");
+        var foo = workspace.WriteDestinationFile(Path.Combine("An Author", "Saga", "Foo", "Foo.m4b"), "foo");
+        var manifest = LibraryManifest.Load(workspace.Destination);
+        Assert.True(manifest.Set("foo", new ManifestEntry(Path.GetDirectoryName(foo)!, ["Foo.m4b"], "Foo")));
+        manifest.Save();
 
         var summary = await Sort(workspace, saga);
 
         Assert.Equal(["An Author/Saga (2)/Saga.m4b", "An Author/Saga/Foo/Foo.m4b"], workspace.DestinationFiles());
         Assert.Equal(SortCounts.Empty with { Moved = 1 }, summary.Counts);
+    }
+
+    [Theory]
+    [InlineData("Extras/interview.mp3")]
+    [InlineData("Extras/Extras.mp3")]
+    public async Task A_book_stays_in_its_folder_when_a_person_puts_a_folder_of_audio_in_it(string added)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("alpha.m4b", "alpha");
+        workspace.WriteSourceFile("alpha.pdf", "pdf");
+        var alpha = TempWorkspace.Book(title: "Alpha", filename: "alpha", asin: "A1");
+        await Sort(workspace, alpha);
+        workspace.WriteDestinationFile($"An Author/Alpha/{added}", "interview");
+
+        var summary = await Sort(workspace, alpha);
+        workspace.WriteSourceFile("alpha.m4b", "alpha, downloaded again");
+        var updated = await Sort(workspace, alpha);
+
+        Assert.Equal(["An Author/Alpha/Alpha.m4b", "An Author/Alpha/Alpha.pdf", $"An Author/Alpha/{added}"], workspace.DestinationFiles());
+        Assert.Equal(SortCounts.Empty with { UpToDate = 1 }, summary.Counts);
+        Assert.Equal(SortCounts.Empty with { Updated = 1 }, updated.Counts);
+        Assert.Empty(summary.Problems.Concat(updated.Problems));
+    }
+
+    [Theory]
+    [InlineData(null, "Extras/interview.mp3")]
+    [InlineData("damaged", "Extras/interview.mp3")]
+    [InlineData(null, "CD1/t1.mp3")]
+    public async Task A_book_stays_with_a_persons_folder_of_audio_without_a_record_too(string? record, string added)
+    {
+        // As version 3.1.2 left it, or once the record was deleted or damaged.
+        using var workspace = new TempWorkspace();
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Alpha", "Alpha.m4b"), "alpha");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Saga", "Book 1", "Foo.m4b"), "one");
+        foreach (var folder in new[] { "Alpha", "Saga/Book 1" })
+        {
+            workspace.WriteDestinationFile($"An Author/{folder}/{added}", "own audio");
+        }
+
+        if (record is not null)
+        {
+            workspace.WriteDestinationFile(LibraryManifest.FileName, record);
+        }
+
+        var before = workspace.DestinationFiles().Where(file => !file.StartsWith('.'));
+        workspace.WriteSourceFile("alpha.m4b", "alpha");
+        var books = new[] { TempWorkspace.Book(title: "Alpha", filename: "alpha", asin: "A1"), SagaBook(workspace, "one", "1") };
+
+        for (var sort = 0; sort < 2; sort++)
+        {
+            Assert.Equal(SortCounts.Empty with { UpToDate = 2 }, (await Sort(workspace, books)).Counts);
+            Assert.Equal(before, workspace.DestinationFiles().Where(file => !file.StartsWith('.')));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_folder_with_another_copy_and_a_persons_audio_is_told_of_once(bool isOnRecord)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("alpha.m4b", "alpha");
+        workspace.WriteSourceFile("alpha.pdf", "pdf");
+        var alpha = TempWorkspace.Book(title: "Alpha", filename: "alpha", pdf: "alpha.pdf", asin: "A1");
+        if (isOnRecord)
+        {
+            await Sort(workspace, alpha);
+        }
+
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Alpha", "Alpha.m4b"), "an older or a changed copy");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Alpha", "Extras", "interview.mp3"), "interview");
+
+        var summary = await Sort(workspace, alpha);
+        var second = await Sort(workspace, alpha);
+
+        Assert.Equal(
+            ["An Author/Alpha (2)/Alpha.m4b", "An Author/Alpha (2)/Alpha.pdf", "An Author/Alpha/Alpha.m4b", "An Author/Alpha/Extras/interview.mp3"],
+            workspace.DestinationFiles());
+        Assert.Equal(
+            $"Left \"{Path.Combine("An Author", "Alpha")}\" alone: it holds a recording named like this book that differs from the download, " +
+            "so the book was given a folder of its own. If the recording is an old copy of this book, delete it.",
+            Assert.Single(summary.Problems).Message);
+        Assert.Equal(summary.Problems, second.Problems);
+    }
+
+    [Theory]
+    [InlineData("The Witcher")]
+    [InlineData("Witcher Saga")]
+    public async Task A_series_named_like_a_book_does_not_take_its_folder_for_a_persons_audio_in_it(string series)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("witcher.m4b", "witcher");
+        var witcher = TempWorkspace.Book(title: "Witcher", filename: "witcher", asin: "W1");
+        await Sort(workspace, witcher);
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Witcher", "Extras", "interview.mp3"), "interview");
+        workspace.WriteSourceFile("blood.m4b", "blood");
+        var blood = TempWorkspace.Book(title: "Blood", filename: "blood", asin: "W2", seriesName: series, seriesSequence: "1");
+
+        var summary = await Sort(workspace, witcher, blood);
+
+        // Nor when the series is called otherwise later, and has a folder already.
+        blood.SeriesName = series == "The Witcher" ? "Witcher Saga" : "The Witcher";
+        var renamed = await Sort(workspace, witcher, blood);
+
+        Assert.Equal(SortCounts.Empty with { New = 1, UpToDate = 1 }, summary.Counts);
+        Assert.Equal(SortCounts.Empty with { UpToDate = 2 }, renamed.Counts);
+        Assert.Equal(
+            new[] { $"An Author/{series}/Book 1/Blood.m4b", "An Author/Witcher/Extras/interview.mp3", "An Author/Witcher/Witcher.m4b" }.Order(StringComparer.Ordinal),
+            workspace.DestinationFiles());
+    }
+
+    // ----- Files beside the book's own that are named like them ----------------------------------
+
+    [Theory]
+    [InlineData("._Dune.m4b", "._Dune.pdf")] // As macOS writes them on a disk of exFAT.
+    [InlineData("DUNE.m4b", "DUNE.pdf")]
+    [InlineData("(Dune).m4b", "(Dune).pdf")]
+    public async Task A_file_beside_the_books_own_under_a_name_that_means_the_same_is_never_taken_for_it(string audio, string pdf)
+    {
+        using var workspace = new TempWorkspace();
+        if (audio == "DUNE.m4b" && PathSanitizer.PathComparison == StringComparison.OrdinalIgnoreCase)
+        {
+            return;
+        }
+
+        workspace.WriteSourceFile("dune.m4b", "dune");
+        workspace.WriteSourceFile("dune.pdf", "pdf");
+        var dune = TempWorkspace.Book(title: "Dune", filename: "dune", asin: "D1");
+        await Sort(workspace, dune);
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Dune", audio), "own audio");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Dune", pdf), "own pdf");
+
+        var unchanged = await Sort(workspace, dune);
+        workspace.WriteSourceFile("dune.m4b", "dune, downloaded again");
+        workspace.WriteSourceFile("dune.pdf", "pdf, downloaded again");
+        var updated = await Sort(workspace, dune);
+
+        Assert.Equal(SortCounts.Empty with { UpToDate = 1 }, unchanged.Counts);
+        Assert.Equal(SortCounts.Empty with { Updated = 1 }, updated.Counts);
+        Assert.Empty(unchanged.Problems.Concat(updated.Problems));
+        Assert.Equal("dune, downloaded again", ReadDestination(workspace, "An Author", "Dune", "Dune.m4b"));
+        Assert.Equal("pdf, downloaded again", ReadDestination(workspace, "An Author", "Dune", "Dune.pdf"));
+        Assert.Equal("own audio", ReadDestination(workspace, "An Author", "Dune", audio));
+        Assert.Equal("own pdf", ReadDestination(workspace, "An Author", "Dune", pdf));
+    }
+
+    [Fact]
+    public async Task What_macOS_leaves_in_a_folder_is_no_book()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("dune.m4b", "dune");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Dune", "._Old.m4b"), "companion");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "._Dune.m4b"), "companion");
+
+        var summary = await Sort(workspace, TempWorkspace.Book(title: "Dune", filename: "dune"));
+
+        Assert.Equal("dune", ReadDestination(workspace, "An Author", "Dune", "Dune.m4b"));
+        Assert.Empty(summary.Problems);
+    }
+
+    // ----- Books that get the number or name of another ------------------------------------------
+
+    [Fact]
+    public async Task A_prequel_put_before_a_series_leaves_every_book_in_the_folder_of_its_number()
+    {
+        using var workspace = new TempWorkspace();
+        var books = Enumerable.Range(1, 4).Select(number => SagaBook(workspace, $"b{number}", $"{number}")).ToList();
+        await Sort(workspace, [.. books]);
+        books = books.Select((book, index) => SagaBook(workspace, book.Filename!, $"{index + 2}")).Append(SagaBook(workspace, "prequel", "1")).ToList();
+
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, books);
+        var summary = await Sort(workspace, [.. books]);
+        var again = await Sort(workspace, [.. books]);
+
+        // One title for all, so a book is moved to the very name another has just left.
+        Assert.Equal(Enumerable.Range(1, 5).Select(number => $"An Author/Saga/Book {number}/Foo.m4b"), workspace.DestinationFiles());
+        Assert.Equal(
+            ["prequel", "b1", "b2", "b3", "b4"],
+            Enumerable.Range(1, 5).Select(number => ReadDestination(workspace, "An Author", "Saga", $"Book {number}", "Foo.m4b")));
+        Assert.Equal(SortCounts.Empty with { New = 1, Moved = 4 }, summary.Counts);
+        Assert.Equal(summary.Counts, preview.Counts);
+        Assert.Equal(
+            ["An Author/Saga/Book 2", "An Author/Saga/Book 3", "An Author/Saga/Book 4", "An Author/Saga/Book 5", "An Author/Saga/Book 1"],
+            preview.Items.Select(item => item.To));
+        Assert.Empty(summary.Problems.Concat(preview.Problems));
+        Assert.Equal(SortCounts.Empty with { UpToDate = 5 }, again.Counts);
+        Assert.Equal(5, LibraryManifest.Load(workspace.Destination).Books.Count);
+    }
+
+    [Fact]
+    public async Task Books_that_swap_numbers_are_in_the_folders_of_their_numbers_after_the_next_sort()
+    {
+        using var workspace = new TempWorkspace();
+        await Sort(workspace, SagaBook(workspace, "one", "1"), SagaBook(workspace, "two", "2"));
+        var swapped = new[] { SagaBook(workspace, "one", "2"), SagaBook(workspace, "two", "1") };
+
+        var first = await Sort(workspace, swapped);
+        var second = await Sort(workspace, swapped);
+        var third = await Sort(workspace, swapped);
+
+        Assert.Equal(SortCounts.Empty with { Moved = 2 }, first.Counts);
+        Assert.Equal(SortCounts.Empty with { Moved = 1, UpToDate = 1 }, second.Counts);
+        Assert.Equal(SortCounts.Empty with { UpToDate = 2 }, third.Counts);
+        Assert.Empty(first.Problems.Concat(second.Problems));
+        Assert.Equal(["An Author/Saga/Book 1/Foo.m4b", "An Author/Saga/Book 2/Foo.m4b"], workspace.DestinationFiles());
+        Assert.Equal("two", ReadDestination(workspace, "An Author", "Saga", "Book 1", "Foo.m4b"));
+    }
+
+    [Theory]
+    [InlineData(".DS_Store")]
+    [InlineData("Thumbs.db")]
+    [InlineData("Desktop.ini")]
+    [InlineData("@eaDir/Foo.m4b/SYNOINDEX_MEDIA_INFO")]
+    [InlineData("@eaDir/Foo.m4b@SynoEAStream")]
+    [InlineData(".@__thumb/Foo.m4b")]
+    [InlineData(".AppleDouble/Foo.m4b")]
+    public async Task What_a_system_keeps_in_the_folders_does_not_keep_books_from_those_of_their_numbers(string kept)
+    {
+        using var workspace = new TempWorkspace();
+        await Sort(workspace, SagaBook(workspace, "one", "1"), SagaBook(workspace, "two", "2"), SagaBook(workspace, "other", "2"));
+        var folders = new[] { "Book 1", "Book 2", "Book 2 (2)" };
+        foreach (var folder in folders)
+        {
+            workspace.WriteDestinationFile($"An Author/Saga/{folder}/{kept}", folder);
+        }
+
+        // Each moves up by a prequel, but for the last, which leaves its "(2)".
+        var prequel = await Sort(
+            workspace, SagaBook(workspace, "one", "2"), SagaBook(workspace, "two", "3"), SagaBook(workspace, "other", "4"), SagaBook(workspace, "prequel", "1"));
+        Assert.Equal(["prequel", "one", "two", "other"], InFolders("Book 1", "Book 2", "Book 3", "Book 4"));
+
+        var swapped = new[] { SagaBook(workspace, "one", "1"), SagaBook(workspace, "two", "3"), SagaBook(workspace, "other", "4"), SagaBook(workspace, "prequel", "2") };
+        var swap = await Sort(workspace, swapped);
+        await Sort(workspace, swapped);
+        Assert.Equal(["one", "prequel", "two", "other"], InFolders("Book 1", "Book 2", "Book 3", "Book 4"));
+
+        Assert.Empty(prequel.Problems.Concat(swap.Problems));
+        Assert.All(folders, folder => Assert.Equal(folder, ReadDestination(workspace, ["An Author", "Saga", folder, .. kept.Split('/')])));
+
+        IEnumerable<string> InFolders(params string[] names) => names.Select(name => ReadDestination(workspace, "An Author", "Saga", name, "Foo.m4b"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task One_of_the_books_that_share_a_number_gets_the_folder_without_a_2_after_a_prequel(bool isListedInReverse)
+    {
+        using var workspace = new TempWorkspace();
+        await SortAsListed(("one", "1"), ("two", "2"), ("also two", "2"), ("three", "3"));
+        (string, string)[] books = [("prequel", "1"), ("one", "2"), ("two", "3"), ("also two", "3"), ("three", "4")];
+
+        var summary = await SortAsListed(books);
+        var again = await SortAsListed(books);
+
+        Assert.Equal(SortCounts.Empty with { New = 1, Moved = 4 }, summary.Counts);
+        Assert.Equal(SortCounts.Empty with { UpToDate = 5 }, again.Counts);
+        Assert.Empty(summary.Problems);
+        Assert.Equal(new[] { "Book 1", "Book 2", "Book 3", "Book 3 (2)", "Book 4" }.Order(), FoldersOf(workspace));
+
+        // The one that had the plain folder of the old number has that of the new one.
+        Assert.Equal(isListedInReverse ? "also two" : "two", ReadDestination(workspace, "An Author", "Saga", "Book 3", "Foo.m4b"));
+
+        Task<SortSummary> SortAsListed(params (string Name, string Number)[] listed)
+        {
+            var rows = listed.Select(book => SagaBook(workspace, book.Name, book.Number));
+            return Sort(workspace, [.. isListedInReverse ? rows.Reverse() : rows]);
+        }
+    }
+
+    [Fact]
+    public async Task Of_books_that_share_a_name_one_gets_the_folder_that_the_first_leaves()
+    {
+        using var workspace = new TempWorkspace();
+        await Sort(workspace, SagaBook(workspace, "one", "1"), SagaBook(workspace, "two", "1"), SagaBook(workspace, "three", "1"));
+        var books = new[] { SagaBook(workspace, "one", "7"), SagaBook(workspace, "three", "1"), SagaBook(workspace, "two", "1") };
+
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, books);
+        var summary = await Sort(workspace, books);
+        var again = await Sort(workspace, books);
+
+        Assert.Equal(SortCounts.Empty with { Moved = 2, UpToDate = 1 }, summary.Counts);
+        Assert.Equal(summary.Counts, preview.Counts);
+        Assert.Equal(SortCounts.Empty with { UpToDate = 3 }, again.Counts);
+        Assert.Equal(["Book 1", "Book 1 (3)", "Book 7"], FoldersOf(workspace));
+        Assert.Equal("two", ReadDestination(workspace, "An Author", "Saga", "Book 1", "Foo.m4b"));
+    }
+
+    [Theory]
+    [InlineData("Book 1 (2)/notes.txt", "three")]
+    [InlineData(null, "new")]
+    public async Task The_folder_without_a_2_goes_to_a_book_that_can_have_it_or_needs_one_anyway(string? added, string expected)
+    {
+        using var workspace = new TempWorkspace();
+        await Sort(workspace, SagaBook(workspace, "one", "1"), SagaBook(workspace, "two", "1"), SagaBook(workspace, "three", "1"));
+        var books = new List<OpenAudible> { SagaBook(workspace, "one", "7"), SagaBook(workspace, "two", "1"), SagaBook(workspace, "three", "1") };
+        if (added is null)
+        {
+            books.Add(SagaBook(workspace, "new", "1"));
+        }
+        else
+        {
+            workspace.WriteDestinationFile($"An Author/Saga/{added}", "own");
+        }
+
+        await Sort(workspace, [.. books]);
+
+        Assert.Equal(expected, ReadDestination(workspace, "An Author", "Saga", "Book 1", "Foo.m4b"));
+        Assert.Equal("two", ReadDestination(workspace, "An Author", "Saga", "Book 1 (2)", "Foo.m4b"));
+        Assert.Equal(SortCounts.Empty with { UpToDate = books.Count }, (await Sort(workspace, [.. books])).Counts);
+    }
+
+    [Fact]
+    public async Task A_new_book_does_not_take_the_folder_a_book_of_its_number_moves_to()
+    {
+        using var workspace = new TempWorkspace();
+        await Sort(workspace, SagaBook(workspace, "two", "2"), SagaBook(workspace, "three", "3"));
+
+        await Sort(workspace, SagaBook(workspace, "new", "3"), SagaBook(workspace, "two", "3"), SagaBook(workspace, "three", "4"));
+
+        Assert.Equal(["Book 3", "Book 3 (2)", "Book 4"], FoldersOf(workspace));
+        Assert.Equal("two", ReadDestination(workspace, "An Author", "Saga", "Book 3", "Foo.m4b"));
+    }
+
+    [Fact]
+    public async Task A_book_that_shared_its_number_gets_the_folder_the_other_leaves()
+    {
+        // As version 3 filed ".5" and "5": both under book 5.
+        using var workspace = new TempWorkspace();
+        await Sort(workspace, SagaBook(workspace, "half", "5"), SagaBook(workspace, "five", "5"));
+        Assert.Equal("five", ReadDestination(workspace, "An Author", "Saga", "Book 5 (2)", "Foo.m4b"));
+
+        var summary = await Sort(workspace, SagaBook(workspace, "half", ".5"), SagaBook(workspace, "five", "5"));
+
+        Assert.Equal(SortCounts.Empty with { Moved = 2 }, summary.Counts);
+        Assert.Equal(["An Author/Saga/Book 0.5/Foo.m4b", "An Author/Saga/Book 5/Foo.m4b"], workspace.DestinationFiles());
+        Assert.Equal("five", ReadDestination(workspace, "An Author", "Saga", "Book 5", "Foo.m4b"));
+    }
+
+    [Theory]
+    [InlineData("notes.txt")]
+    [InlineData(".ignore")]
+    public async Task A_folder_with_something_of_the_persons_own_is_not_given_to_another_book(string own)
+    {
+        using var workspace = new TempWorkspace();
+        await Sort(workspace, SagaBook(workspace, "one", "1"));
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Saga", "Book 1", own), "about one");
+
+        var summary = await Sort(workspace, SagaBook(workspace, "one", "2"), SagaBook(workspace, "prequel", "1"));
+
+        Assert.Equal(SortCounts.Empty with { New = 1, Moved = 1 }, summary.Counts);
+        Assert.Equal(
+            ["An Author/Saga/Book 1 (2)/Foo.m4b", $"An Author/Saga/Book 1/{own}", "An Author/Saga/Book 2/Foo.m4b"],
+            workspace.DestinationFiles());
+    }
+
+    [Fact]
+    public async Task A_book_is_not_put_in_a_folder_the_other_book_could_not_leave()
+    {
+        using var workspace = new TempWorkspace();
+        await Sort(workspace, SagaBook(workspace, "one", "1"));
+        var books = new[] { SagaBook(workspace, "one", "2"), SagaBook(workspace, "prequel", "1") };
+
+        // Changed once the sort has begun, so it is the person's now and stays where it is.
+        var edited = Path.Combine(workspace.Destination, "An Author", "Saga", "Book 1", "Foo.m4b");
+        var isEdited = false;
+        var summary = await Sort(workspace, new InlineProgress(_ =>
+        {
+            if (!isEdited)
+            {
+                File.WriteAllText(edited, "edited");
+                isEdited = true;
+            }
+        }), books);
+
+        Assert.Equal("edited", File.ReadAllText(edited));
+        Assert.Equal("one", ReadDestination(workspace, "An Author", "Saga", "Book 2", "Foo.m4b"));
+        Assert.Equal(SortCounts.Empty with { New = 1, Failed = 1 }, summary.Counts);
+        Assert.StartsWith("Not sorted yet: its folder", Assert.Single(summary.Problems, problem => problem.Kind == SortProblemKind.Failed).Message);
+
+        var next = await Sort(workspace, books);
+
+        Assert.Equal(0, next.Counts.Failed);
+        Assert.Equal("edited", File.ReadAllText(edited));
+        Assert.Equal("prequel", ReadDestination(workspace, "An Author", "Saga", "Book 1 (2)", "Foo.m4b"));
+    }
+
+    [Fact]
+    public async Task A_book_stays_out_of_the_folder_of_one_that_moves_to_where_its_pdf_is_in_the_way()
+    {
+        // The PDF will stay behind, so the folder is not going to be free: the book gets one of its own rather than none.
+        using var workspace = new TempWorkspace();
+        var one = SagaBook(workspace, "one", "1");
+        workspace.WriteSourceFile("one.pdf", "pdf");
+        await Sort(workspace, one);
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Saga", "Book 2", "Foo.pdf"), "own pdf");
+
+        var summary = await Sort(workspace, SagaBook(workspace, "one", "2"), SagaBook(workspace, "prequel", "1"));
+
+        Assert.Equal(0, summary.Counts.Failed);
+        Assert.Equal("prequel", ReadDestination(workspace, "An Author", "Saga", "Book 1 (2)", "Foo.m4b"));
+        Assert.Equal("own pdf", ReadDestination(workspace, "An Author", "Saga", "Book 2", "Foo.pdf"));
+    }
+
+    [Theory]
+    [InlineData("Foo")]
+    [InlineData("Foo!")]
+    public async Task A_book_that_gets_the_folder_of_another_takes_neither_its_file_name_nor_its_file_for_its_own(string title)
+    {
+        // The old copy of the new book lies where version 3.1.2 put a book without a number.
+        using var workspace = new TempWorkspace();
+        await Sort(workspace, SagaBook(workspace, "one", "1"));
+        workspace.WriteSourceFile("prequel.m4b", "prequel");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Saga", $"{title}.m4b"), "prequel");
+
+        var summary = await Sort(
+            workspace,
+            SagaBook(workspace, "one", "2"),
+            TempWorkspace.Book(title, filename: "prequel", seriesName: "Saga", seriesSequence: "1", asin: "prequel"));
+
+        Assert.Equal(SortCounts.Empty with { Moved = 2 }, summary.Counts);
+        Assert.Equal([$"An Author/Saga/Book 1/{title}.m4b", "An Author/Saga/Book 2/Foo.m4b"], workspace.DestinationFiles());
+        Assert.Empty(summary.Problems);
+    }
+
+    [Fact]
+    public async Task Books_that_share_a_name_never_swap_folders()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("first.m4b", "first");
+        workspace.WriteSourceFile("second.m4b", "second");
+        var books = new[] { TempWorkspace.Book("Foo", filename: "first", asin: "A"), TempWorkspace.Book("Foo", filename: "second", asin: "B") };
+        await Sort(workspace, books);
+        Directory.Delete(Path.Combine(workspace.Destination, "An Author", "Foo"), recursive: true);
+
+        // The first is copied again beside the second, which does not take its place.
+        var summary = await Sort(workspace, books);
+
+        Assert.Equal(SortCounts.Empty with { New = 1, UpToDate = 1 }, summary.Counts);
+        Assert.Equal("first", ReadDestination(workspace, "An Author", "Foo", "Foo.m4b"));
+        Assert.Equal("second", ReadDestination(workspace, "An Author", "Foo (2)", "Foo.m4b"));
+    }
+
+    /// <summary>A book called "Foo" in the series "Saga", whose download holds its own file name.</summary>
+    private static IEnumerable<string> FoldersOf(TempWorkspace workspace) =>
+        Directory.GetDirectories(Path.Combine(workspace.Destination, "An Author", "Saga")).Select(folder => Path.GetFileName(folder)).Order();
+
+    private static OpenAudible SagaBook(TempWorkspace workspace, string filename, string number)
+    {
+        workspace.WriteSourceFile($"{filename}.m4b", filename);
+        return TempWorkspace.Book("Foo", filename: filename, seriesName: "Saga", seriesSequence: number, asin: filename);
     }
 
     [Fact]
@@ -1665,7 +2118,7 @@ public class FileSorterTests
             : ["An Author/Saga/Book 1/Foo.mp3", "An Author/Saga/Book 1/Foo.pdf"];
         Assert.Equal(files, workspace.DestinationFiles());
         Assert.Equal(files.Select(file => file.Split('/')[^1]), LibraryManifest.Load(workspace.Destination).Get("x")!.Files.Order(StringComparer.Ordinal));
-        Assert.Empty(summary.Problems);
+        Assert.Equal(formatChanged ? 1 : 0, summary.Problems.Count);
 
         // So a later book of the title finds nothing of the first in the folder it is given.
         workspace.WriteSourceFile("foo2.mp3", "y-audio");
@@ -1673,6 +2126,131 @@ public class FileSorterTests
         await Sort(workspace, moved, TempWorkspace.Book(title: "Foo", filename: "foo2", asin: "Y", m4b: null, mp3: "Yes", pdf: "Yes"));
         Assert.Equal("x-pdf", ReadDestination(workspace, "An Author", "Saga", "Book 1", "Foo.pdf"));
         Assert.Equal("y-pdf", ReadDestination(workspace, "An Author", "Foo", "Foo.pdf"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_older_format_is_kept_and_named_once_by_the_sort_that_puts_the_new_one_beside_it(bool wasKilled)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("foo.mp3", "mp3");
+        await Sort(workspace, TempWorkspace.Book(title: "Foo", filename: "foo", asin: "X", m4b: null, mp3: "Yes"));
+        File.Delete(Path.Combine(workspace.Source, "foo.mp3"));
+        workspace.WriteSourceFile("foo.m4b", "m4b");
+        var book = TempWorkspace.Book(title: "Foo", filename: "foo", asin: "X");
+        var recordPath = Path.Combine(workspace.Destination, LibraryManifest.FileName);
+        var record = File.ReadAllBytes(recordPath);
+        if (wasKilled)
+        {
+            // The new format is in place, and the person never got to read about it.
+            await Sort(workspace, book);
+            File.WriteAllBytes(recordPath, record);
+        }
+
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [book]);
+        var summary = await Sort(workspace, book);
+
+        var problem = Assert.Single(summary.Problems);
+        Assert.Equal(SortProblemKind.Warning, problem.Kind);
+        Assert.Contains($"\"{Path.Combine("An Author", "Foo", "Foo.mp3")}\", stays beside the new \"Foo.m4b\"", problem.Message);
+        Assert.Equal(summary.Problems, preview.Problems);
+        Assert.Equal(["An Author/Foo/Foo.m4b", "An Author/Foo/Foo.mp3"], workspace.DestinationFiles());
+        Assert.Equal(["Foo.m4b", "Foo.mp3"], LibraryManifest.Load(workspace.Destination).Get("x")!.Files.Order());
+
+        // Not again, also when the book gets a new download or moves.
+        workspace.WriteSourceFile("foo.m4b", "m4b again");
+        Assert.Empty((await Sort(workspace, book)).Problems);
+        Assert.Empty((await Sort(workspace, TempWorkspace.Book(title: "Foo", filename: "foo", asin: "X", seriesName: "Saga"))).Problems);
+        Assert.Equal(["An Author/Saga/Foo/Foo.m4b", "An Author/Saga/Foo/Foo.mp3"], workspace.DestinationFiles());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_older_format_is_named_also_when_the_sort_does_not_get_past_the_pdf(bool isCanceled)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("foo.mp3", "mp3");
+        await Sort(workspace, TempWorkspace.Book(title: "Foo", filename: "foo", asin: "X", m4b: null, mp3: "Yes"));
+        File.Delete(Path.Combine(workspace.Source, "foo.mp3"));
+        workspace.WriteSourceFile("foo.m4b", "m4b");
+        workspace.WriteSourceFile("foo.pdf", "pdf");
+        var book = TempWorkspace.Book(title: "Foo", filename: "foo", asin: "X");
+
+        using var cancellation = new CancellationTokenSource();
+        var problems = new List<SortProblem>();
+        var sorter = new FileSorter
+        {
+            NewFiles = manifest => new HookedFiles(manifest)
+            {
+                OnCopy = destination =>
+                {
+                    if (!destination.EndsWith(".pdf", StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    cancellation.Cancel();
+                    if (!isCanceled)
+                    {
+                        throw new IOException("No space left on device.");
+                    }
+                }
+            }
+        };
+        var stopped = await Record.ExceptionAsync(() => sorter.SortAudioFiles(
+            workspace.Source, workspace.Destination, [book],
+            progress: new InlineProgress(report => problems = [.. report.Problems]), cancellationToken: isCanceled ? cancellation.Token : CancellationToken.None));
+
+        Assert.Equal(isCanceled, stopped is OperationCanceledException);
+        var problem = Assert.Single(problems);
+        Assert.Contains($"\"{Path.Combine("An Author", "Foo", "Foo.mp3")}\", stays beside the new \"Foo.m4b\"", problem.Message);
+        Assert.Equal(!isCanceled, problem.Message.StartsWith("Could not copy the file: No space left on device. The book's older copy", StringComparison.Ordinal));
+        Assert.Empty((await Sort(workspace, book)).Problems);
+        Assert.Equal(["An Author/Foo/Foo.m4b", "An Author/Foo/Foo.mp3", "An Author/Foo/Foo.pdf"], workspace.DestinationFiles());
+    }
+
+    [Fact]
+    public async Task A_book_that_cannot_be_copied_leaves_no_empty_folders()
+    {
+        using var workspace = new TempWorkspace();
+        var source = workspace.WriteSourceFile("a.m4b", "a-audio");
+        var book = TempWorkspace.Book(title: "Title", filename: "a", asin: "A1", seriesName: "S", seriesSequence: "1");
+        Directory.CreateDirectory(Path.Combine(workspace.Destination, "An Author", "Mine"));
+
+        using (new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Equal(SortCounts.Empty with { Failed = 1 }, (await Sort(workspace, book)).Counts);
+            Assert.Equal(["An Author", "An Author/Mine"], workspace.DestinationDirectories());
+
+            // One that was there before the sort is not its to remove.
+            Directory.CreateDirectory(Path.Combine(workspace.Destination, "An Author", "S"));
+            await Sort(workspace, book);
+            Assert.Equal(["An Author", "An Author/Mine", "An Author/S"], workspace.DestinationDirectories());
+        }
+
+        await Sort(workspace, book);
+        Assert.Equal(["An Author/S/Book 1/Title.m4b"], workspace.DestinationFiles());
+    }
+
+    [Fact]
+    public async Task A_folder_made_for_a_book_that_failed_does_not_keep_an_emptied_one_from_being_removed()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", "a-audio");
+        await Sort(workspace, TempWorkspace.Book(title: "A", filename: "a", asin: "A1", seriesName: "S"));
+
+        // The one book of the series leaves it, and a new one that cannot be read would join.
+        using (new FileStream(workspace.WriteSourceFile("b.m4b", "b-audio"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await Sort(
+                workspace,
+                TempWorkspace.Book(title: "A", filename: "a", asin: "A1"),
+                TempWorkspace.Book(title: "B", filename: "b", asin: "B1", seriesName: "S"));
+        }
+
+        Assert.Equal(["An Author", "An Author/A"], workspace.DestinationDirectories());
     }
 
     [Fact]
@@ -1781,6 +2359,70 @@ public class FileSorterTests
         Assert.Equal(Path.Combine(workspace.Destination, "An Author", "Foo"), Assert.Single(LibraryManifest.Load(workspace.Destination).Books).Value.Folder);
     }
 
+    [Theory]
+    [InlineData("UK", "Foo", "An Author/Foo/Foo.m4b", 1, 0)]
+    [InlineData("UK", "Foo: The Novel", "An Author/Foo The Novel/Foo The Novel.m4b", 0, 1)]
+    [InlineData(null, "Foo", "An Author/Foo/Foo.m4b", 1, 0)]
+    public async Task A_book_whose_asin_changes_is_not_copied_again(string? asin, string title, string expected, int upToDate, int moved)
+    {
+        // Another account's listing is the only one left, or the export gives another ASIN, or none.
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("foo.m4b", "audio");
+        await Sort(workspace, TempWorkspace.Book(title: "Foo", filename: "foo", asin: "US"));
+        var book = TempWorkspace.Book(title: title, filename: "foo", asin: asin);
+
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [book]);
+        var summary = await Sort(workspace, book);
+        workspace.WriteSourceFile("foo.m4b", "audio, downloaded again");
+        var updated = await Sort(workspace, book);
+
+        Assert.Equal(SortCounts.Empty with { UpToDate = upToDate, Moved = moved }, summary.Counts);
+        Assert.Equal(summary.Counts, preview.Counts);
+        Assert.Empty(summary.Problems);
+        Assert.Equal(SortCounts.Empty with { Updated = 1 }, updated.Counts);
+        Assert.Equal([expected], workspace.DestinationFiles());
+        Assert.Equal(asin is null ? "file:foo.m4b" : "uk", Assert.Single(LibraryManifest.Load(workspace.Destination).Books).Key);
+    }
+
+    [Fact]
+    public async Task A_book_back_under_another_file_name_than_the_one_another_book_took_is_not_copied_again()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("shared.m4b", "dune");
+        await Sort(workspace, TempWorkspace.Book(title: "Dune", filename: "shared"));
+        workspace.WriteSourceFile("shared.m4b", "foo");
+        var foo = TempWorkspace.Book(title: "Foo", filename: "shared");
+        await Sort(workspace, foo);
+        workspace.WriteSourceFile("dune.m4b", "dune");
+
+        var summary = await Sort(workspace, foo, TempWorkspace.Book(title: "Dune", filename: "dune"));
+
+        Assert.Equal(SortCounts.Empty with { UpToDate = 2 }, summary.Counts);
+        Assert.Equal(["An Author/Dune/Dune.m4b", "An Author/Foo/Foo.m4b"], workspace.DestinationFiles());
+        Assert.Equal(["file:dune.m4b", "file:shared.m4b"], LibraryManifest.Load(workspace.Destination).Books.Keys.Order());
+    }
+
+    [Theory]
+    [InlineData("another recording", false)]
+    [InlineData("audio", true)]
+    public async Task A_book_never_takes_the_record_of_one_with_other_audio_or_that_is_still_listed(string download, bool isListed)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("first.m4b", "audio");
+        var first = TempWorkspace.Book(title: "Foo", filename: "first", asin: "A");
+        await Sort(workspace, first);
+        File.Delete(Path.Combine(workspace.Source, "first.m4b"));
+        workspace.WriteSourceFile("second.m4b", download);
+        var second = TempWorkspace.Book(title: "Foo", filename: "second", asin: "B");
+
+        var summary = await Sort(workspace, isListed ? [second, first] : [second]);
+
+        Assert.Equal(1, summary.Counts.New);
+        Assert.Equal("audio", ReadDestination(workspace, "An Author", "Foo", "Foo.m4b"));
+        Assert.Equal(download, ReadDestination(workspace, "An Author", "Foo (2)", "Foo.m4b"));
+        Assert.Equal(["a", "b"], LibraryManifest.Load(workspace.Destination).Books.Keys.Order());
+    }
+
     [Fact]
     public async Task A_sort_that_changes_nothing_leaves_the_manifest_as_it_is()
     {
@@ -1798,28 +2440,60 @@ public class FileSorterTests
     }
 
     [Fact]
-    public async Task A_book_whose_update_fails_after_it_moved_is_recorded_in_its_new_folder()
+    public async Task A_book_whose_update_fails_stays_whole_in_its_old_folder()
     {
         using var workspace = new TempWorkspace();
-        workspace.WriteSourceFile("a.m4b", "a-only-copy");
+        workspace.WriteSourceFile("a.m4b", "a-audio");
         workspace.WriteSourceFile("a.pdf", "a-pdf");
         await Sort(workspace, TempWorkspace.Book(title: "Title", filename: "a", pdf: "a.pdf", asin: "A1"));
 
-        // It joins a series and its PDF was re-released; a folder where the PDF's partial copy goes fails that copy.
+        // It joins a series, and both its files were re-released; a folder where the PDF's partial copy goes fails that copy.
+        workspace.WriteSourceFile("a.m4b", "a-audio-re-released");
         workspace.WriteSourceFile("a.pdf", "a-pdf-re-released");
-        var obstacle = Directory.CreateDirectory(Path.Combine(workspace.Destination, "An Author", "S", "Title", "Title.pdf.oabo-partial"));
-        var failed = await Sort(workspace, TempWorkspace.Book(title: "Title", filename: "a", pdf: "a.pdf", asin: "A1", seriesName: "S"));
+        var obstacle = Directory.CreateDirectory(Path.Combine(workspace.Destination, "An Author", "Title", "Title.pdf.oabo-partial"));
+        var moved = TempWorkspace.Book(title: "Title", filename: "a", pdf: "a.pdf", asin: "A1", seriesName: "S");
+        var failed = await Sort(workspace, moved);
         obstacle.Delete();
         Assert.Equal(SortCounts.Empty with { Failed = 1 }, failed.Counts);
-        Assert.Equal(Path.Combine(workspace.Destination, "An Author", "S", "Title"), LibraryManifest.Load(workspace.Destination).Get("a1")?.Folder);
+        Assert.Single(failed.Problems);
+        Assert.Equal(["An Author/Title/Title.m4b", "An Author/Title/Title.pdf"], workspace.DestinationFiles());
 
-        // It leaves the export, and a different book of its title in the series arrives.
-        File.Delete(Path.Combine(workspace.Source, "a.m4b"));
-        workspace.WriteSourceFile("b.m4b", "b-audio");
-        await Sort(workspace, TempWorkspace.Book(title: "Title", filename: "b", asin: "B1", seriesName: "S"));
+        // All of it is on record there, the audio with what it holds since.
+        var entry = LibraryManifest.Load(workspace.Destination).Get("a1");
+        Assert.Equal(["Title.m4b", "Title.pdf"], entry?.Files.Order());
 
-        Assert.Equal("a-only-copy", ReadDestination(workspace, "An Author", "S", "Title", "Title.m4b"));
-        Assert.Equal("b-audio", ReadDestination(workspace, "An Author", "S", "Title (2)", "Title.m4b"));
+        var summary = await Sort(workspace, moved);
+        Assert.Equal(SortCounts.Empty with { Updated = 1 }, summary.Counts);
+        Assert.Empty(summary.Problems);
+        Assert.Equal(["An Author/S/Title/Title.m4b", "An Author/S/Title/Title.pdf"], workspace.DestinationFiles());
+        Assert.Equal("a-audio-re-released", ReadDestination(workspace, "An Author", "S", "Title", "Title.m4b"));
+        Assert.Equal("a-pdf-re-released", ReadDestination(workspace, "An Author", "S", "Title", "Title.pdf"));
+    }
+
+    [Fact]
+    public async Task A_book_whose_audio_cannot_be_moved_keeps_its_other_files_with_it()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", "a-audio");
+        workspace.WriteSourceFile("a.pdf", "a-pdf");
+        await Sort(workspace, TempWorkspace.Book(title: "Old", filename: "a", pdf: "a.pdf", asin: "A1"));
+        var recorded = workspace.DestinationFiles();
+
+        // A folder is in the way of the audio only.
+        var obstacle = Directory.CreateDirectory(Path.Combine(workspace.Destination, "An Author", "New", "New.m4b"));
+        var renamed = TempWorkspace.Book(title: "New", filename: "a", pdf: "a.pdf", asin: "A1");
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [renamed]);
+        var failed = await Sort(workspace, renamed);
+        obstacle.Delete();
+
+        Assert.Equal(SortCounts.Empty with { Failed = 1 }, failed.Counts);
+        Assert.Equal(failed.Counts, preview.Counts);
+        Assert.Single(failed.Problems);
+        Assert.Equal(recorded, workspace.DestinationFiles());
+        Assert.Equal(["Old.m4b", "Old.pdf"], LibraryManifest.Load(workspace.Destination).Get("a1")?.Files.Order());
+
+        Assert.Equal(SortCounts.Empty with { Moved = 1 }, (await Sort(workspace, renamed)).Counts);
+        Assert.Equal(["An Author/New/New.m4b", "An Author/New/New.pdf"], workspace.DestinationFiles());
     }
 
     [Fact]
@@ -2229,6 +2903,21 @@ public class FileSorterTests
     }
 
     [Fact]
+    public async Task A_loose_recording_beside_a_book_folder_is_named_with_the_folder_it_keeps_a_book_from()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("foo.m4b", "audio");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Foo", "Foo.m4b"), "another recording");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Foo", "Inner", "Inner.m4b"), "inner");
+
+        var summary = await Sort(workspace, TempWorkspace.Book(title: "Foo", filename: "foo"));
+
+        var message = Assert.Single(summary.Problems).Message;
+        Assert.Contains($"Left \"{Path.Combine("An Author", "Foo")}\" alone", message);
+        Assert.Contains($"Left \"{Path.Combine("An Author", "Foo", "Foo.m4b")}\" where it was", message);
+    }
+
+    [Fact]
     public async Task A_loose_file_in_a_folder_a_file_is_adopted_from_is_named()
     {
         // The book's old folder has come to hold another book's folder, so its old audio lies beside it.
@@ -2301,7 +2990,9 @@ public class FileSorterTests
         Assert.Equal(["An Author/Emma (2)/Emma.m4b", "An Author/Emma (2)/Emma.mp3", "An Author/Emma/Emma.mp3"], workspace.DestinationFiles());
         Assert.Equal("a person's own tags", ReadDestination(workspace, "An Author", "Emma", "Emma.mp3"));
         Assert.Equal(SortCounts.Empty with { New = 1 }, summary.Counts);
-        Assert.Contains("Emma\" alone", Assert.Single(summary.Problems).Message);
+        Assert.Equal(2, summary.Problems.Count);
+        Assert.Contains(summary.Problems, problem => problem.Message.Contains("Emma\" alone"));
+        Assert.Contains(summary.Problems, problem => problem.Message.Contains($"\"{Path.Combine("An Author", "Emma (2)", "Emma.m4b")}\", stays beside the new"));
     }
 
     [Fact]

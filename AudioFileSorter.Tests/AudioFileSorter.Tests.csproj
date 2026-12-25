@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="name-keys.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="series-numbers.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

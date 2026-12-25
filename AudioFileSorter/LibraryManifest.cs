@@ -60,6 +60,9 @@ public sealed class LibraryManifest
 
     private readonly Dictionary<string, ManifestEntry> _books = new(StringComparer.Ordinal);
 
+    /// <summary>See <see cref="ChangedFiles"/>.</summary>
+    private readonly Dictionary<string, ManifestEntry> _changed = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Where <see cref="Save"/> keeps the file it found that was not a manifest before writing over it,
     /// as it may be a newer version's record or one a person wants back. Null when there is none to keep.
@@ -89,6 +92,27 @@ public sealed class LibraryManifest
     public IReadOnlyDictionary<string, ManifestEntry> Books => _books;
 
     public ManifestEntry? Get(string bookId) => _books.GetValueOrDefault(bookId);
+
+    /// <summary>
+    /// The files dropped when the record was read, as they no longer hold what they held when they went on record for the
+    /// book, all in one folder. A person may have changed them, or a sort that was killed before it could save its record
+    /// brought them up to date: only what they hold now tells. Until <see cref="ForgetChangedFiles"/> they are saved as they were
+    /// recorded, or a sort killed before it is through would leave the next one without them.
+    /// </summary>
+    internal IReadOnlyList<string> ChangedFiles(string bookId) =>
+        _changed.TryGetValue(bookId, out var entry) ? [.. entry.Files.Select(name => Path.Combine(entry.Folder, name))] : [];
+
+    internal void ForgetChangedFiles() => _changed.Clear();
+
+    /// <summary>
+    /// Puts some of the book's <see cref="ChangedFiles"/>, found to be the book's all the same, on record again with what they hold
+    /// now. A book that is listed twice may have put them back before.
+    /// </summary>
+    internal bool PutBack(string bookId, IReadOnlyList<string> files, string title)
+    {
+        var entry = Get(bookId) ?? new ManifestEntry(Path.GetDirectoryName(files[0])!, [], title);
+        return Set(bookId, entry with { Files = [.. entry.Files.Union(files.Select(file => Path.GetFileName(file)))] });
+    }
 
     /// <summary>
     /// Records where a book is filed, in place of anything recorded for it before. Refused, and
@@ -212,11 +236,11 @@ public sealed class LibraryManifest
         return id;
     }
 
-    /// <summary>Records what is recorded under <paramref name="leftBehindId"/> for <paramref name="bookId"/> again, which nothing else is recorded for.</summary>
-    internal void TakeBack(string leftBehindId, string bookId)
+    /// <summary>Records what is recorded under <paramref name="id"/> for <paramref name="bookId"/> instead, which nothing else is recorded for.</summary>
+    internal void Rename(string id, string bookId)
     {
-        _books.Add(bookId, _books[leftBehindId]);
-        _books.Remove(leftBehindId);
+        _books.Add(bookId, _books[id]);
+        _books.Remove(id);
     }
 
     /// <summary>
@@ -259,9 +283,15 @@ public sealed class LibraryManifest
             var disk = new DiskNames();
             foreach (var book in books.EnumerateObject())
             {
-                if (manifest.ReadEntry(book.Value, disk) is { } entry && folders.Add(entry.Folder))
+                var entry = manifest.ReadEntry(book.Value, disk, out var changed);
+                if (entry is not null && folders.Add(entry.Folder))
                 {
                     manifest._books.TryAdd(book.Name, entry);
+                }
+
+                if (changed is not null)
+                {
+                    manifest._changed.TryAdd(book.Name, changed);
                 }
             }
 
@@ -307,12 +337,21 @@ public sealed class LibraryManifest
     {
         // Sorted, so a person comparing two versions of the file sees what changed and nothing else.
         var books = new SortedDictionary<string, object>(StringComparer.Ordinal);
-        foreach (var (bookId, entry) in _books)
+        foreach (var (bookId, entry) in _books.Concat(_changed.Select(WithWhatIsOnRecord)))
         {
             var files = entry.Files.Select(name => entry.Stamps.TryGetValue(name, out var stamp)
                 ? (object)new { name, size = stamp.Size, sample = stamp.Sample, hash = stamp.Hash, written = stamp.WrittenUtc }
                 : new { name });
             books[bookId] = new { folder = RelativeFolder(entry.Folder), files, title = entry.Title };
+        }
+
+        KeyValuePair<string, ManifestEntry> WithWhatIsOnRecord(KeyValuePair<string, ManifestEntry> changed)
+        {
+            return Get(changed.Key) is not { } entry ? changed : new(changed.Key, entry with
+            {
+                Files = [.. entry.Files.Union(changed.Value.Files)],
+                Stamps = entry.Stamps.UnionBy(changed.Value.Stamps, file => file.Key).ToDictionary()
+            });
         }
 
         var file = new { format = FormatName, version = FormatVersion, note = Note, books };
@@ -348,8 +387,10 @@ public sealed class LibraryManifest
     }
 
     /// <summary>One book's entry, or null when it is malformed, leads outside the destination, or its files are gone.</summary>
-    private ManifestEntry? ReadEntry(JsonElement element, DiskNames disk)
+    /// <param name="changed">The same entry with those of its files that are there and hold something else by now, or null when there are none.</param>
+    private ManifestEntry? ReadEntry(JsonElement element, DiskNames disk, out ManifestEntry? changed)
     {
+        changed = null;
         if (element.ValueKind != JsonValueKind.Object ||
             !element.TryGetProperty("folder", out var folderElement) || folderElement.ValueKind != JsonValueKind.String ||
             !element.TryGetProperty("files", out var filesElement) || filesElement.ValueKind != JsonValueKind.Array)
@@ -369,6 +410,7 @@ public sealed class LibraryManifest
         var canLook = Directory.Exists(folder) && disk.In(folder) is not null;
         var files = new List<string>();
         var stamps = new Dictionary<string, ContentStamp>(StringComparer.Ordinal);
+        var changedStamps = new Dictionary<string, ContentStamp>(StringComparer.Ordinal);
         foreach (var file in filesElement.EnumerateArray())
         {
             // A file on record with nothing to tell it by (a hand edit, an earlier build's record) proves nothing.
@@ -378,8 +420,19 @@ public sealed class LibraryManifest
             }
 
             var name = disk.NameIn(folder, recordedName);
-            if (stamps.ContainsKey(name) || (canLook && !StillHolds(Path.Combine(folder, name), stamp)))
+            var path = Path.Combine(folder, name);
+            if (stamps.ContainsKey(name))
             {
+                continue;
+            }
+
+            if (canLook && !StillHolds(path, stamp))
+            {
+                if (File.Exists(path))
+                {
+                    changedStamps[name] = stamp;
+                }
+
                 continue;
             }
 
@@ -391,6 +444,7 @@ public sealed class LibraryManifest
             ? titleElement.GetString()!
             : string.Empty;
 
+        changed = changedStamps.Count == 0 ? null : new ManifestEntry(folder, [.. changedStamps.Keys], title) { Stamps = changedStamps };
         return files.Count == 0 ? null : new ManifestEntry(folder, files, title) { Stamps = stamps };
     }
 

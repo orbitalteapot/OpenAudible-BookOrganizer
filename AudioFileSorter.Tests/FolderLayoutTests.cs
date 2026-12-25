@@ -148,6 +148,20 @@ public class FolderLayoutTests
     }
 
     [Fact]
+    public async Task What_macOS_leaves_in_the_folders_of_a_series_keeps_no_book_out_of_it()
+    {
+        using var workspace = new TempWorkspace();
+        var books = Dune(workspace);
+        await Sort(workspace, FolderLayout.BookNumber, books);
+        workspace.WriteDestinationFile(Path.Combine("Frank Herbert", "Dune", "Book 2", "._Dune Messiah.m4b"), "companion");
+
+        var summary = await Sort(workspace, FolderLayout.AuthorTitle, books);
+
+        Assert.Equal(SortCounts.Empty with { Moved = 2, UpToDate = 1 }, summary.Counts);
+        Assert.Contains("Frank Herbert/Dune/Dune.m4b", workspace.DestinationFiles());
+    }
+
+    [Fact]
     public async Task A_book_never_lies_in_the_folder_of_a_series_that_still_holds_a_book()
     {
         using var workspace = new TempWorkspace();

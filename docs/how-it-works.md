@@ -97,7 +97,7 @@ introduction and the like are left out. A book without an author goes under `Unk
 
 **Spellings.** "J.K. Example" and "JK Example" are one author and share a folder: the one that is there already. In the
 same way, a series keeps its folder when its name gains or loses a "The" at the start, or "Series", "Saga" or "Cycle" at
-the end.
+the end. Vowel signs, as in Hindi or Tamil, and a `+` or `#` after a letter do count: C, C++ and C# are three names.
 
 **Series numbers.** `2.5` becomes `Book 2.5`, `.5` becomes `Book 0.5`, and a volume with several books keeps its range,
 such as `Book 1-3`.
@@ -109,10 +109,12 @@ can then move between computers. Very long names are cut at 200 characters, or s
 
 - When two books share a short title, their full titles are used if those differ.
 - When everything is the same, or two books in a series have the same number, the second gets a folder ending in ` (2)`.
+  It loses that again once no other book needs the name, unless there are other files in its folder or in the one without
+  the ` (2)`: yours, or those of a player, such as the `metadata.json` of Audiobookshelf.
 - A single book that is named like a series by the same author gets the ` (2)`, so it never lies among the series'
   folders.
 
-A book keeps the folder it was given, whatever order the export is in next time.
+Otherwise a book keeps the folder it was given, whatever order the export is in next time.
 
 ## When a book counts as changed
 
@@ -129,8 +131,9 @@ so keep it somewhere else if you want both.
 
 ## If you change files in the library yourself
 
-**Files you add** are left alone: notes, playlists, or audiobooks from elsewhere. A folder that has something in it is
-never removed.
+**Files you add** are left alone: notes, playlists, or audiobooks from elsewhere. A folder of your own inside a book's
+folder, such as `Extras`, is fine too. Your files stay where they are when the book moves. If the book later comes back to a
+folder where you keep audio of your own, it gets a ` (2)`. A folder that has something in it is never removed.
 
 **If you change an audiobook in the library,** for example its tags, the organizer no longer sees its own copy there.
 Yours is never overwritten. But at the next sort, a fresh copy from the source folder goes in a folder beside it, ending
@@ -156,11 +159,16 @@ folder.
 
 ## When books move
 
-A book moves to a new folder, inside the library, when its author, series, number or title has changed in the export, or
-when you choose another layout. Everything the organizer put in its folder moves with it. Nothing is copied again, unless
-a folder is on another disk. Folders this leaves empty are removed.
+A book moves to a new folder, inside the library, when its author, series, number or title has changed in the export, when
+it no longer needs its ` (2)`, or when you choose another layout. Everything the organizer put in its folder moves with
+it. Nothing is copied again, unless a folder is on another disk. If two books swap numbers, one has a ` (2)` until the
+next sort.
 
-A file that is not provably the book's stays behind, and **Problems** names it.
+Folders this leaves empty are removed. After a crash or a power cut some can stay; you can delete them. A folder in which
+a NAS or Windows keeps something of its own, such as `@eaDir` or `Thumbs.db`, stays too.
+
+A file that is not provably the book's stays behind, and **Problems** names it. If the book's audio or PDF cannot be read,
+the whole book stays where it is until a later sort can read it.
 
 ### Libraries sorted by version 3
 
@@ -173,6 +181,8 @@ The first sort with version 4 may move a few books:
   **Problems**. If it is an old copy, delete it.
 - **Books with the same series number,** which version 3.1.2 and older put in one folder, get a folder each. If a copy of a
   book is still in another book's folder, **Problems** names it. Delete it only if you did not change it.
+- **Names that differ only in vowel signs, or in a `+` or `#`,** as in Hindi, or C++ and C#, get folders of their own.
+- **Folders ending in ` (2)`** lose that when no other book needs the name.
 
 An automatic sort that you had set up in version 3 makes these moves too. Press **Preview** soon after updating to see
 them first.
@@ -225,4 +235,6 @@ they are.
   itself. If yours is not read well, use CSV and please
   [report it](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/issues).
 - **If a cover changes its type,** say from `.jpg` to `.png`, the old picture stays beside the new one.
+- **If a book is downloaded in another format,** say `.m4b` after `.mp3`, the older file stays beside the new one, and
+  **Problems** names it once. Delete it if you do not want both.
 - **It does not write tags** into your audio files, convert them, or split them into chapters.

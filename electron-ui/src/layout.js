@@ -136,18 +136,37 @@ export function bookFolders(book, layout = DEFAULT_LAYOUT) {
   return [author, { name: series, numbered: false }, own];
 }
 
-/** What two spellings of a name have in common, as the backend compares them (PathSanitizer.NormalizeComparisonKey). */
-function nameKey(name) {
-  const text = String(name ?? '').trim().normalize('NFC').toLowerCase();
-  const key = text
-    .replace(/(?<=\p{Nd})[-\u2013\u2014](?=\p{Nd})/gu, '-')
-    .replace(/(?<!\p{Nd})[.-]|[.-](?!\p{Nd})|[^\p{L}\p{Nd}.-]/gu, '');
-  return key || text;
+// Vowels of Hebrew and Arabic, which are mostly left out, and what only chooses how a character looks or joins.
+const OPTIONAL_MARK = /[\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\ufe00-\ufe0f]|\p{Cf}/u;
+
+/** The letters and digits, and what is no mere punctuation beside them, one character at a time as the backend does. */
+function lettersAndDigits(text) {
+  const isDigit = (char) => /\p{Nd}/u.test(char ?? '');
+  let key = '';
+  let followsLetter = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (/[\p{L}\p{Nd}]/u.test(char) || (followsLetter && /[+#]/.test(char))) {
+      key += char;
+      followsLetter = true;
+    } else if (followsLetter && /[\p{M}\p{Cf}]/u.test(char)) {
+      if (!OPTIONAL_MARK.test(char)) key += char;
+    } else {
+      followsLetter = false;
+      if (/[.\-\u2013\u2014]/.test(char) && isDigit(text[i - 1]) && isDigit(text[i + 1])) key += char === '.' ? '.' : '-';
+    }
+  }
+  return key;
 }
 
+// Each character by itself: together, a Greek capital sigma would depend on where it stands.
+const folded = (name) => Array.from(String(name ?? '').trim().normalize('NFC'), (char) => char.toLowerCase()).join('');
+
+/** What two spellings of a name have in common, as the backend compares them (PathSanitizer.NormalizeComparisonKey). */
+export const nameKey = (name) => lettersAndDigits(folded(name)) || folded(name);
+
 /** The same for a series: "The Wheel of Time" is "Wheel of Time Series" (PathSanitizer.NormalizeSeriesKey). */
-const seriesKey = (name) =>
-  nameKey(String(name ?? '').trim().toLowerCase().replace(/^(?:the|an?) /, '').replace(/ (?:series|saga|cycle)$/, ''));
+export const seriesKey = (name) => nameKey(folded(name).replace(/^(?:the|an?) /, '').replace(/ (?:series|saga|cycle)$/, ''));
 
 /**
  * The books as the backend names them with the whole library at hand, in the order of `books`: by the full

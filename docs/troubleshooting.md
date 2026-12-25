@@ -126,10 +126,11 @@ began".** The drive went away during the sort. Connect it and sort again; it goe
 
 ## Books in the wrong place, or twice
 
-**A folder ends in " (2)".** Either there are two books with the same name or number, or there were and you keep files of your
-own in the folder, or there was another recording in the folder the book belongs in. In that last case, **Problems** says
-"Left … alone: it holds a recording named like this book that differs from the download". That is an old copy, or one
-[you changed](how-it-works.md#if-you-change-files-in-the-library-yourself). Delete the one you do not want.
+**A folder ends in " (2)".** Either there are two books with the same name or number, or there were and other files are in
+the folder or in the one without the " (2)", yours or those of a player, or there was another recording in the folder the
+book belongs in. In that last case, **Problems** says "Left … alone: it holds a recording named like this book that
+differs from the download". That is an old copy, or one [you
+changed](how-it-works.md#if-you-change-files-in-the-library-yourself). Delete the one you do not want.
 
 **"The book's older copy in another format … stays beside the new".** The book was downloaded in another format than
 before. The organizer never deletes a book, so both are there. Delete the older one if you do not want both.

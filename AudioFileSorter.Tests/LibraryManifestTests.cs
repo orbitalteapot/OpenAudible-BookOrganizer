@@ -94,6 +94,40 @@ public class LibraryManifestTests
 
         Assert.Equal(["Foo.pdf"], loaded.Get("b4")?.Files);
         Assert.Null(loaded.Get("b5"));
+
+        // For good, once a sort has looked at them.
+        loaded.ForgetChangedFiles();
+        loaded.Save();
+        loaded = LibraryManifest.Load(workspace.Destination);
+        Assert.Empty(loaded.ChangedFiles("b4"));
+        Assert.Empty(loaded.ChangedFiles("b5"));
+    }
+
+    [Fact]
+    public void A_file_that_was_forgotten_can_be_put_back_with_what_it_holds_now()
+    {
+        using var workspace = new TempWorkspace();
+        var folder = Path.Combine(workspace.Destination, "An Author", "Foo");
+        var changed = workspace.WriteDestinationFile(Path.Combine(folder, "Foo.m4b"), "audio");
+        var deleted = workspace.WriteDestinationFile(Path.Combine(folder, "Foo.pdf"), "pdf");
+        var manifest = LibraryManifest.Load(workspace.Destination);
+        manifest.Set("b4", new ManifestEntry(folder, ["Foo.m4b", "Foo.pdf"], "Foo"));
+        manifest.Save();
+        File.WriteAllText(changed, "new audio");
+        File.Delete(deleted);
+
+        var loaded = LibraryManifest.Load(workspace.Destination);
+        Assert.Null(loaded.Get("b4"));
+        Assert.Equal([changed], loaded.ChangedFiles("b4"));
+
+        // Saved before a sort looks at it, for the next one should that be killed.
+        loaded.Save();
+        loaded = LibraryManifest.Load(workspace.Destination);
+        Assert.Equal([changed], loaded.ChangedFiles("b4"));
+
+        Assert.True(loaded.PutBack("b4", loaded.ChangedFiles("b4"), "Foo"));
+        Assert.Equal(["Foo.m4b"], loaded.Get("b4")?.Files);
+        Assert.True(loaded.IsRecorded("b4", changed));
     }
 
     [Fact]

@@ -74,6 +74,15 @@ public sealed record PlannedCopy
     public bool WaitsForFolder { get; init; }
 
     /// <summary>
+    /// The files another book moves out of the book's folder first, as when a series is numbered anew and book 2 becomes
+    /// book 3. The book is only sorted once they have gone, and left where it is when they have not.
+    /// </summary>
+    public IReadOnlyList<string> WaitsForFiles { get; init; } = [];
+
+    /// <summary>How many books have to move, one after the other, before this one can (see <see cref="WaitsForFiles"/>).</summary>
+    public int Turn { get; init; }
+
+    /// <summary>
     /// Why this book cannot be written (when <see cref="HasWork"/> is false), or an issue worth
     /// surfacing about one that can. Null when all is well.
     /// </summary>

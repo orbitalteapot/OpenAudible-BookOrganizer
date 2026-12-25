@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-// The backend's own list of what the numbers in an export mean, which its tests go through too.
+// The backend's own lists of when two names are the same and of what the numbers in an export mean, which its
+// tests go through too.
+import NAME_KEYS from '../../AudioFileSorter.Tests/name-keys.json';
 import SERIES_NUMBERS from '../../AudioFileSorter.Tests/series-numbers.json';
-import { bookFileStem, bookFolderPath, bookFolders, cleanSegment, FOLDER_LAYOUTS, nameTogether, sequenceNumbers, seriesNumber } from './layout';
+import { bookFileStem, bookFolderPath, bookFolders, cleanSegment, FOLDER_LAYOUTS, nameKey, nameTogether, sequenceNumbers, seriesKey, seriesNumber } from './layout';
 
 const LEGION = {
   title: 'We Are Legion (We Are Bob)',
@@ -126,6 +128,10 @@ describe('a book among the rest of the library', () => {
       'Timothy Zahn/Star Wars Thrawn/Star Wars Thrawn',
       'Timothy Zahn/Star Wars Treason/Star Wars Treason',
     ]);
+  });
+
+  it.each(NAME_KEYS)('compares %j as the backend does', (name, key, ofSeries) => {
+    expect([nameKey(name), seriesKey(name)]).toEqual([key, ofSeries]);
   });
 
   it('is under one spelling of its author and series', () => {

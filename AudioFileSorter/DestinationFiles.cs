@@ -17,6 +17,9 @@ internal abstract class DestinationFiles
     /// <summary>The folders this book's files were moved out of, in order.</summary>
     public List<string> LeftFolders { get; } = [];
 
+    /// <summary>The folders that were not there and were made for this book.</summary>
+    public List<string> CreatedFolders { get; } = [];
+
     /// <summary>What was copied for the book, in bytes.</summary>
     public long BytesWritten { get; protected set; }
 
@@ -37,6 +40,13 @@ internal abstract class DestinationFiles
     /// </returns>
     public abstract Task<bool> MoveAsync(string from, string to, string? source, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Deletes <paramref name="from"/>, whose move to <paramref name="to"/> was cut short once the copy there was made, given
+    /// that both hold the same.
+    /// </summary>
+    /// <returns>False when it cannot be, or they turned out to be one file, reached in two ways. It is left as it was.</returns>
+    public abstract bool FinishMove(string from, string to);
+
     /// <summary>Copies a file of the source folder into place.</summary>
     /// <param name="mayReplace">
     /// Asked once the copy is made, which can take minutes, whether the file at <paramref name="destination"/> is still the
@@ -53,16 +63,19 @@ internal abstract class DestinationFiles
     {
         return Directory.Exists(folder) && Directory.EnumerateDirectories(folder)
             .Where(inner => !string.Equals(inner, except, PathSanitizer.PathComparison))
-            .Any(inner => Directory.EnumerateFiles(inner).Any(file => SourceFileLocator.IsAudioFile(file) && Exists(file)));
+            .Any(inner => Directory.EnumerateFiles(inner).Any(file =>
+                SourceFileLocator.IsAudioFile(file) && !DestinationListing.IsNoOnes(Path.GetFileName(file)) && Exists(file)));
     }
 }
 
 /// <summary>Does it.</summary>
 /// <param name="manifest">The destination's record, on the disk since before the sort began.</param>
-internal sealed class LiveFiles(LibraryManifest manifest) : DestinationFiles
+internal class LiveFiles(LibraryManifest manifest) : DestinationFiles
 {
     private const int CopyBufferSize = 81920;
-    private const string PartialFileSuffix = ".oabo-partial";
+
+    /// <summary>What a file is called until it is complete, after its name.</summary>
+    internal const string PartialFileSuffix = ".oabo-partial";
 
     /// <summary>What Linux and macOS alike answer when asked to rename a file into another file system.</summary>
     private const int CrossDeviceLink = 18;
@@ -78,6 +91,11 @@ internal sealed class LiveFiles(LibraryManifest manifest) : DestinationFiles
     public override void CreateFolder(string folder)
     {
         manifest.ThrowIfGoneFromDisk();
+        for (var path = folder; path is not null && !Directory.Exists(path); path = Path.GetDirectoryName(path))
+        {
+            CreatedFolders.Add(path);
+        }
+
         Directory.CreateDirectory(folder);
     }
 
@@ -93,6 +111,30 @@ internal sealed class LiveFiles(LibraryManifest manifest) : DestinationFiles
         {
             // The same file under another name: moving it took it out of the source, which is only ever read.
             await RenameOrMoveAcrossAsync(to, from, CancellationToken.None);
+            return false;
+        }
+
+        LeftFolders.Add(Path.GetDirectoryName(Path.GetFullPath(from))!);
+        return true;
+    }
+
+    public override bool FinishMove(string from, string to)
+    {
+        try
+        {
+            var aside = from + PartialFileSuffix;
+            File.Move(from, aside, overwrite: true);
+            if (FileComparison.Stamp(to) is null)
+            {
+                // One file after all, on a disk where FileComparison.AreHeldAsOne does not tell.
+                File.Move(aside, from, overwrite: false);
+                return false;
+            }
+
+            File.Delete(aside);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
             return false;
         }
 
@@ -351,9 +393,15 @@ internal sealed class PreviewFiles(ConcurrentDictionary<string, bool> movedAway)
         RefuseFolder(to);
         _arrived[to] = Readable(from);
         _arrived.Remove(from);
+        movedAway.TryRemove(to, out _);
+        return Task.FromResult(FinishMove(from, to));
+    }
+
+    public override bool FinishMove(string from, string to)
+    {
         movedAway[from] = true;
         LeftFolders.Add(Path.GetDirectoryName(Path.GetFullPath(from))!);
-        return Task.FromResult(true);
+        return true;
     }
 
     public override Task<ContentStamp?> CopyAsync(string source, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken)
