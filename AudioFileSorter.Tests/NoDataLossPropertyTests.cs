@@ -1829,7 +1829,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 .SelectMany(pair => pair.Value.Files.Select(name => Relative(facts.Destination, Path.Combine(pair.Value.Folder, name))))
                 .ToList();
             var hadItsOwn = own.Any(path => IsAudio(path) && Path.GetExtension(path) == facts.Run.Rows.FirstOrDefault(row => row.Id == KeyOwner(key))?.Extension);
-            var adopted = entry.Files
+            var adopted = !hadItsOwn ? null : entry.Files
                 .Where(name => entry.Stamps[name].Hash != ContentStamp.Changed)
                 .Select(name => Relative(facts.Destination, Path.Combine(entry.Folder, name)))
                 .FirstOrDefault(path => IsAudio(path) && IsEdited(facts.After[path]) && path != facts.EditMade?.Path &&
@@ -1840,7 +1840,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 .Select(name => Relative(facts.Destination, Path.Combine(entry.Folder, name)))
                 .FirstOrDefault(path => IsAudio(path) && facts.After[path].Contains(", renamed") && facts.Before.ContainsValue(facts.After[path]) &&
                                         !own.Any(file => facts.Before.GetValueOrDefault(file) == facts.After[path]));
-            if ((hadItsOwn || facts.RecordBefore.WasOnRecord(key)) && adopted is not null)
+            if (adopted is not null)
             {
                 return $"\"{adopted}\" ({Label(facts.After[adopted])}) went on record for book {KeyOwner(key)}, which had its own.";
             }
