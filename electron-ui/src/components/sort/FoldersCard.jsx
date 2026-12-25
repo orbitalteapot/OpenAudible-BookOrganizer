@@ -1,10 +1,8 @@
 import { FileSpreadsheet, FolderOpen, FolderOutput } from 'lucide-react';
-import { choosePath } from '../../desktop';
-import { describePath, PATH_FIELDS, RUN_ACTIVE_PATH_REASON } from '../../paths';
-import Button from '../ui/Button';
-import { Field, PathInput } from '../ui/Field';
-import StatusDot from '../ui/StatusDot';
+import { canChoosePaths, describePath, PATH_FIELDS, RUN_ACTIVE_PATH_REASON } from '../../paths';
+import { PathField } from '../ui/Field';
 import { Card } from '../ui/Surface';
+import usePathPicker from './PathPicker';
 
 const ICONS = { csvPath: FileSpreadsheet, sourcePath: FolderOpen, destinationPath: FolderOutput };
 
@@ -23,9 +21,13 @@ function browseBlockedReason({ variable }, locked, runActive) {
  * `onPicked(field)` is told before a new path is saved, so an error about the old one can go.
  */
 export default function FoldersCard({ settings, update, errors, runActive, isElectron, onPicked }) {
+  const { pick, dialog } = usePathPicker(isElectron);
+  // The desktop app keeps the button on a path the server sets, to say why it is off.
+  const browsable = isElectron || canChoosePaths(settings, isElectron);
+
   const browse = async (pathField) => {
     const { field } = pathField;
-    const path = await choosePath(pathField, settings[field]);
+    const path = await pick(pathField, settings[field], { sortsOnItsOwn: settings.schedule.mode !== 'off' });
     if (!path) return;
     onPicked(field);
     await update({ [field]: path });
@@ -39,33 +41,21 @@ export default function FoldersCard({ settings, update, errors, runActive, isEle
           const blocked = browseBlockedReason(path, settings.locks?.paths, runActive);
 
           return (
-            <Field
+            <PathField
               key={path.field}
               label={path.label}
               description={path.description}
-              hint={<StatusDot tone={status.tone}>{status.text}</StatusDot>}
-            >
-              {(id, hintId) => (
-                <div className="flex gap-2">
-                  <PathInput
-                    id={id}
-                    icon={ICONS[path.field]}
-                    value={settings[path.field]}
-                    placeholder="Not set"
-                    invalid={status.tone === 'critical'}
-                    describedBy={hintId}
-                  />
-                  {isElectron && (
-                    <Button disabledReason={blocked} onClick={() => browse(path)} aria-label={`Browse for the ${path.noun}`}>
-                      Browse
-                    </Button>
-                  )}
-                </div>
-              )}
-            </Field>
+              icon={ICONS[path.field]}
+              value={settings[path.field]}
+              status={status}
+              onBrowse={browsable ? () => browse(path) : undefined}
+              browseLabel={`Browse for the ${path.noun}`}
+              browseBlockedReason={blocked}
+            />
           );
         })}
       </div>
+      {dialog}
     </Card>
   );
 }

@@ -43,7 +43,7 @@ public class SortOptionsTests
     [Fact]
     public void The_default_parallelism_stays_modest()
     {
-        Assert.InRange(SortOptions.DefaultParallelism, 1, 8);
+        Assert.InRange(SortOptions.DefaultParallelism, 2, 8);
         Assert.Equal(SortOptions.DefaultParallelism, SortOptions.Default.MaxParallelism);
     }
 

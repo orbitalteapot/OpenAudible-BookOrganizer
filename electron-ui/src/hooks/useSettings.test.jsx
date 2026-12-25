@@ -102,7 +102,7 @@ describe('useSettings', () => {
         field: 'destinationPath',
       })
     );
-    await act(() => result.current.update({ scheduleIntervalMinutes: 1440 }));
+    await act(() => result.current.update({ schedule: { mode: 'daily' } }));
     // ...and a new source folder is refused on its own account.
     vi.mocked(updateSettings).mockRejectedValueOnce(
       new ApiError('The source folder does not exist.', { status: 400, code: 'notFound', field: 'sourcePath' })
@@ -126,7 +126,7 @@ describe('useSettings', () => {
         field: 'destinationPath',
       })
     );
-    await act(() => result.current.update({ scheduleIntervalMinutes: 1440 }));
+    await act(() => result.current.update({ schedule: { mode: 'daily' } }));
 
     // The folder is there, which it always was; it still cannot be written.
     await act(() => result.current.refresh());
@@ -160,6 +160,35 @@ describe('useSettings', () => {
     await expect(Promise.all(saves)).resolves.toEqual([null, null]);
     expect(result.current.settings.comparisonMode).toBe('full');
     expect(result.current.saving).toBe(false);
+  });
+
+  it('says when everything on its way has been saved, and what was refused of it', async () => {
+    const { result } = await renderLoaded();
+    await expect(result.current.saved()).resolves.toBeNull();
+
+    const [first, second] = [deferred(), deferred()];
+    vi.mocked(updateSettings).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    // The folders do not answer, which is nothing a save has to do with.
+    vi.mocked(getSettings).mockReturnValue(new Promise(() => {}));
+    let outcome;
+    act(() => {
+      result.current.update({ copySpeed: 'gentle' });
+      result.current.saved().then((refused) => (outcome = refused));
+    });
+    // One more while the first is still being waited for.
+    act(() => {
+      result.current.update({ comparisonMode: 'full' });
+      result.current.refresh();
+    });
+
+    const refusal = new ApiError('The settings file cannot be written.', { status: 500 });
+    await act(async () => first.reject(refusal));
+    expect(outcome).toBeUndefined();
+    await act(async () => second.resolve(settingsResponse({ comparisonMode: 'full' })));
+    await waitFor(() => expect(outcome).toBe(refusal));
+
+    // Refused once is not refused for good.
+    await expect(result.current.saved()).resolves.toBeNull();
   });
 
   it('keeps the saved value and records the error under its field when a save is refused', async () => {
@@ -199,10 +228,10 @@ describe('useSettings', () => {
       )
       .mockResolvedValueOnce(settingsResponse());
 
-    await act(() => result.current.update({ scheduleIntervalMinutes: 1440 }));
+    await act(() => result.current.update({ schedule: { mode: 'daily' } }));
     expect(result.current.fieldErrors.destinationPath).toMatch(/does not exist/);
 
-    await act(() => result.current.update({ scheduleIntervalMinutes: null }));
+    await act(() => result.current.update({ schedule: { mode: 'off' } }));
     expect(result.current.fieldErrors).toEqual({});
   });
 

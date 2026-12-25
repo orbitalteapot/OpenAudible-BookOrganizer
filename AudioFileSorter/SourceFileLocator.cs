@@ -55,6 +55,29 @@ public static class SourceFileLocator
         return null;
     }
 
+    /// <summary>
+    /// The folders a book's files are looked for in: the source folder, and any other the export records
+    /// them in. For watching them for new files, so a watch and a sort can never look in different places.
+    /// </summary>
+    public static IEnumerable<string> FoldersFor(OpenAudible book, string sourceRoot)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+
+        return GetAudioCandidates(book, sourceRoot)
+            .Concat(GetPdfCandidates(book, sourceRoot))
+            .Select(candidate => Path.GetDirectoryName(candidate))
+            .Where(folder => !string.IsNullOrEmpty(folder))
+            .Select(folder => folder!)
+            .Distinct(StringComparer.Ordinal);
+    }
+
+    /// <summary>Whether <paramref name="path"/> is named like a file a sort copies for a book: its audio or its PDF.</summary>
+    public static bool IsBookFile(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return IsAudioExtension(extension) || string.Equals(extension, ".pdf", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static IEnumerable<string> GetAudioCandidates(OpenAudible book, string sourceRoot)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -108,6 +131,18 @@ public static class SourceFileLocator
                 }
             }
         }
+
+        // An export edited by hand or by another tool may name the file in full, "Foo.m4b".
+        if (IsAudioExtension(Path.GetExtension(book.Filename?.Trim())))
+        {
+            foreach (var candidate in ExpandSourceCandidates(book.Filename!, sourceRoot))
+            {
+                if (seen.Add(candidate))
+                {
+                    yield return candidate;
+                }
+            }
+        }
     }
 
     private static IEnumerable<string> GetPdfCandidates(OpenAudible book, string sourceRoot)
@@ -152,6 +187,19 @@ public static class SourceFileLocator
             }
 
             foreach (var candidate in ExpandSourceCandidates($"{value}.pdf", sourceRoot))
+            {
+                if (seen.Add(candidate))
+                {
+                    yield return candidate;
+                }
+            }
+        }
+
+        // Of a file named in full, "Foo.m4b", it is "Foo.pdf". Not when the book is "Foo.m4b.m4b": then that is the PDF of a book "Foo".
+        if (book.Filename?.Trim() is { } name && IsAudioFile(name) &&
+            string.Equals(Path.GetFileName(FindAudioFile(book, sourceRoot)), GetPortableFileName(name), StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var candidate in ExpandSourceCandidates(Path.ChangeExtension(name, ".pdf"), sourceRoot))
             {
                 if (seen.Add(candidate))
                 {
@@ -215,11 +263,18 @@ public static class SourceFileLocator
         }
     }
 
-    private static string GetPortableFileName(string value)
+    /// <summary>The file name in <paramref name="value"/>, a path written on this system or any other.</summary>
+    internal static string GetPortableFileName(string value)
     {
         var separatorIndex = value.LastIndexOfAny(['/', '\\']);
         return separatorIndex >= 0 ? value[(separatorIndex + 1)..] : value;
     }
+
+    /// <summary><paramref name="name"/> without its extension when that is an audio one: "Mr. Fox" has none.</summary>
+    internal static string WithoutAudioExtension(string name) =>
+        IsAudioExtension(Path.GetExtension(name)) ? Path.GetFileNameWithoutExtension(name) : name;
+
+    internal static bool IsAudioFile(string path) => IsAudioExtension(Path.GetExtension(path));
 
     private static bool IsAudioExtension(string? extension)
     {

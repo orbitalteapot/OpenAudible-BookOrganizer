@@ -9,6 +9,7 @@ const {
   nativeImage,
   nativeTheme,
   powerMonitor,
+  session,
   shell,
 } = require('electron');
 const path = require('path');
@@ -17,22 +18,37 @@ const fs = require('fs');
 const { APP_NAME } = require('./app-info');
 const backend = require('./backend');
 const { HIDDEN_ARG, launchedAtLogin, ownAppImage, setOpenAtLogin } = require('./login-item');
+const { createMenu } = require('./menu');
+const { createUpdater, installMethod, isReleaseUrl } = require('./updater');
+const { keepWindowState, readWindowState } = require('./window-state');
+
+// The log goes to whatever started the app. Once that is gone, such as a terminal closed since, every write
+// fails, and Electron would show that as "A JavaScript error occurred in the main process".
+for (const output of [process.stdout, process.stderr]) output.on('error', () => {});
 
 const DEV_SERVER_URL = 'http://localhost:5173';
 const THEMES = new Set(['system', 'light', 'dark']);
-// The page's canvas colour in each theme, so the window never flashes the wrong one before it paints.
-const WINDOW_BACKGROUND = { dark: '#0c0e11', light: '#f7f8fa' };
+// The page's canvas color in each theme (--color-canvas in src/index.css), so the window never flashes
+// the wrong one before it paints.
+const WINDOW_BACKGROUND = { dark: '#0e1513', light: '#f0f4f0' };
 // How long "Stop sorting and quit" waits for the sort to wind down before quitting anyway.
 const CANCEL_WAIT_MS = 5_000;
 // Written once the "still running in the tray" notice has been shown, so it is shown only once.
 const TRAY_NOTICE_MARKER = 'tray-notice-shown';
 // A window that stops working again this soon after being reloaded is not reloaded again unasked.
 const RECRASH_MS = 30_000;
+// The layout sheds the sidebar labels and the optional table columns below this, so the
+// window stays usable rather than needing a horizontal scrollbar.
+const MIN_SIZE = { minWidth: 720, minHeight: 560 };
 
 let mainWindow = null;
 let tray = null;
 let quitting = false;
-let quitPromptOpen = false;
+// Whether the app is quitting, while that is being found out: the promise quitWhenSafe answers with.
+let pendingQuit = null;
+// What to do at the very end of that quit, such as starting another version.
+let pendingAtQuit = null;
+let otherVersionPromptOpen = false;
 // The saved "Keep running in the background when the window is closed" setting.
 let keepRunningInBackground = false;
 // Chosen in the "A sort is still running" prompt; lasts until the app quits.
@@ -45,6 +61,11 @@ let showRequestedBeforeWindow = false;
 let lastPageCrash = 0;
 // The backend has answered once. Until then a failure is reported as "did not start", not "stopped".
 let backendReady = false;
+// Where the last file or folder was chosen. A dialog that is not told where to open would open in
+// Downloads every time: Electron no longer lets the system go back to where the last one was.
+let lastPickedIn;
+// Updates the app when the user asks for it; made once the app is ready.
+let updater = null;
 
 function isDev() {
   return !app.isPackaged;
@@ -70,14 +91,16 @@ function showMessage(options) {
 }
 
 function createWindow({ reveal }) {
+  const { bounds, maximized } = readWindowState(MIN_SIZE);
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 860,
-    // The layout sheds the sidebar labels and the optional table columns below this, so the
-    // window stays usable rather than needing a horizontal scrollbar.
-    minWidth: 720,
-    minHeight: 560,
+    ...bounds,
+    ...MIN_SIZE,
     frame: false,
+    // Windows and macOS take the icon from the installed app; Linux shows the window's own, and so
+    // does every system while the app runs from source.
+    icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: windowBackground(),
     show: false,
     webPreferences: {
@@ -87,12 +110,20 @@ function createWindow({ reveal }) {
     },
   });
 
+  // Again, now that it is on its screen: when that is scaled differently from the main one, Windows and
+  // macOS can get the size wrong the first time.
+  mainWindow.setBounds(bounds);
+  keepWindowState(mainWindow, bounds);
+
   mainWindow.loadURL(appUrl());
   keepWindowOnTheApp(mainWindow.webContents);
   mainWindow.webContents.on('render-process-gone', (_event, details) => onPageGone(details));
   // The title bar shows Quit while closing the window keeps the app running; it asks once it loads.
   mainWindow.webContents.on('did-finish-load', publishStaysInBackground);
 
+  // Once it is shown, because maximize() shows a hidden window too, and one started at sign-in is to
+  // stay in the tray.
+  if (maximized) mainWindow.once('show', () => mainWindow?.maximize());
   if (reveal) mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.on('close', onWindowClose);
   mainWindow.on('closed', () => {
@@ -152,8 +183,8 @@ async function onPageGone({ reason }) {
       cancelId: 0,
       noLink: true,
     });
-    // Quit can still be called off ("A sort is still running": Cancel, or Keep running), or be
-    // asked already; the window must not be left blank, with no title bar to close it, when it is.
+    // Quit can still be called off ("A sort is still running": Cancel, or Keep running); the window
+    // must not be left blank, with no title bar to close it, when it is.
     if (response === 1 && (await quitWhenSafe())) return;
   }
 
@@ -274,7 +305,10 @@ function announceTrayOnce() {
     // Works without the app ID that Windows toast notifications need, so it also shows in development.
     tray.displayBalloon({ title: APP_NAME, content: body });
   } else if (Notification.isSupported()) {
-    new Notification({ title: APP_NAME, body }).show();
+    const notice = new Notification({ title: APP_NAME, body });
+    // macOS shows notifications of signed apps only, and this one is not signed.
+    notice.once('failed', () => showMessage({ type: 'info', title: APP_NAME, message: body }));
+    notice.show();
   }
 }
 
@@ -309,31 +343,35 @@ async function askAboutRunningSort() {
 
 /**
  * Quits, but asks first when a sort is running, because quitting stops it partway through. Resolves
- * to whether the app is quitting: false when the user kept it running or called it off.
+ * to whether the app is quitting: false when the user kept it running or called it off. `atQuit` is
+ * called at the very end, when it does.
  */
-async function quitWhenSafe() {
-  // A second click on close or Quit while the question is up must not ask twice.
-  if (quitPromptOpen) return false;
-  quitPromptOpen = true;
+function quitWhenSafe({ atQuit } = {}) {
+  if (atQuit) pendingAtQuit = atQuit;
+  // A second click on close or Quit while the question is up must not ask twice: one answer is for both.
+  pendingQuit ??= askAndQuit().finally(() => {
+    pendingQuit = null;
+    pendingAtQuit = null;
+  });
+  return pendingQuit;
+}
 
-  try {
-    if (await backend.isSortRunning()) {
-      const choice = await askAboutRunningSort();
-      if (choice === 'cancel') return false;
-      if (choice === 'keep') {
-        keepRunningThisSession = true;
-        hideToTray();
-        return false;
-      }
-      await backend.cancelSortAndWait(CANCEL_WAIT_MS);
+async function askAndQuit() {
+  if (await backend.isSortRunning()) {
+    const choice = await askAboutRunningSort();
+    if (choice === 'cancel') return false;
+    if (choice === 'keep') {
+      keepRunningThisSession = true;
+      hideToTray();
+      return false;
     }
-
-    quitting = true;
-    app.quit();
-    return true;
-  } finally {
-    quitPromptOpen = false;
+    await backend.cancelSortAndWait(CANCEL_WAIT_MS);
   }
+
+  quitting = true;
+  if (pendingAtQuit) app.once('quit', pendingAtQuit);
+  app.quit();
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -363,29 +401,34 @@ function pickerOptions(request) {
   return options;
 }
 
-function registerIpcHandlers() {
-  ipcMain.handle('dialog:openFile', async (_, request) => {
-    if (!hasWindow()) return null;
+/** Shows a file or folder dialog; resolves to the chosen path, or null when there is none. */
+async function pick(request, options) {
+  if (!hasWindow()) return null;
 
-    const result = await dialog.showOpenDialog(mainWindow, {
-      ...pickerOptions(request),
+  const result = await dialog.showOpenDialog(mainWindow, {
+    defaultPath: lastPickedIn,
+    ...pickerOptions(request),
+    ...options,
+  });
+  if (result.canceled) return null;
+
+  const [chosen] = result.filePaths;
+  lastPickedIn = path.dirname(chosen);
+  return chosen;
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle('dialog:openFile', (_, request) =>
+    pick(request, {
       properties: ['openFile'],
       filters: Array.isArray(request?.filters) ? request.filters : [{ name: 'CSV Files', extensions: ['csv'] }],
-    });
-    return result.canceled ? null : result.filePaths[0];
-  });
-
-  ipcMain.handle('dialog:openFolder', async (_, request) => {
-    if (!hasWindow()) return null;
-
-    // createDirectory: macOS only offers "New Folder" with it, and a first destination is often a
-    // folder that has yet to be made.
-    const result = await dialog.showOpenDialog(mainWindow, {
-      ...pickerOptions(request),
-      properties: ['openDirectory', 'createDirectory'],
-    });
-    return result.canceled ? null : result.filePaths[0];
-  });
+    })
+  );
+  // createDirectory: macOS only offers "New Folder" with it, and a first destination is often a
+  // folder that has yet to be made.
+  ipcMain.handle('dialog:openFolder', (_, request) =>
+    pick(request, { properties: ['openDirectory', 'createDirectory'] })
+  );
 
   ipcMain.handle('window:minimize', withWindow((window) => window.minimize()));
   ipcMain.handle(
@@ -409,6 +452,48 @@ function registerIpcHandlers() {
     nativeTheme.themeSource = theme;
     syncWindowBackground();
   });
+
+  ipcMain.handle('update:state', () => updater.state());
+  ipcMain.handle('update:start', (_, request) => updater.start(request?.version, request?.thenInstall === true));
+  ipcMain.handle('update:install', () => updater.installDownloaded());
+  ipcMain.handle('update:cancel', () => updater.cancel());
+  ipcMain.handle('update:openReleasePage', (_, url) => {
+    if (isReleaseUrl(url)) shell.openExternal(url);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Updating the app
+
+function createAppUpdater() {
+  const appImage = ownAppImage();
+  return createUpdater({
+    method: installMethod({
+      packaged: app.isPackaged,
+      platform: process.platform,
+      resourcesPath: process.resourcesPath,
+      appImage,
+    }),
+    program: process.execPath,
+    appImage,
+    getSortState,
+    quit: (atQuit) => quitWhenSafe({ atQuit }),
+    relaunch: relaunchOnQuit,
+    onState: (state) => {
+      if (hasWindow()) mainWindow.webContents.send('update:state-changed', state);
+    },
+  });
+}
+
+/**
+ * 'running', 'idle' or 'unknown'. Unlike quitting, updating can wait, so an organizer that does not
+ * answer is not taken to be idle; one that has stopped for good is, and an update may be the cure.
+ */
+async function getSortState() {
+  if (backend.stoppedForGood()) return 'idle';
+  const status = await backend.request('/api/sort/progress');
+  if (!status) return 'unknown';
+  return status.state === 'running' ? 'running' : 'idle';
 }
 
 function withWindow(action) {
@@ -425,25 +510,33 @@ function backendStoppedReason() {
 
 /**
  * The backend exited and was started again on a new port. The page only learns the port as it loads
- * (see preload.js), so it is loaded again, and picks up where the new backend is.
+ * (see preload.js), so it is loaded again, and picks up where the new backend is. Reloaded rather than
+ * sent to appUrl(), which would leave the page the window is on (#sort) for the opening one.
  */
 function onBackendRestarted() {
-  if (hasWindow()) mainWindow.loadURL(appUrl());
+  if (hasWindow()) mainWindow.webContents.reload();
 }
 
 /**
- * Quits and opens the app again. Only asked for once the backend has stopped for good, so there is
- * no sort to ask about. Never hidden in the tray, even when this launch was a sign-in start. An
- * AppImage is started again from its file: the program Electron would restart lives in the AppImage's
- * mount, which is gone by the time the relauncher, waiting for this copy to exit, starts it.
+ * Opens the app again once this copy has quit. Never hidden in the tray, even when this launch was a
+ * sign-in start. An AppImage is started again from its file: the program Electron would restart lives
+ * in the AppImage's mount, which is gone by the time the relauncher, waiting for this copy to exit,
+ * starts it.
  */
-function relaunchApp() {
-  quitting = true;
-  const appImage = ownAppImage();
+function relaunchOnQuit(appImage = ownAppImage()) {
   app.relaunch({
     ...(appImage && { execPath: appImage }),
     args: process.argv.slice(1).filter((arg) => arg !== HIDDEN_ARG),
   });
+}
+
+/**
+ * Quits and opens the app again. Only asked for once the backend has stopped for good, so there is
+ * no sort to ask about.
+ */
+function relaunchApp() {
+  quitting = true;
+  relaunchOnQuit();
   app.quit();
 }
 
@@ -453,13 +546,43 @@ function relaunchApp() {
  * without the backend and without automatic sorting. Windows and Linux start a second copy for it,
  * macOS reopens this one (see 'activate').
  */
-function onOpenedAgain({ hidden = false } = {}) {
+function onOpenedAgain({ hidden = false, copy } = {}) {
+  if (!hidden && copy && copy.version !== app.getVersion()) {
+    showWindow();
+    offerOtherVersion(copy);
+    return;
+  }
   if (backendStoppedReason()) {
     relaunchApp();
     return;
   }
   // The sign-in entry firing while the app already runs should not pop the window up.
   if (!hidden) showWindow();
+}
+
+/**
+ * Another version was opened, usually one just installed by hand. Only one can run at a time, so without
+ * a word this one would come up in its place, and look like the new one.
+ */
+async function offerOtherVersion({ version, program, args }) {
+  if (otherVersionPromptOpen) return;
+  otherVersionPromptOpen = true;
+
+  try {
+    const { response } = await showMessage({
+      type: 'question',
+      title: APP_NAME,
+      message: `Version ${app.getVersion()} is still running`,
+      detail: `You opened version ${version}, and only one can run at a time. Quit this one and start version ${version}?`,
+      buttons: [`Start version ${version}`, `Keep version ${app.getVersion()}`],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response === 0) await quitWhenSafe({ atQuit: () => app.relaunch({ execPath: program, args }) });
+  } finally {
+    otherVersionPromptOpen = false;
+  }
 }
 
 /** The backend was left stopped: the page stops saying it is still trying, and the user is told. */
@@ -514,20 +637,37 @@ async function offerRestart({ title, message, detail }) {
 // Startup
 
 // One copy owns the tray, the schedule and the settings file; a second launch just brings it forward.
-if (!app.requestSingleInstanceLock()) {
+// It is told which copy that was, as it may be another version.
+const thisCopy = {
+  version: app.getVersion(),
+  program: ownAppImage() ?? process.execPath,
+  args: process.argv.slice(1),
+};
+if (!app.requestSingleInstanceLock(thisCopy)) {
   // Nothing is running in this copy, so there is nothing to ask about.
   quitting = true;
   app.quit();
 } else {
-  app.on('second-instance', (_event, argv) => onOpenedAgain({ hidden: argv.includes(HIDDEN_ARG) }));
+  app.on('second-instance', (_event, argv, _folder, copy) =>
+    onOpenedAgain({ hidden: argv.includes(HIDDEN_ARG), copy })
+  );
 
   // macOS: opening the app from the Dock, Launchpad or Finder while it runs is not a second copy but
   // this event, which also brings back a window that was closed to the menu bar.
   app.on('activate', () => onOpenedAgain());
 
   app.whenReady().then(async () => {
+    updater = createAppUpdater();
     registerIpcHandlers();
+    createMenu();
     nativeTheme.on('updated', syncWindowBackground);
+    // Before there is a window: Electron would otherwise download a spell-check dictionary from Google,
+    // for an app with nothing to spell. macOS has a spell checker of its own, and no languages to set.
+    // The updater downloads in a session of its own, made once an update is asked for.
+    if (process.platform !== 'darwin') {
+      session.defaultSession.setSpellCheckerLanguages([]);
+      app.on('session-created', (created) => created.setSpellCheckerLanguages([]));
+    }
     // macOS and Linux are shutting down: never hold that up with a prompt.
     powerMonitor.on('shutdown', () => {
       quitting = true;

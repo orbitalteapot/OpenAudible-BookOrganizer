@@ -1,3 +1,5 @@
+@import './fonts.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -5,11 +7,14 @@
 /*
  * Design tokens.
  *
- * Every colour in the app resolves to one of these. They are stored as raw RGB channels so
+ * A quiet library at night: green lamp glass, a little brass, cloth-bound books. The books bring the
+ * color; everything around them stays calm.
+ *
+ * Every color in the app resolves to one of these. They are stored as raw RGB channels so
  * Tailwind's opacity modifiers (bg-surface/60) keep working, and they are the single place to
  * change the palette. Components must not reach for a raw slate-700 style value.
  *
- * Two palettes. Light is the default on :root; dark replaces the colours when the viewer picks
+ * Two palettes. Light is the default on :root; dark replaces the colors when the viewer picks
  * Dark (data-theme="dark") or leaves it on System (data-theme="system", or not set yet before the
  * app has started) on a system that prefers dark. Plain CSS cannot say "this attribute OR that
  * media query" in one selector, so the dark palette is written out twice; theme.test.js fails if
@@ -22,73 +27,122 @@
   :root {
     color-scheme: light;
 
-    /* Grounds, from the window outwards. Light mode lifts cards with a shadow, not a lighter grey. */
-    --color-canvas: 247 248 250; /* matches the Electron window background, so opening does not flash */
+    /* Grounds, from the window outwards. Light mode lifts cards with a shadow, not a lighter gray. */
+    --color-canvas: 240 244 240; /* matches the Electron window background, so opening does not flash */
     --color-surface: 255 255 255;
-    --color-raised: 237 239 243; /* a step off the surface: tiles, filled controls, the current page */
+    --color-raised: 230 236 231; /* a step off the surface: filled controls, the current page */
 
     /* Hairlines between areas, 1.2 / 1.3 / 1.1: decoration, not the only edge of any control. */
-    --color-line: 222 226 231;
-    /* Edges that identify a control (an input, a switch): 3.4 / 3.6 / 3.1. */
-    --color-line-strong: 128 135 146;
+    --color-line: 212 221 214;
+    /* Edges that identify a control (an input, a switch): 3.3 / 3.7 / 3.1. No darker than they need to
+       be, and never thinned with an opacity, which takes them below 3. */
+    --color-line-strong: 120 136 127;
 
     /* Text, in descending emphasis. */
-    --color-fg: 20 23 28; /* 16.9 / 17.9 / 15.6 */
-    --color-fg-muted: 70 78 90; /* 7.9 / 8.4 / 7.3 */
-    --color-fg-subtle: 88 96 108; /* 5.9 / 6.3 / 5.5 */
+    --color-fg: 20 32 27; /* 15.0 / 16.7 / 13.9 */
+    --color-fg-muted: 63 80 71; /* 7.7 / 8.5 / 7.1 */
+    --color-fg-subtle: 82 98 90; /* 5.8 / 6.4 / 5.3 */
 
-    /* One accent, used sparingly: the primary action, the current selection and the focus ring. */
-    --color-accent: 33 94 222; /* 5.3 / 5.6 / 4.9 */
-    --color-accent-hover: 26 78 190; /* 6.8 / 7.2 / 6.3 */
-    --color-accent-fg: 255 255 255; /* 5.6 on accent, 7.2 on accent-hover */
-
-    /* Status, as text and as fills. Only ever paired with a label or an icon, never colour alone. */
-    --color-positive: 20 120 56; /* 5.2 / 5.5 / 4.8 */
-    --color-caution: 143 85 5; /* 5.6 / 6.0 / 5.2 */
-    --color-critical: 192 32 38; /* 5.6 / 6.0 / 5.2 */
+    /* Lamp glass, used sparingly: the primary action, the current selection and the focus ring. */
+    --color-accent: 20 98 74; /* 6.5 / 7.3 / 6.0 */
+    --color-accent-hover: 12 76 57; /* 8.9 / 9.9 / 8.3 */
+    --color-accent-fg: 255 255 255; /* 7.3 on accent, 9.9 on accent-hover */
 
     /*
-     * A red that white clears in both themes (5.6), for the window's Close button. The dark
-     * palette's critical is light enough to read as text on dark grounds, which leaves white on it
-     * at 2.8.
+     * The lamp's fittings, kept for two things only: series numbers and the progress of a running
+     * sort. Used anywhere else it would stop pointing at either.
+     */
+    --color-brass: 138 90 0; /* 5.3 / 5.9 / 4.9 */
+
+    /* Status, as text and as fills. Only ever paired with a label or an icon, never color alone.
+       Caution leans to orange, so it is not mistaken for brass. */
+    --color-positive: 26 112 48; /* 5.5 / 6.1 / 5.1 */
+    --color-caution: 156 66 6; /* 5.9 / 6.5 / 5.4 */
+    --color-critical: 178 32 40; /* 6.0 / 6.7 / 5.5 */
+
+    /*
+     * A red that white clears in both themes (5.6), for the window's Close button and for buttons
+     * that delete. The dark palette's critical is light enough to read as text on dark grounds,
+     * which leaves white on it at 2.6.
      */
     --color-critical-solid: 196 43 28;
     --color-critical-solid-fg: 255 255 255;
 
-    --shadow-card: 0 1px 2px 0 rgb(16 24 40 / 0.04), 0 1px 3px 0 rgb(16 24 40 / 0.06);
+    /*
+     * Book cloth, for the covers made for books without a picture. Objects rather than chrome, so
+     * they are the same in both themes, as a real picture is. The lettering clears 6.7 or more on
+     * every cloth, the foil 4.7. src/cloth.js picks one per series or author.
+     */
+    --color-cloth-0: 38 72 58; /* bottle */
+    --color-cloth-1: 106 38 42; /* oxblood */
+    --color-cloth-2: 36 52 86; /* navy */
+    --color-cloth-3: 104 68 32; /* tobacco */
+    --color-cloth-4: 78 46 74; /* plum */
+    --color-cloth-5: 30 80 88; /* teal */
+    --color-cloth-6: 72 76 38; /* olive */
+    --color-cloth-7: 56 62 68; /* slate */
+    --color-cloth-8: 122 56 38; /* brick */
+    --color-cloth-9: 62 84 112; /* dusk */
+    --color-cloth-fg: 245 238 222;
+    --color-foil: 232 198 126;
 
-    /* Controls 8px, their inner segments 6px so the two curves stay concentric, cards 12px. */
-    --radius-sm: 6px;
-    --radius: 8px;
-    --radius-lg: 12px;
+    /* Behind a dialog or drawer. */
+    --color-scrim: 14 21 19;
+
+    --shadow-card: 0 1px 2px 0 rgb(20 32 27 / 0.05), 0 1px 3px 0 rgb(20 32 27 / 0.05);
+    --shadow-overlay: 0 12px 32px -8px rgb(20 32 27 / 0.25), 0 2px 6px 0 rgb(20 32 27 / 0.08);
+
+    /* Controls 6px, their inner segments 4px so the two curves stay concentric, cards 8px. */
+    --radius-sm: 4px;
+    --radius: 6px;
+    --radius-lg: 8px;
 
     /* Uniform height for every control, so rows of them line up without ad hoc padding. */
     --control-height: 36px;
+
+    /* The desktop app's own title bar, which dialogs leave uncovered. A browser tab has none. */
+    --titlebar-height: 0px;
+  }
+
+  :root[data-desktop] {
+    --titlebar-height: 36px;
+  }
+
+  /* A finger needs a bigger target than a pointer. */
+  @media (pointer: coarse) {
+    :root {
+      --control-height: 44px;
+    }
   }
 
   :root[data-theme='dark'] {
     color-scheme: dark;
 
-    --color-canvas: 12 14 17;
-    --color-surface: 22 25 30;
-    --color-raised: 31 35 41;
-    --color-line: 40 45 53; /* 1.3 / 1.2 / 1.1 */
-    --color-line-strong: 106 115 127; /* 4.0 / 3.6 / 3.2 */
+    --color-canvas: 14 21 19;
+    --color-surface: 21 30 27;
+    --color-raised: 29 40 36;
+    --color-line: 41 54 49; /* 1.4 / 1.3 / 1.2 */
+    --color-line-strong: 98 117 109; /* 3.7 / 3.4 / 3.1 */
 
-    --color-fg: 232 235 239; /* 16.1 / 14.7 / 13.1 */
-    --color-fg-muted: 166 174 185; /* 8.6 / 7.8 / 7.0 */
-    --color-fg-subtle: 143 152 163; /* 6.6 / 6.0 / 5.4 */
+    --color-fg: 230 237 232; /* 15.5 / 14.3 / 12.7 */
+    --color-fg-muted: 168 184 175; /* 8.9 / 8.2 / 7.3 */
+    --color-fg-subtle: 145 162 153; /* 6.8 / 6.3 / 5.6 */
 
-    --color-accent: 96 150 255; /* 6.7 / 6.1 / 5.4 */
-    --color-accent-hover: 128 172 255; /* 8.5 / 7.7 / 6.9 */
-    --color-accent-fg: 8 12 20; /* 6.8 on accent, 8.6 on accent-hover */
+    --color-accent: 92 199 154; /* 8.8 / 8.1 / 7.3 */
+    --color-accent-hover: 130 217 178; /* 11.0 / 10.1 / 9.0 */
+    --color-accent-fg: 7 24 17; /* 8.7 on accent, 10.9 on accent-hover */
 
-    --color-positive: 74 190 96; /* 8.1 / 7.4 / 6.6 */
-    --color-caution: 222 170 66; /* 9.1 / 8.3 / 7.4 */
-    --color-critical: 250 110 104; /* 6.8 / 6.2 / 5.6 */
+    --color-brass: 227 180 90; /* 9.6 / 8.8 / 7.9 */
+
+    --color-positive: 120 204 110; /* 9.3 / 8.6 / 7.7 */
+    --color-caution: 243 152 92; /* 8.3 / 7.6 / 6.8 */
+    --color-critical: 248 122 114; /* 7.0 / 6.5 / 5.8 */
+
+    --color-scrim: 3 6 5;
 
     /* Dark grounds already separate by lightness; a shadow on them would only muddy the edge. */
     --shadow-card: 0 0 #0000;
+    --shadow-overlay: 0 0 #0000;
   }
 
   /* The same palette as above, for System on a system that prefers dark. Keep the two identical. */
@@ -96,25 +150,30 @@
     :root:not([data-theme='light']) {
       color-scheme: dark;
 
-      --color-canvas: 12 14 17;
-      --color-surface: 22 25 30;
-      --color-raised: 31 35 41;
-      --color-line: 40 45 53;
-      --color-line-strong: 106 115 127;
+      --color-canvas: 14 21 19;
+      --color-surface: 21 30 27;
+      --color-raised: 29 40 36;
+      --color-line: 41 54 49;
+      --color-line-strong: 98 117 109;
 
-      --color-fg: 232 235 239;
-      --color-fg-muted: 166 174 185;
-      --color-fg-subtle: 143 152 163;
+      --color-fg: 230 237 232;
+      --color-fg-muted: 168 184 175;
+      --color-fg-subtle: 145 162 153;
 
-      --color-accent: 96 150 255;
-      --color-accent-hover: 128 172 255;
-      --color-accent-fg: 8 12 20;
+      --color-accent: 92 199 154;
+      --color-accent-hover: 130 217 178;
+      --color-accent-fg: 7 24 17;
 
-      --color-positive: 74 190 96;
-      --color-caution: 222 170 66;
-      --color-critical: 250 110 104;
+      --color-brass: 227 180 90;
+
+      --color-positive: 120 204 110;
+      --color-caution: 243 152 92;
+      --color-critical: 248 122 114;
+
+      --color-scrim: 3 6 5;
 
       --shadow-card: 0 0 #0000;
+      --shadow-overlay: 0 0 #0000;
     }
   }
 
@@ -131,10 +190,24 @@
     overflow: hidden;
   }
 
+  /* On a phone 100% includes the strip the browser's own toolbar covers, which hid the bottom bar. */
+  @supports (height: 100dvh) {
+    html,
+    body,
+    #root {
+      height: 100dvh;
+    }
+  }
+
   body {
-    @apply bg-canvas font-sans text-fg antialiased;
-    font-size: 13px;
-    line-height: 1.5;
+    @apply bg-canvas font-sans text-sm text-fg antialiased;
+  }
+
+  /* Titles are set in Literata at a regular book weight; bold serif headings shout. */
+  .title {
+    @apply font-serif font-medium text-fg;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
   }
 
   ::selection {
@@ -159,20 +232,37 @@
     outline-offset: 2px;
   }
 
+  /* Headings focus is moved to (see useFocusFallback) are places to read from, not controls. */
+  :is(h1, h2, h3)[tabindex='-1']:focus-visible {
+    outline-offset: 4px;
+    border-radius: 2px;
+  }
+
   ::-webkit-scrollbar {
-    @apply h-2 w-2;
+    @apply h-2.5 w-2.5;
   }
 
   ::-webkit-scrollbar-track {
     @apply bg-transparent;
   }
 
+  /* The transparent border leaves a slim thumb in a track wide enough to grab. */
   ::-webkit-scrollbar-thumb {
-    @apply rounded-full bg-line-strong/60;
+    @apply rounded-full border-2 border-solid border-transparent bg-line-strong/50 bg-clip-padding;
   }
 
   ::-webkit-scrollbar-thumb:hover {
     @apply bg-fg-subtle;
+  }
+
+  /* The browser draws its own cross in a search field, in a blue that is nobody's. */
+  input[type='search']::-webkit-search-cancel-button {
+    appearance: none;
+    width: 11px;
+    height: 11px;
+    cursor: pointer;
+    background-color: rgb(var(--color-fg-muted));
+    clip-path: polygon(0 12%, 12% 0, 50% 38%, 88% 0, 100% 12%, 62% 50%, 100% 88%, 88% 100%, 50% 62%, 12% 100%, 0 88%, 38% 50%);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -186,14 +276,16 @@
   }
 
   /*
-   * Forced colours (Windows High Contrast and the like) replace every background with the system
+   * Forced colors (Windows High Contrast and the like) replace every background with the system
    * one, which would erase the only thing marking the chosen option and the current page. Those
-   * two states are painted in the system's own highlight colours instead. The selectors outrank a
+   * states are painted in the system's own highlight colors instead. The selectors outrank a
    * single utility class, so the element's own bg-accent or bg-raised does not win back, and the
-   * contents inherit the colour rather than keeping an accent-tinted icon.
+   * contents inherit the color rather than keeping an accent-tinted icon.
    */
   @media (forced-colors: active) {
     [role='radio'][aria-checked='true'],
+    [role='menuitemradio'][aria-checked='true'],
+    button[aria-pressed='true'],
     button[aria-current='page'] {
       forced-color-adjust: none;
       background-color: Highlight;
@@ -201,18 +293,88 @@
     }
 
     [role='radio'][aria-checked='true'] *,
+    [role='menuitemradio'][aria-checked='true'] *,
+    button[aria-pressed='true'] *,
     button[aria-current='page'] * {
       color: inherit;
+    }
+
+    /* A cloth cover is a picture: without its cloth, cream lettering would be all that is left. */
+    .cloth {
+      forced-color-adjust: none;
     }
   }
 }
 
 @layer components {
+  /*
+   * One line of a book's own words, cut off at its end. In Arabic or Hebrew that is the left: plain
+   * `truncate` cut such a title from its start, as the page itself reads from left to right.
+   */
+  .one-line {
+    @apply truncate;
+    text-align: left;
+    unicode-bidi: plaintext;
+  }
+
   .titlebar-drag {
     -webkit-app-region: drag;
   }
 
   .titlebar-no-drag {
     -webkit-app-region: no-drag;
+  }
+
+  /*
+   * Book cloth: a flat color with the faintest weave, and a hairline of light round the edge so a
+   * dark cloth does not sink into a dark page. A size container, so whatever is stamped on it is
+   * measured against the book (cqw) and a cover looks the same at every size.
+   */
+  .cloth {
+    position: relative;
+    overflow: hidden;
+    container-type: inline-size;
+    background-image:
+      repeating-linear-gradient(0deg, rgb(255 255 255 / 0.03) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgb(0 0 0 / 0.05) 0 1px, transparent 1px 3px);
+  }
+
+  .cloth::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.09);
+    pointer-events: none;
+  }
+
+  /* The groove where the board meets the spine, which is what makes a flat rectangle a book. */
+  .cloth-hinge::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 7cqw;
+    border-right: max(1px, 0.7cqw) solid rgb(0 0 0 / 0.22);
+    box-shadow: 1px 0 0 rgb(255 255 255 / 0.07);
+    pointer-events: none;
+  }
+
+  /* Below about a thumbnail's width there is no room for words, only for an initial. */
+  .cloth-words {
+    display: flex;
+  }
+
+  .cloth-initial {
+    display: none;
+  }
+
+  @container (max-width: 88px) {
+    .cloth-words {
+      display: none;
+    }
+
+    .cloth-initial {
+      display: flex;
+    }
   }
 }

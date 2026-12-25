@@ -1,0 +1,22 @@
+[
+  ["J.K. Rowling", "jkrowling", "jkrowling"],
+  ["J K  Rowling", "jkrowling", "jkrowling"],
+  ["The Wheel of Time", "thewheeloftime", "wheeloftime"],
+  ["Wheel of Time Series", "wheeloftimeseries", "wheeloftime"],
+  ["An Expanse Saga", "anexpansesaga", "expanse"],
+  ["Vol. 1.5", "vol1.5", "vol1.5"],
+  ["Vol. 15", "vol15", "vol15"],
+  ["1914\u20131918", "1914-1918", "1914-1918"],
+  ["20,000 Leagues", "20000leagues", "20000leagues"],
+  ["Learn C", "learnc", "learnc"],
+  ["Learn C++", "learnc++", "learnc++"],
+  ["Learn C#", "learnc#", "learnc#"],
+  ["C #1", "c1", "c1"],
+  ["Cafe\u0301", "caf\u00e9", "caf\u00e9"],
+  ["\u0915\u0932", "\u0915\u0932", "\u0915\u0932"],
+  ["\u0915\u0932\u093e", "\u0915\u0932\u093e", "\u0915\u0932\u093e"],
+  ["\u0924\u092e\u093f\u0933 \u0915\u0925\u093e", "\u0924\u092e\u093f\u0933\u0915\u0925\u093e", "\u0924\u092e\u093f\u0933\u0915\u0925\u093e"],
+  ["\u05e9\u05c1\u05b8\u05dc\u05d5\u05b9\u05dd", "\u05e9\u05dc\u05d5\u05dd", "\u05e9\u05dc\u05d5\u05dd"],
+  ["Heart \u2764\ufe0f", "heart", "heart"],
+  ["\u039f\u0394\u039f\u03a3", "\u03bf\u03b4\u03bf\u03c3", "\u03bf\u03b4\u03bf\u03c3"]
+]

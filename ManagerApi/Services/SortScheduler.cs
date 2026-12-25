@@ -3,22 +3,33 @@ using AudioFileSorter;
 namespace ManagerApi.Services;
 
 /// <summary>What GET /api/schedule returns.</summary>
-/// <param name="IntervalMinutes">Minutes between automatic sorts, or null when they are off.</param>
-/// <param name="Locked">Set by the server's SORT_INTERVAL, so the page may only show it.</param>
+/// <param name="Mode">The schedule in force, with the values remembered for the other modes (see <see cref="ScheduleSettings"/>).</param>
+/// <param name="Locked">Set by the server's environment, so the page may only show it.</param>
+/// <param name="NextRunUtc">
+/// When the next sort is due. Null when that is not up to the clock: the schedule is off, or waits for
+/// new books, unless it is about to try again after a failure.
+/// </param>
 /// <param name="Retrying">The last attempt failed, so the next one is a retry rather than the regular run.</param>
 /// <param name="BlockedReason">Why automatic sorting, although on, cannot run at the moment.</param>
+/// <param name="TimeZone">The time zone daily and weekly times are in ("Europe/Oslo").</param>
+/// <param name="Watch">Where waiting for new books stands, or null when that is not what the schedule does.</param>
 public sealed record ScheduleStatus(
-    int? IntervalMinutes,
+    ScheduleMode Mode,
+    int IntervalMinutes,
+    string Time,
+    string Day,
     bool Locked,
     DateTime? NextRunUtc,
     RunRecord? LastRun,
     bool Retrying,
-    string? BlockedReason);
+    string? BlockedReason,
+    string TimeZone,
+    WatchStatus? Watch);
 
 /// <summary>
-/// Sorts on a timer, with whatever the settings say when each run starts. Runs go through
-/// <see cref="SortService"/> like the Sort page's, so a scheduled run and a manual one can never
-/// overlap, and the page shows either with its progress and a Cancel button.
+/// Sorts when the schedule's condition is met, and only then, with whatever the settings say when each
+/// run starts. Runs go through <see cref="SortService"/> like the Sort page's, so a scheduled run and a
+/// manual one can never overlap, and the page shows either with its progress and a Cancel button.
 /// </summary>
 public sealed class SortScheduler : BackgroundService
 {
@@ -31,6 +42,8 @@ public sealed class SortScheduler : BackgroundService
 
     private readonly SortService _sortService;
     private readonly SettingsService _settings;
+    private readonly LibraryWatch _watch;
+    private readonly RunJournal _journal;
     private readonly TimeProvider _time;
     private readonly ILogger<SortScheduler> _logger;
     private readonly object _lock = new();
@@ -38,10 +51,21 @@ public sealed class SortScheduler : BackgroundService
     /// <summary>Cancelled when the settings change, to cut the current wait short.</summary>
     private CancellationTokenSource _wake = new();
 
-    public SortScheduler(SortService sortService, SettingsService settings, TimeProvider time, ILogger<SortScheduler> logger)
+    /// <summary>The run the schedule has started or waits for, until it has been recorded. Only the loop uses it.</summary>
+    private Task? _run;
+
+    public SortScheduler(
+        SortService sortService,
+        SettingsService settings,
+        LibraryWatch watch,
+        RunJournal journal,
+        TimeProvider time,
+        ILogger<SortScheduler> logger)
     {
         _sortService = sortService;
         _settings = settings;
+        _watch = watch;
+        _journal = journal;
         _time = time;
         _logger = logger;
 
@@ -51,17 +75,34 @@ public sealed class SortScheduler : BackgroundService
     public ScheduleStatus GetStatus()
     {
         var settings = _settings.Effective;
-        var state = _settings.Schedule;
-        var isOn = settings.ScheduleIntervalMinutes is not null;
+        var state = _settings.ScheduleByClock;
+        var plan = ScheduleSettings.From(settings.Schedule);
+        var failed = SortSchedule.LastAttemptFailed(state);
+
+        // While waiting for new books the clock only matters for trying again, and only while those that
+        // were not sorted are still there to be.
+        var isWatching = settings.Schedule.Mode == ScheduleMode.Changes;
+        var retryUtc = isWatching && failed ? _watch.DueUtc(state) : null;
 
         return new ScheduleStatus(
-            settings.ScheduleIntervalMinutes,
+            plan.Mode,
+            plan.IntervalMinutes,
+            plan.Time,
+            plan.Day,
             _settings.Config.ScheduleLocked,
-            SortSchedule.NextRunUtc(settings.ScheduleIntervalMinutes, state, UtcNow()),
+            isWatching ? retryUtc : SortSchedule.NextRunUtc(settings.Schedule, state, UtcNow(), _time.LocalTimeZone),
             state.LastRun,
-            isOn && SortSchedule.LastAttemptFailed(state),
-            isOn ? PathStatus.BlockedReason(settings, _settings.Config) ?? _settings.CheckUnattended(settings)?.Message : null);
+            isWatching ? retryUtc is not null : settings.Schedule.IsOn && failed,
+            settings.Schedule.IsOn
+                ? PathStatus.BlockedReason(settings, _settings.Config) ?? _settings.CheckUnattended(settings)?.Message
+                : null,
+            TimeZoneName(_time.LocalTimeZone),
+            isWatching ? _watch.StatusFor(_settings.Schedule) : null);
     }
+
+    /// <summary>The name browsers know the zone by, which on Windows is not the system's own.</summary>
+    private static string TimeZoneName(TimeZoneInfo zone) =>
+        !zone.HasIanaId && TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var ianaId) ? ianaId : zone.Id;
 
     public override void Dispose()
     {
@@ -84,32 +125,94 @@ public sealed class SortScheduler : BackgroundService
                 wake = _wake;
             }
 
-            var now = UtcNow();
-            SaveClampedTimes(now);
-            var dueUtc = SortSchedule.NextRunUtc(_settings.Effective.ScheduleIntervalMinutes, _settings.Schedule, now);
-            if (dueUtc <= now)
-            {
-                await RunAsync();
-                continue;
-            }
-
-            var untilDue = dueUtc is null ? MaxWait : dueUtc.Value - now;
             using (var waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, wake.Token))
             {
-                // A wake-up or a shutdown ends the wait early; either way the loop just looks again.
-                // ForceYielding keeps the rest of the loop off the thread that cancelled the wait,
-                // which may be a settings save holding its own lock.
-                await Task.Delay(untilDue < MaxWait ? untilDue : MaxWait, _time, waitCancellation.Token)
+                TimeSpan wait;
+                try
+                {
+                    wait = await LookAsync(waitCancellation.Token);
+                }
+                catch (Exception ex)
+                {
+                    // Left alone it would stop the whole server, the page included.
+                    _logger.LogError(ex, "Automatic sorting ran into an unexpected problem and goes on in a few minutes");
+                    wait = MaxWait;
+                }
+
+                // A run that ends, a wake-up or a shutdown ends the wait early; either way the loop just
+                // looks again. ForceYielding keeps the rest of the loop off the thread that cancelled the
+                // wait, which may be a settings save holding its own lock.
+                var delay = Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, _time, waitCancellation.Token);
+                await (_run is null ? delay : Task.WhenAny(_run, delay))
                     .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ForceYielding);
+                await waitCancellation.CancelAsync();
             }
 
             ReplaceWakeIfUsed();
         }
+
+        // The app is closing, which has cancelled it; it still has to record that.
+        if (_run is not null)
+        {
+            await _run.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    /// <summary>Looks whether a sort is due, and starts it when it is.</summary>
+    /// <returns>How long to wait before looking again, if nothing happens before.</returns>
+    private async Task<TimeSpan> LookAsync(CancellationToken cancellationToken)
+    {
+        if (_run is { IsCompleted: true } ended)
+        {
+            _run = null;
+            await ended;
+        }
+
+        // A laptop that travels, or a change of the system's settings: .NET remembers the zone otherwise.
+        TimeZoneInfo.ClearCachedData();
+
+        // Before anything else: a schedule the environment has changed starts from now.
+        _settings.EnsureArmed();
+        if (_run is null && !_sortService.IsSorting)
+        {
+            _settings.AcceptSetBackClock();
+        }
+
+        // Also while a sort is running: waiting for new books may be chosen during one, and starts from what
+        // is there then, not from what is there when the sort ends.
+        var plan = _settings.Effective.Schedule;
+        var longestWait = plan.Mode is ScheduleMode.Daily or ScheduleMode.Weekly ? SortSchedule.ZoneCheckInterval : MaxWait;
+        if (plan.Mode == ScheduleMode.Changes)
+        {
+            await _watch.LookAsync(cancellationToken);
+            longestWait = _watch.NextLook;
+        }
+
+        if (_run is not null)
+        {
+            return longestWait;
+        }
+
+        var now = UtcNow();
+        var state = _settings.ScheduleByClock;
+        var dueUtc = plan.Mode == ScheduleMode.Changes
+            ? _watch.DueUtc(state)
+            : SortSchedule.NextRunUtc(plan, state, now, _time.LocalTimeZone);
+
+        // Not when the wait was called off in the meantime: the schedule may be another one by now.
+        if (dueUtc <= now && !cancellationToken.IsCancellationRequested)
+        {
+            _run = RunAsync();
+            return longestWait;
+        }
+
+        return dueUtc - now is { } untilDue && untilDue < longestWait ? untilDue : longestWait;
     }
 
     private async Task RunAsync()
     {
         var startedUtc = UtcNow();
+        var armedAtUtc = _settings.Schedule.ArmedAtUtc;
 
         // Never creates the destination: nobody is there to notice it landing on the internal disk
         // because the drive it belongs on is unplugged.
@@ -117,6 +220,7 @@ public sealed class SortScheduler : BackgroundService
 
         RunRecord record;
         var joinedManualRun = false;
+        var foundEmptySource = false;
         try
         {
             if (!_sortService.TryStartSort(RunTrigger.Scheduled, options, out var run))
@@ -127,41 +231,31 @@ public sealed class SortScheduler : BackgroundService
                 joinedManualRun = true;
             }
 
-            record = RunRecord.From(await run);
+            var status = await run;
+            foundEmptySource = status.FoundEmptySource;
+            record = RunRecord.From(status);
         }
         catch (SortPathException ex)
         {
             var rejected = RunStatus.Rejected(RunTrigger.Scheduled, ex.Problem, startedUtc);
             _logger.LogWarning("{Summary}", RunSummary.Describe(rejected));
+            _journal.Record(rejected);
             record = RunRecord.From(rejected);
         }
 
         // A run that ended with an error (including one cut short by the app closing) did not sort
         // the library, so it is tried again soon; one a person cancelled is left until next time.
         // Cancelling the manual sort this slot waited for is not declining the slot, though: the
-        // rest of the library would otherwise wait a whole interval.
-        var succeeded = record.Error is null && !(joinedManualRun && record.IsCanceled);
+        // rest of the library would otherwise wait a whole interval. Nor did a manual sort that found the
+        // source empty, its drive being away, sort the library. Nor are new books sorted while some of them
+        // are not, as SortService has recorded. That goes by the schedule there is now: to one by the clock,
+        // chosen meanwhile, a sort that got to the end is a sort.
+        var succeeded = record.Error is null &&
+                        !(joinedManualRun && record.IsCanceled) &&
+                        !foundEmptySource &&
+                        !(_settings.Effective.Schedule.Mode == ScheduleMode.Changes && record.LeftBooksUnsorted);
 
-        // The retry of a joined run that fell short is timed from when it ended, which may be hours
-        // after the slot joined it: timed from the slot, it was due at once, and a person's Cancel
-        // started a whole new sort straight away.
-        var attemptUtc = joinedManualRun && !succeeded ? UtcNow() : startedUtc;
-        _settings.UpdateSchedule(state => state with
-        {
-            LastAttemptUtc = attemptUtc,
-            LastSuccessUtc = succeeded ? startedUtc : state.LastSuccessUtc,
-            LastRun = record
-        });
-    }
-
-    /// <summary>Keeps times the clock has since gone back past, as now (see <see cref="SortSchedule.ClampToNow"/>).</summary>
-    private void SaveClampedTimes(DateTime now)
-    {
-        var state = _settings.Schedule;
-        if (SortSchedule.ClampToNow(state, now) != state)
-        {
-            _settings.UpdateSchedule(current => SortSchedule.ClampToNow(current, now));
-        }
+        _settings.RecordAttempt(record, armedAtUtc, startedUtc, succeeded);
     }
 
     private void OnSettingsChanged(object? sender, EventArgs e)

@@ -27,8 +27,18 @@ const CONTAINER_ONLY_VARIABLES = new Set([
   'CSV_PATH',
   'SOURCE_PATH',
   'DESTINATION_PATH',
+  'SORT_SCHEDULE',
   'SORT_INTERVAL',
   'COMPARISON_MODE',
+  'FOLDER_LAYOUT',
+  'COPY_COVERS',
+  'WRITE_DETAILS',
+  'CHECK_FOR_UPDATES',
+  'WEBHOOK_URL',
+  'WEBHOOK_ON',
+  'OABO_USERNAME',
+  'OABO_PASSWORD',
+  'ALLOWED_HOSTS',
   'OABO_MAX_PARALLELISM',
 ]);
 
@@ -209,6 +219,8 @@ async function launch(hooks) {
       ASPNETCORE_URLS: baseUrl,
       OABO_SETTINGS_PATH: hooks.settingsPath,
       OABO_PARENT_PID: String(process.pid),
+      // So it knows, when a new version is out, that this app installs it.
+      OABO_EDITION: 'desktop',
     },
   });
   attachProcessLogging(child, hooks);

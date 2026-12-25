@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getSettings, isUnanswered, updateSettings } from '../api';
 import { isFoundAgain } from '../paths';
+import useRetryWhenBack from './useRetryWhenBack';
 
 // The desktop backend is started alongside the window and takes a few seconds to answer; a Docker
 // container may be restarting. Keep asking, and only call it an error once it has taken a while:
@@ -56,6 +57,8 @@ export default function useSettings() {
   const [fieldErrorState, setFieldErrorState] = useState({});
   const [pending, setPending] = useState(0);
 
+  // The saves not answered yet.
+  const saves = useRef(new Set());
   const queue = useRef(Promise.resolve());
   // A refresh waiting for its turn, until it starts.
   const queuedRefresh = useRef(null);
@@ -132,6 +135,9 @@ export default function useSettings() {
     return refreshing;
   }, [enqueue]);
 
+  // Until the settings are in, the loading above asks again itself.
+  useRetryWhenBack(settings ? errorState : null, refresh);
+
   /**
    * Saves `patch` (wire names: `{ destinationPath }`). Resolves to null once saved, or to the
    * ApiError it was refused with, which is also recorded under its field.
@@ -140,7 +146,7 @@ export default function useSettings() {
     (patch) => {
       setPending((count) => count + 1);
 
-      return enqueue(async () => {
+      const save = enqueue(async () => {
         try {
           const saved = await updateSettings(patch);
           setSettings(saved);
@@ -162,11 +168,28 @@ export default function useSettings() {
           return err;
         } finally {
           setPending((count) => count - 1);
+          saves.current.delete(save);
         }
       });
+      saves.current.add(save);
+      return save;
     },
     [enqueue, refresh]
   );
+
+  /**
+   * Resolves once no save is under way any more, to null when all of those waited for were taken, or to the
+   * first ApiError one was refused with. Refreshes are not waited for: a stalled network drive can hold each
+   * of them up for a minute.
+   */
+  const saved = useCallback(async () => {
+    let refusal = null;
+    while (saves.current.size > 0) {
+      const answers = await Promise.all(saves.current);
+      refusal ??= answers.find(Boolean) ?? null;
+    }
+    return refusal;
+  }, []);
 
   const error = errorState?.message ?? null;
   const errorCode = errorState?.code ?? null;
@@ -177,7 +200,7 @@ export default function useSettings() {
   );
 
   return useMemo(
-    () => ({ settings, update, refresh, saving: pending > 0, error, errorCode, fieldErrors }),
-    [settings, update, refresh, pending, error, errorCode, fieldErrors]
+    () => ({ settings, update, saved, refresh, saving: pending > 0, error, errorCode, fieldErrors }),
+    [settings, update, saved, refresh, pending, error, errorCode, fieldErrors]
   );
 }

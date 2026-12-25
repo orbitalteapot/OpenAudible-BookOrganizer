@@ -4,7 +4,17 @@
         <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
+        <!-- A build that is not given a version says so, and never takes a release for newer than itself. -->
+        <Version>0.0.0-dev</Version>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+        <!-- The standalone edition, built with -p:Portable=true, is a program people type the name of. -->
+        <AssemblyName Condition="'$(Portable)' == 'true'">book-organizer</AssemblyName>
     </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.12" />
+        <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.12" />
+    </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\AudioFileSorter\AudioFileSorter.csproj" />

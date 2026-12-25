@@ -1,6 +1,6 @@
-// Native pickers, for the desktop app only: the browser build has no way to choose server paths.
+// Native pickers, for the desktop app only: a browser goes through the server's folders (see PathPicker).
 
-const CSV_FILTERS = [{ name: 'CSV Files', extensions: ['csv'] }];
+const EXPORT_FILTERS = [{ name: 'Library exports', extensions: ['csv', 'json'] }];
 
 /**
  * Asks for one of the paths in PATH_FIELDS (the export, the source or the destination folder), in a
@@ -16,6 +16,6 @@ export async function choosePath({ noun, kind }, currentPath) {
     defaultPath: currentPath || undefined,
   };
   const api = window.electronAPI;
-  const chosen = kind === 'file' ? await api?.openFile({ ...options, filters: CSV_FILTERS }) : await api?.openFolder(options);
+  const chosen = kind === 'file' ? await api?.openFile({ ...options, filters: EXPORT_FILTERS }) : await api?.openFolder(options);
   return chosen || null;
 }

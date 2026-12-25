@@ -218,6 +218,25 @@ describe('filterBooks', () => {
     expect(filterBooks(library, '  DUNE ')).toHaveLength(1);
   });
 
+  it.each([
+    ['Arsene', 'Arsène Lupin'],
+    ['Arsène', 'Arse\u0300ne Lupin'],
+    ['cafe olfass istanbul', 'Café Ölfaß İstanbul'],
+    ['nesbo', 'Nesbø'],
+    ['ender’s', "Ender's Game"],
+    ['ender´s', "Ender's Game"],
+    ["ender's", 'Ender´s Game'],
+    ["ender's", 'Ender’s Game'],
+    ['чеховъ', 'ЧЕХОВЪ'],
+  ])('finds by %s the title %s', (query, title) => {
+    expect(filterBooks([book({ title })], query)).toHaveLength(1);
+  });
+
+  it('keeps the vowels of scripts that write them as marks', () => {
+    expect(filterBooks([book({ title: 'की' })], 'का')).toHaveLength(0);
+    expect(filterBooks([book({ title: 'की' })], 'की')).toHaveLength(1);
+  });
+
   it('tolerates books missing the fields it searches', () => {
     expect(() => filterBooks([{ title: 'Only a title' }], 'title')).not.toThrow();
   });

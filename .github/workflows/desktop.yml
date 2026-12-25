@@ -1,0 +1,179 @@
+# The desktop app's installers. Called by both CI and Release, so that what a release publishes has been
+# built, installed and used the same way before.
+#
+# Leaves the artifacts "desktop-<system>" and, for a person to look at, "looks-<system>".
+name: Desktop app
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'X.Y.Z or X.Y.Z-<pre-release>'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  # Each on a machine of its own kind, so that it can be installed and used there.
+  installers:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: windows
+            name: Windows x64
+            os: windows-latest
+            backend: win
+            targets: --win nsis --x64
+          # In one go, so that latest-linux.yml, which the app's own updates go by, lists all three.
+          - system: linux
+            name: Linux x64
+            os: ubuntu-latest
+            backend: linux
+            targets: --linux AppImage deb rpm --x64
+          - system: macos-x64
+            name: macOS x64
+            os: macos-15-intel
+            backend: mac
+            targets: --mac dmg --x64
+          - system: macos-arm64
+            name: macOS arm64
+            os: macos-latest
+            backend: mac-arm
+            targets: --mac dmg --arm64
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Set the version
+        shell: bash
+        working-directory: electron-ui
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      - name: Install npm dependencies
+        working-directory: electron-ui
+        run: npm ci
+
+      - name: Install what packing and trying need
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends rpm xvfb libfuse2t64
+
+      - name: Build the installers
+        shell: bash
+        working-directory: electron-ui
+        env:
+          # Without a certificate there is nothing to look for, and nothing to keep from a pull request. The
+          # Mac app is signed "ad hoc" (mac.identity in package.json), which names nobody but seals its files.
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_FOR_PULL_REQUEST: true
+        run: |
+          npm run "publish:backend:${{ matrix.backend }}"
+          npm run build
+          npx electron-builder --publish never ${{ matrix.targets }}
+
+      # latest*.yml and the blockmap are what the app's own updates go by.
+      - name: Upload the installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.system }}
+          path: |
+            electron-ui/release/*.exe
+            electron-ui/release/*.exe.blockmap
+            electron-ui/release/*.AppImage
+            electron-ui/release/*.deb
+            electron-ui/release/*.rpm
+            electron-ui/release/*.dmg
+            electron-ui/release/latest.yml
+            electron-ui/release/latest-linux.yml
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Install it, use it and remove it (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-Item electron-ui\release\*-windows-x64.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $app = Get-Item "$env:LOCALAPPDATA\Programs\*\OpenAudible Book Organizer.exe"
+          node scripts\smoke-test-desktop.js $app.FullName --screenshots looks
+          if ($LASTEXITCODE -ne 0) { throw 'The app does not work' }
+
+          # Over itself, as an update is.
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $signIn = "$env:APPDATA\openaudible-book-organizer\login-item.json"
+          if (-not (Test-Path $signIn)) { throw 'The update lost what is registered for sign-in' }
+          Start-Process (Get-Item "$($app.DirectoryName)\Uninstall*.exe").FullName -ArgumentList '/S' -Wait
+          foreach ($attempt in 1..60) { if (Test-Path $app.FullName) { Start-Sleep 1 } }
+          if (Test-Path $app.FullName) { throw 'The app is still there' }
+          if (-not (Test-Path "$env:APPDATA\openaudible-book-organizer\settings.json")) { throw 'The settings are gone' }
+          # Left behind, it would keep the app from starting at sign-in once it is installed again.
+          if (Test-Path $signIn) { throw 'What was registered for sign-in is still noted down' }
+
+      - name: Install it and use it (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mounted=$(hdiutil attach -nobrowse -readonly electron-ui/release/*.dmg | sed -n 's|.*\(/Volumes/.*\)|\1|p')
+          ls -la "$mounted"
+          cp -R "$mounted/OpenAudible Book Organizer.app" /Applications/
+          hdiutil detach "$mounted"
+          app="/Applications/OpenAudible Book Organizer.app"
+          # Signed by nobody is one thing: people can allow that. With a broken signature, macOS calls the app
+          # damaged and offers no way to open it.
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute --verbose=2 "$app" || true
+          node scripts/smoke-test-desktop.js "$app/Contents/MacOS/OpenAudible Book Organizer" --screenshots looks
+
+      - name: Install the deb, use it and remove it
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install --yes ./electron-ui/release/*.deb
+          xvfb-run --auto-servernum node scripts/smoke-test-desktop.js openaudible-book-organizer --screenshots looks
+          sudo apt-get remove --yes openaudible-book-organizer
+          if command -v openaudible-book-organizer; then exit 1; fi
+          test -f ~/.config/openaudible-book-organizer/settings.json
+
+      - name: Use the AppImage
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum node scripts/smoke-test-desktop.js "$(echo "$PWD"/electron-ui/release/*.AppImage)"
+
+      # GitHub has no machines of this family. Fedora lets every user make the sandbox a browser needs; the
+      # Ubuntu around the container does not, until told to.
+      - name: Install the rpm and use it
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm --privileged --shm-size 1g --volume "$PWD:/repo:ro" --workdir /repo fedora:latest sh -euxc '
+            dnf install --assumeyes nodejs xorg-x11-server-Xvfb /repo/electron-ui/release/*.rpm
+            useradd --create-home somebody
+            runuser --user somebody -- xvfb-run --auto-servernum node scripts/smoke-test-desktop.js openaudible-book-organizer
+            # As in an update, the script of the package that goes runs after that of the one that comes.
+            dnf reinstall --assumeyes /repo/electron-ui/release/*.rpm
+            command -v openaudible-book-organizer
+            rpm --erase openaudible-book-organizer
+            if command -v openaudible-book-organizer; then exit 1; fi'
+
+      - name: Upload what it looked like
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: looks-${{ matrix.system }}
+          path: looks
+          retention-days: 7
+          if-no-files-found: ignore

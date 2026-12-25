@@ -18,6 +18,7 @@ function loadLoginItem(app) {
 describe('setOpenAtLogin', () => {
   let root;
   let autostartFile;
+  let setLoginItemSettings;
   let setOpenAtLogin;
   const platform = process.platform;
   const appImage = process.env.APPIMAGE;
@@ -32,10 +33,11 @@ describe('setOpenAtLogin', () => {
     process.env.APPIMAGE = '/opt/Organizer.AppImage';
     process.env.APPDIR = '/tmp/.mount_Organizer';
     Object.defineProperty(process, 'execPath', { value: '/tmp/.mount_Organizer/openaudible-book-organizer', configurable: true, writable: true });
+    setLoginItemSettings = vi.fn();
     ({ setOpenAtLogin } = loadLoginItem({
       isPackaged: true,
       getPath: (name) => path.join(root, name),
-      setLoginItemSettings: vi.fn(),
+      setLoginItemSettings,
     }));
     fs.mkdirSync(path.join(root, 'userData'));
   });
@@ -71,6 +73,21 @@ describe('setOpenAtLogin', () => {
     setOpenAtLogin(true);
 
     expect(fs.readFileSync(autostartFile, 'utf8')).toContain('Exec="/home/me/Apps/Organizer.AppImage" --hidden');
+  });
+
+  it('registers the entry again once Windows has uninstalled the app and it is installed again', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    setOpenAtLogin(true);
+    setOpenAtLogin(true);
+    expect(setLoginItemSettings).toHaveBeenCalledTimes(1);
+
+    // The uninstaller removes the entry, so it has to remove what the app noted down about it as well.
+    const [noted] = fs.readdirSync(path.join(root, 'userData'));
+    const uninstaller = fs.readFileSync(path.join(__dirname, '../build/installer.nsh'), 'utf8');
+    expect(uninstaller).toContain(`Delete "$APPDATA\\\${APP_PACKAGE_NAME}\\${noted}"`);
+    fs.rmSync(path.join(root, 'userData', noted));
+    setOpenAtLogin(true);
+    expect(setLoginItemSettings).toHaveBeenCalledTimes(2);
   });
 
   it('registers the app itself, not another AppImage it was started from', () => {

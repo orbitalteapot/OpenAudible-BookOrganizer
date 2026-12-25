@@ -1,117 +1,152 @@
-Turn a folder full of downloaded audiobooks into a library you can navigate.
+Sorts the audiobooks you downloaded with OpenAudible into folders by author, series and book. Version 4 shows you what a
+sort will do before it does it, sorts new books as they arrive, and installs on a server with or without Docker.
 
-OpenAudible Book Organizer reads the CSV export from OpenAudible and copies each book into an
-`Author / Series / Book` folder structure, leaving your originals untouched. It runs as a desktop
-app on Windows, macOS and Linux, and as a Docker container with a browser interface for a NAS or
-home server.
+If you use version 3, read [what changes for you](#coming-from-version-3) below. Your settings and your sorted library carry
+over.
 
-<!--
-  Release bodies are rendered outside the repository, so images need absolute URLs. Root-relative
-  paths like /images/foo.png silently render as broken links.
--->
-![Library](https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/main/images/app-library.png)
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.0/docs/images/library-dark.png">
+<img src="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.0/docs/images/library-light.png" alt="The Library page with 46 audiobooks shown as covers, a search field, and filters for downloaded books, authors, genres and languages.">
+</picture>
 
 ## What's new
 
-### Every book gets a folder of its own
+**See it before you sort**
 
-A standalone book used to be copied loose into its author's folder. Audiobookshelf, Plex and similar
-servers read a folder holding an audio file as one book, so a single standalone title hid every
-series beside it. Now a numbered series book goes in `Series/Book N`, and every other book in a
-folder named after its title.
+- **Preview** lists every book that is new, updated or moved, with its folder and how much will be copied. It changes
+  nothing.
+- **Four folder layouts.** Choose whether folders are named by number, by title or both. Switching moves your books instead
+  of copying them again.
+- **Covers and details.** If you like, a sort puts the cover picture and an `.opf` file with author, narrator, series and
+  description beside each book.
 
-![Before and after](https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/main/images/folder-layout.png)
+**Sort on its own**
 
-**Libraries sorted by an earlier version are tidied up on the next sort.** Loose books are *moved*
-into their new folders, not copied a second time, and counted as **Moved**. The organiser now keeps a
-small `.openaudible-organizer` file in the destination recording which book is in which folder, so
-books keep their folders from one sort to the next. It never writes over a file unless it is provably
-that book's own copy: anything else — an old copy of a book you have downloaded again since, say —
-is left where it is and named in the problems list, for you to delete if you want.
+- **When new books arrive** sorts a couple of minutes after the last download has finished.
+- **On a schedule** now also takes a time of day, every day or every week.
+- **A sort starts only when its time has come.** Turning this on or changing it never starts one.
+- **History** keeps the last 100 sorts, with the problems of each.
 
-### Sort automatically
+**A new look**
 
-Choose **every 6 or 12 hours, daily or weekly** on the Sort page and new downloads are filed on their
-own. On the desktop, the app can keep running in the system tray after you close the window, and
-start hidden when you sign in. In Docker, set `SORT_INTERVAL` (for example `6h` or `1d`), or leave it
-unset and choose on the page.
+- Browse your books as covers, as a list, or as series with a gap where a number is missing.
+- See which books are in your export but not downloaded.
+- The page fits a phone, and JSON exports are read as well as CSV.
 
-![Automatic sorting](https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/main/images/app-schedule.png)
+**Run it where you like**
 
-Automatic sorts never create a missing destination folder, so an unplugged drive or an unmounted
-share is never filled from your system disk; they wait and try again instead.
+- **Installers for a server without Docker,** for Windows, macOS and Linux. They bring the web page and a command line,
+  `book-organizer`, and can keep it running in the background.
+- **Docker on ARM.** The image now also runs on 64-bit ARM computers.
+- **A password** for the web page, with `OABO_PASSWORD`.
+- **Updates.** The app says when there is a new version. The desktop app on Windows and Linux can install it for you.
+- **For your scripts:** a documented web API, and messages to Slack, Discord or another service after a sort.
 
-### See every sort, and what went wrong
+**Safer with your files**
 
-- Any sort shows in the **Progress** card with a **Cancel** button, whether you started it or the
-  schedule did, and a badge in the sidebar follows it from every page.
-- Six counters that always add up: **New**, **Updated**, **Moved**, **Up to date**, **Not found**
-  and **Failed**.
-- A **Problems** list names each book that could not be found or copied, and why, in plain words.
-  Nothing points at a log file any more.
+- The organizer now remembers a checksum of each book it copies. If you changed that file in the library, a new
+  download never overwrites it, wherever in the file your change is.
+- If a drive goes away in the middle of a sort, the sort stops instead of filling the disk under it.
 
-### Easier every day
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.0/docs/images/preview-dark.png">
+<img src="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.0/docs/images/preview-light.png" alt="A preview: 9 new books, 1 updated, 2.7 GB to copy, with a list that shows the folder each book would go to and its size.">
+</picture>
 
-- Your folders and options are remembered, and the library loads by itself when the app opens. The
-  Library and Sort pages share one export.
-- **Copy speed: Gentle** copies one book at a time, for network drives and USB disks.
-- **Light and dark themes**, following your system or chosen in the sidebar.
-- If the destination folder does not exist, **Start sorting** asks before creating it.
+## Coming from version 3
 
-### Under the hood
+- **Automatic sorting no longer starts at once.** In version 3, turning it on started a sort right away. Now it waits for
+  its time, or for the next new book. To sort now, press **Start sorting**.
+- **`SORT_INTERVAL` still works.** The new `SORT_SCHEDULE` can do more: `changes`, `6h`, `daily 03:00` or
+  `weekly sunday 03:00`. If both are set, `SORT_SCHEDULE` is used.
+- **Uninstalling keeps your settings.** The Windows desktop app used to delete them. Now they stay, in
+  `%APPDATA%\openaudible-book-organizer`, until you delete them yourself.
+- **`docker-compose.yml` uses the ready-made image** instead of building one. Your old file keeps working.
+- **`PUID` and `PGID` decide who the sorted books belong to in Docker.** Without them, it works as root, as before. If you
+  set them, first give the library to that user once: `sudo chown -R 1000:1000 /path/to/your/library`.
+- **Your folder layout stays the same.** It is now called **Book number**.
+- **The first sort may move a few books.** Books by one author that share a short title get their full titles instead of
+  `(2)` and `(3)`, and series numbers such as `.5`, `1,5` or `1 - 3` are now read as meant. A ` (2)` that no longer tells two
+  books apart is dropped. If you sorted with version 3.1.2 or older, books that lie loose in an author's folder get folders
+  of their own. An automatic sort does this too, so press **Preview** soon after updating to see what moves.
+- **If you changed files in your library yourself,** such as their tags, choose **Verify contents** for your first sort.
+  It finds the ones you changed and leaves them alone.
+- **If the page in your browser still looks like version 3,** reload it. The browser may have kept the old one.
+- **The page no longer opens inside a frame.** If a home dashboard shows it that way, use a link instead.
+- **The desktop app needs macOS 13 or newer.** On an older Mac, version 3 keeps working.
 
-- The desktop app's background service now listens only on your own computer.
-- In Docker, the folders set by `CSV_PATH`, `SOURCE_PATH` and `DESTINATION_PATH` are enforced, and a
-  volume that is not mounted is reported on the page instead of silently filled.
+To update the desktop app from version 3, download the new one below and install it over the old one. On Windows, do
+not uninstall version 3 first: its uninstaller deletes your settings. On Linux, quit version 3 first, with
+**Quit** in its title bar or its tray icon: while it runs, opening the new one only brings the old one back. The
+[Docker guide](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/docker.md#upgrade-from-3x) has the steps for a container.
 
-## Install
+## Download
 
-Download the file for your platform below. Nothing else is required — the app bundles everything
-it needs, so you do not need .NET or Node installed.
+**Desktop app,** with a window of its own. It needs Windows 10 or newer, or macOS 13 Ventura or newer:
 
-| Platform | File |
+| Your computer | File |
 | --- | --- |
-| Windows | `...-windows-x64.exe` |
-| macOS (Apple Silicon) | `...-macos-arm64.dmg` |
-| macOS (Intel) | `...-macos-x64.dmg` |
-| Linux | `...-linux-x86_64.AppImage` or `...-linux-amd64.deb` |
+| Windows | `OpenAudible-Book-Organizer-4.0.0-windows-x64.exe` |
+| Mac with Apple silicon | `OpenAudible-Book-Organizer-4.0.0-macos-arm64.dmg` |
+| Mac with an Intel processor | `OpenAudible-Book-Organizer-4.0.0-macos-x64.dmg` |
+| Debian, Ubuntu | `OpenAudible-Book-Organizer-4.0.0-linux-amd64.deb` |
+| Fedora and others with `dnf` | `OpenAudible-Book-Organizer-4.0.0-linux-x86_64.rpm` |
+| Any other Linux | `OpenAudible-Book-Organizer-4.0.0-linux-x86_64.AppImage` |
 
-These builds are not code-signed, so Windows shows "Windows protected your PC" (**More info** →
-**Run anyway**) and macOS says it cannot check the app for malicious software (right-click the app
-→ **Open**). The [README](https://github.com/orbitalteapot/OpenAudible-BookOrganizer#these-builds-are-not-code-signed)
-has the details.
+**Server,** a web page and a command line, without Docker:
 
-## Using it
+| Your computer | File |
+| --- | --- |
+| Windows | `book-organizer-4.0.0-windows-x64-setup.exe` |
+| Mac with Apple silicon | `book-organizer-4.0.0-macos-arm64.pkg` |
+| Mac with an Intel processor | `book-organizer-4.0.0-macos-x64.pkg` |
+| Debian, Ubuntu | `book-organizer-4.0.0-linux-x64.deb`, or `book-organizer-4.0.0-linux-arm64.deb` for ARM |
+| Fedora and others with `dnf` | `book-organizer-4.0.0-linux-x64.rpm`, or `book-organizer-4.0.0-linux-arm64.rpm` for ARM |
 
-Export your book list from OpenAudible to CSV and choose it on the **Library** page, then pick your
-source and destination folders on the **Sort** page and start sorting.
+**Server, without installing.** Unpack it and run it:
 
-![Sorting](https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/main/images/app-sort-complete.png)
+| Your computer | File |
+| --- | --- |
+| Windows | `book-organizer-4.0.0-win-x64.zip` |
+| Mac with Apple silicon | `book-organizer-4.0.0-osx-arm64.tar.gz` |
+| Mac with an Intel processor | `book-organizer-4.0.0-osx-x64.tar.gz` |
+| Linux | `book-organizer-4.0.0-linux-x64.tar.gz`, or `book-organizer-4.0.0-linux-arm64.tar.gz` for ARM |
 
-Books already in place are left alone, so re-running after buying more books is quick.
-
-## Docker
+**Or let a script do it.** It downloads the server, checks it, and asks what it needs to know. On macOS and Linux:
 
 ```sh
-docker pull ghcr.io/orbitalteapot/openaudible-bookorganizer:latest
+curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest/download/install.sh | sh
 ```
 
-Note there is no hyphen between "book" and "organizer" in the image name. See the
-[README](https://github.com/orbitalteapot/OpenAudible-BookOrganizer#docker-web-app) for the
-compose file and the environment variables, including `SORT_INTERVAL`.
+On Windows, in PowerShell:
 
-## How your books get organised
-
-```text
-Dennis E. Taylor/
-  Bobiverse/
-    Book 1/
-      We Are Legion (We Are Bob).m4b
-    Book 2/
-      For We Are Many.m4b
-  The Singularity Trap/
-    The Singularity Trap.m4b
-Andy Weir/
-  Project Hail Mary/
-    Project Hail Mary.m4b
+```powershell
+irm https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest/download/install.ps1 | iex
 ```
+
+**Docker.** Start from [docker-compose.yml](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docker-compose.yml), or answer "Docker" in the script for macOS and
+Linux. There is no hyphen between "book" and "organizer" in the name of the image:
+
+```sh
+docker pull ghcr.io/orbitalteapot/openaudible-bookorganizer:4.0.0
+```
+
+### These files are not code-signed
+
+Your system will say that it does not know who made them.
+
+- **Windows** may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
+- **macOS** refuses to open the file the first time. Then open **System Settings > Privacy & Security** and choose
+  **Open Anyway**.
+
+`SHA256SUMS.txt` holds the checksum of every file, so you can see that yours is complete and unchanged. The install scripts
+check it for you. The [install guide](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/install.md#warnings-you-will-see) has the details.
+
+## Guides
+
+[Read me](https://github.com/orbitalteapot/OpenAudible-BookOrganizer#readme) ·
+[Install](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/install.md) ·
+[Docker](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/docker.md) ·
+[Automation](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/automation.md) ·
+[Command line](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/command-line.md) ·
+[Web API](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/api.md) ·
+[How it works](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/how-it-works.md) ·
+[Troubleshooting](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/troubleshooting.md)

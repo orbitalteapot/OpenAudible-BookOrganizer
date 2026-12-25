@@ -9,8 +9,11 @@ namespace AudioFileSorter.Model;
 /// Failed, NotFound, Updated, New, Moved, UpToDate. So a loose file from an older version that was
 /// moved into its folder and then found to be out of date and replaced counts as Updated.
 /// </summary>
-/// <param name="New">Books written where nothing was before.</param>
-/// <param name="Updated">Books whose out-of-date copy at the destination was replaced.</param>
+/// <param name="New">Books whose audio was written where nothing was before.</param>
+/// <param name="Updated">
+/// Books whose out-of-date copy at the destination was replaced, or that got a PDF, cover or details file, or a
+/// newer one, beside a copy that was already there.
+/// </param>
 /// <param name="Moved">
 /// Books already in the destination but not where they now belong, moved there and otherwise
 /// already up to date: left loose in an author or series folder by an older version, or filed

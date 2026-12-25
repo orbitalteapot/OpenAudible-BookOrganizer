@@ -153,6 +153,110 @@ public class SortPathValidatorTests
         }
     }
 
+    [Fact]
+    public void A_destination_that_cannot_be_written_is_reported_in_the_same_words_every_time()
+    {
+        // Not even root can write there.
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var workspace = new TempWorkspace();
+
+        var first = SortPathValidator.Validate(null, workspace.Source, "/proc", createDestination: false);
+        var second = SortPathValidator.Validate(null, workspace.Source, "/proc", createDestination: false);
+
+        AssertProblem(SortPathField.Destination, SortPathProblemCode.NotWritable, first);
+        Assert.Equal(first!.Message, second!.Message);
+        Assert.Contains("'/proc'", first.Message);
+    }
+
+    /// <summary>A closed folder, or anything in one, is there as far as anyone can tell: "not found" would send people looking for a drive.</summary>
+    [Theory]
+    [InlineData("closed/books.csv", null, null, SortPathField.Csv)]
+    [InlineData(null, "closed", null, SortPathField.Source)]
+    [InlineData(null, "closed/folder", null, SortPathField.Source)]
+    [InlineData(null, null, "closed", SortPathField.Destination)]
+    [InlineData(null, null, "closed/folder", SortPathField.Destination)]
+    [InlineData(null, null, "closed/new", SortPathField.Destination)]
+    public void What_the_user_may_not_open_is_not_called_missing(string? csv, string? source, string? destination, SortPathField field)
+    {
+        using var workspace = new TempWorkspace();
+        var folder = Path.Combine(workspace.Root, "closed");
+        Directory.CreateDirectory(Path.Combine(folder, "folder"));
+        File.WriteAllText(Path.Combine(folder, "books.csv"), "Title,Author,File name\n");
+        File.WriteAllText(Path.Combine(folder, LibraryManifest.FileName), "");
+        using var closed = TempWorkspace.TryClose(folder);
+        if (closed is null)
+        {
+            return;
+        }
+
+        var problem = SortPathValidator.Validate(
+            In(csv), In(source) ?? workspace.Source, In(destination) ?? workspace.Destination, createDestination: true);
+
+        AssertProblem(field, SortPathProblemCode.NotReadable, problem);
+        Assert.EndsWith(In(csv ?? source ?? destination)!, problem!.Message);
+
+        string? In(string? path) => path is null ? null : Path.Combine(workspace.Root, path);
+    }
+
+    /// <summary>What counts is whether a file whose name is known can be found, not whether the folder can be listed.</summary>
+    [Theory]
+    [InlineData(UnixFileMode.UserRead, false)]
+    [InlineData(UnixFileMode.UserExecute, true)]
+    public void A_source_that_lets_its_files_be_found_will_do(UnixFileMode mode, bool willDo)
+    {
+        using var workspace = new TempWorkspace();
+        using var reopens = TempWorkspace.TryClose(workspace.Source);
+        if (reopens is null || OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        File.SetUnixFileMode(workspace.Source, mode);
+
+        Assert.Equal(willDo ? null : SortPathProblemCode.NotReadable, SortPathValidator.ValidateSource(workspace.Source)?.Code);
+    }
+
+    /// <summary>OpenAudible's folder is only ever read, whatever name it is reached by.</summary>
+    [Theory]
+    [InlineData("link-to-source", true)]
+    [InlineData("link-to-source/new/deep", true)]
+    [InlineData("link-to-inside", true)]
+    [InlineData("link-to-inside/new", true)]
+    [InlineData("source/link-out", true)]
+    [InlineData("link-to-link", true)]
+    [InlineData("link-to-destination", false)]
+    [InlineData("link-to-destination/new", false)]
+    public void A_link_does_not_get_a_destination_into_the_source(string destination, bool isRefused)
+    {
+        using var workspace = new TempWorkspace();
+        var inside = Directory.CreateDirectory(Path.Combine(workspace.Source, "inside")).FullName;
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(workspace.Root, "link-to-source"), workspace.Source);
+            Directory.CreateSymbolicLink(Path.Combine(workspace.Root, "link-to-inside"), inside);
+            Directory.CreateSymbolicLink(Path.Combine(workspace.Root, "link-to-link"), "link-to-source");
+            Directory.CreateSymbolicLink(Path.Combine(workspace.Root, "link-to-destination"), workspace.Destination);
+            Directory.CreateSymbolicLink(Path.Combine(workspace.Source, "link-out"), workspace.Destination);
+        }
+        catch (IOException) when (OperatingSystem.IsWindows())
+        {
+            return; // Only some accounts may make links there.
+        }
+
+        var path = Path.Combine(workspace.Root, destination);
+
+        Assert.Equal(isRefused, SortPathValidator.InspectDestination(workspace.Source, path)?.Code == SortPathProblemCode.DestinationInsideSource);
+
+        // The same when it is the source that is given by the link.
+        var linkedSource = Path.Combine(workspace.Root, "link-to-source");
+        Assert.Equal(isRefused && destination != "source/link-out",
+            SortPathValidator.InspectDestination(linkedSource, path)?.Code == SortPathProblemCode.DestinationInsideSource);
+    }
+
     private static void AssertProblem(SortPathField field, SortPathProblemCode code, SortPathProblem? problem)
     {
         Assert.NotNull(problem);

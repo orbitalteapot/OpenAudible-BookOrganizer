@@ -6,10 +6,10 @@ using CsvHelper.Configuration;
 
 namespace AudioFileSorter;
 
-/// <summary>Reads an OpenAudible book list export.</summary>
+/// <summary>Reads an OpenAudible book list exported as CSV. <see cref="LibraryReader"/> reads either kind of export.</summary>
 public class CsvParser
 {
-    private const int MaxReportedWarnings = 50;
+    internal const int MaxReportedWarnings = 50;
 
     /// <summary>Columns that identify a file as an OpenAudible export.</summary>
     private static readonly string[] RecognisedHeaders =
@@ -38,7 +38,8 @@ public class CsvParser
             throw new FileNotFoundException($"CSV file not found: {fullPath}", fullPath);
         }
 
-        var warnings = new List<string>();
+        var (encoding, encodingWarning) = await ExportEncoding.DetectAsync(fullPath, token);
+        var warnings = new[] { encodingWarning }.OfType<string>().ToList();
         var skippedRows = 0;
 
         var configuration = new CsvConfiguration(CultureInfo.InvariantCulture)
@@ -62,7 +63,7 @@ public class CsvParser
 
         // A UTF-8 BOM in front of the first header would otherwise turn "Title" into "﻿Title"
         // and silently drop the column.
-        using var reader = new StreamReader(fullPath, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), detectEncodingFromByteOrderMarks: true);
+        using var reader = new StreamReader(fullPath, encoding, detectEncodingFromByteOrderMarks: true);
         using var csv = new CsvReader(reader, configuration);
         csv.Context.RegisterClassMap<AudiobookMap>();
 
@@ -99,7 +100,7 @@ public class CsvParser
         }
         catch (CsvHelperException ex)
         {
-            throw new InvalidDataException($"The CSV file could not be read: {ex.Message}", ex);
+            throw new InvalidDataException("The CSV file is damaged or not complete. Export the book list from OpenAudible again.", ex);
         }
 
         return new CsvParseResult
@@ -154,7 +155,7 @@ public class CsvParser
             throw new InvalidDataException(
                 "This file does not look like an OpenAudible export: none of the expected columns " +
                 "(Title, Author, File name, File Paths) were found. Export your library from " +
-                "OpenAudible with File > Export and try again.");
+                "OpenAudible with File > Export Book List and try again.");
         }
     }
 

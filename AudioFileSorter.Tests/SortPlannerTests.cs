@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AudioFileSorter.Model;
 
 namespace AudioFileSorter.Tests;
@@ -320,19 +321,148 @@ public class SortPlannerTests
         Assert.False(planned[1].IsMissingFromSource);
     }
 
-    [Fact]
-    public void Plan_keeps_a_recorded_book_in_its_folder_even_when_it_is_a_second_one()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(".DS_Store")]
+    [InlineData("._Foo.m4b")]
+    [InlineData("Foo.m4b.oabo-partial")]
+    public void Plan_gives_a_second_book_the_plain_folder_once_no_other_has_the_name(string? noOnesFile)
     {
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("b.m4b", "b-edition");
         var recorded = workspace.WriteDestinationFile(Path.Combine("An Author", "Foo (2)", "Foo.m4b"), "b-edition");
         Record(workspace, "b", Path.Combine("An Author", "Foo (2)"), "Foo.m4b");
+        if (noOnesFile is not null)
+        {
+            workspace.WriteDestinationFile(Path.Combine("An Author", "Foo", noOnesFile), "no one's");
+            workspace.WriteDestinationFile(Path.Combine("An Author", "Foo (2)", noOnesFile), "no one's");
+        }
 
-        // "Foo" is free now, but the book stays where it is.
         var planned = Plan(workspace, TempWorkspace.Book(title: "Foo", filename: "b", asin: "B"));
 
-        Assert.Equal(recorded, planned[0].AudioDestination);
+        Assert.Equal(Path.Combine(workspace.Destination, "An Author", "Foo", "Foo.m4b"), planned[0].AudioDestination);
+        Assert.Equal(recorded, planned[0].AudioMoveFrom);
+    }
+
+    [Theory]
+    [InlineData("its cover, which this sort does not copy", "b-edition", "Foo/Foo.jpg", null, true)]
+    [InlineData("its audio, on the way to another disk", "b-edition", "Foo/Foo.m4b", null, true)]
+    [InlineData("its cover, beside a folder of the person's own", "b-edition", "Foo/Foo.jpg", "Foo/Extras/interview.mp3", false)]
+    [InlineData("what a person put there, as the book's own copy is an older one", "older b-edition", "Foo/Foo.m4b", null, false)]
+    public void Plan_lets_a_second_book_follow_what_a_killed_sort_moved_ahead(string what, string copy, string ahead, string? other, bool follows)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("b.m4b", "b-edition");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Foo (2)", "Foo.m4b"), copy);
+        Record(workspace, "b", Path.Combine("An Author", "Foo (2)"), "Foo.m4b");
+        foreach (var file in new[] { ahead, other }.OfType<string>())
+        {
+            workspace.WriteDestinationFile(Path.Combine(["An Author", .. file.Split('/')]), "b-edition");
+        }
+
+        var planned = Plan(workspace, TempWorkspace.Book(title: "Foo", filename: "b", asin: "B"));
+
+        Assert.True(
+            Path.Combine(workspace.Destination, "An Author", follows ? "Foo" : "Foo (2)") == planned[0].TargetDirectory,
+            $"There was {what}, and it goes to {planned[0].TargetDirectory}.");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Plan_does_not_split_a_series_over_an_empty_folder_a_killed_sort_has_left(bool isEmptyOneFirst)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", "a");
+        workspace.WriteSourceFile("b.m4b", "b");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "The Dune Saga", "Book 1", "A.m4b"), "a");
+        Directory.CreateDirectory(Path.Combine(workspace.Destination, "An Author", "Dune", "Book 2"));
+
+        var books = new[]
+        {
+            TempWorkspace.Book(title: "A", filename: "a", seriesName: "The Dune Saga", seriesSequence: "1"),
+            TempWorkspace.Book(title: "B", filename: "b", seriesName: "Dune", seriesSequence: "2")
+        };
+        var planned = Plan(workspace, isEmptyOneFirst ? [books[1], books[0]] : books);
+
+        Assert.All(planned, book => Assert.StartsWith(Path.Combine(workspace.Destination, "An Author", "The Dune Saga", "Book "), book.TargetDirectory));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void Plan_does_not_split_a_series_over_the_folder_of_a_book_named_like_it(bool isNamedLikeItFirst, bool isMoveCutShort)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", "a");
+        workspace.WriteSourceFile("b.m4b", "b");
+        workspace.WriteSourceFile("dune.m4b", "dune");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "The Dune Saga", "Book 1", "A.m4b"), "a");
+        workspace.WriteDestinationFile(Path.Combine("An Author", "Dune", "Dune.m4b"), "dune");
+        var recorded = isMoveCutShort ? Path.Combine("An Author", "The Dune Saga", "Dune") : Path.Combine("An Author", "Dune");
+        workspace.WriteDestinationFile(Path.Combine(recorded, "Dune.m4b"), "dune");
+        Record(workspace, "dune", recorded, "Dune.m4b");
+
+        var books = new[]
+        {
+            TempWorkspace.Book(title: "A", filename: "a", seriesName: "The Dune Saga", seriesSequence: "1"),
+            TempWorkspace.Book(title: "B", filename: "b", seriesName: "Dune", seriesSequence: "2")
+        };
+        var planned = Plan(workspace, [TempWorkspace.Book(title: "Dune", filename: "dune", asin: "dune"), .. isNamedLikeItFirst ? books.Reverse() : books]);
+
+        Assert.Equal(Path.Combine(workspace.Destination, "An Author", "Dune"), planned[0].TargetDirectory);
+        Assert.All(planned.Skip(1), book => Assert.StartsWith(Path.Combine(workspace.Destination, "An Author", "The Dune Saga", "Book "), book.TargetDirectory));
+    }
+
+    [Theory]
+    [InlineData("another book of the name, not downloaded yet", null)]
+    [InlineData("something in the plain folder", "Foo/notes.txt")]
+    [InlineData("something of the person's own beside the book", "Foo (2)/notes.txt")]
+    [InlineData("a folder of the person's own beside the book", "Foo (2)/Extras/interview.mp3")]
+    [InlineData("a file where the plain folder would be", "Foo")]
+    public void Plan_keeps_a_second_book_in_its_folder_when_there_is(string reason, string? file)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("b.m4b", "b-edition");
+        var recorded = workspace.WriteDestinationFile(Path.Combine("An Author", "Foo (2)", "Foo.m4b"), "b-edition");
+        Record(workspace, "b", Path.Combine("An Author", "Foo (2)"), "Foo.m4b");
+        var books = new List<OpenAudible> { TempWorkspace.Book(title: "Foo", filename: "b", asin: "B") };
+        if (file is null)
+        {
+            books.Add(TempWorkspace.Book(title: "Foo", filename: "a", asin: "A"));
+        }
+        else
+        {
+            workspace.WriteDestinationFile(Path.Combine(["An Author", .. file.Split('/')]), "own");
+        }
+
+        var planned = Plan(workspace, [.. books]);
+
+        Assert.True(recorded == planned[0].AudioDestination, $"It moved, though there was {reason}.");
         Assert.Null(planned[0].AudioMoveFrom);
+    }
+
+    [Theory]
+    [InlineData("Dune.m4b", "Book 1/A.m4b")]
+    [InlineData("Dune.m4b", "Book 1.5 - A/B.m4b")]
+    [InlineData("Dune.m4b", "A/A.m4b")]
+    [InlineData("Dune.m4b", "A (2)/A.m4b")]
+    [InlineData(null, "CD1/t1.mp3")] // The person's own recording of the book.
+    public void Plan_does_not_put_a_book_in_a_folder_of_its_name_with_the_books_of_a_series_or_a_persons_own(string? copy, string inner)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("dune.m4b", "dune");
+        workspace.WriteDestinationFile($"An Author/Dune/{inner}", "another");
+        if (copy is not null)
+        {
+            workspace.WriteDestinationFile($"An Author/Dune/{copy}", "dune");
+        }
+
+        var planned = Plan(workspace, TempWorkspace.Book(title: "Dune", filename: "dune"));
+
+        Assert.Equal(Path.Combine(workspace.Destination, "An Author", "Dune (2)"), planned[0].TargetDirectory);
     }
 
     [Fact]
@@ -1115,6 +1245,44 @@ public class SortPlannerTests
 
         Assert.Throws<OperationCanceledException>(() => new SortPlanner().Plan(
             [TempWorkspace.Book()], workspace.Source, workspace.Destination, LibraryManifest.Load(workspace.Destination), canceled.Token));
+    }
+
+    [Fact]
+    public void Plan_does_not_compare_every_file_of_the_persons_own_with_every_book()
+    {
+        // Chapters beside a book, and a file of the book's name in another format: 12 000 files to 2 000 books.
+        using var workspace = new TempWorkspace();
+        var manifest = LibraryManifest.Load(workspace.Destination);
+        var books = Enumerable.Range(0, 2000).Select(i => TempWorkspace.Book(title: $"Title number {i}", author: $"Author {i % 50}", filename: $"b{i}", asin: $"B{i}")).ToArray();
+        foreach (var book in books)
+        {
+            workspace.WriteSourceFile($"{book.Filename}.m4b", "x");
+            var file = workspace.WriteDestinationFile($"{book.Author}/{book.Title}/{book.Title}.m4b", "x");
+            Assert.True(manifest.Set(book.ASIN!.ToLowerInvariant(), new ManifestEntry(Path.GetDirectoryName(file)!, [Path.GetFileName(file)], book.Title!)));
+        }
+
+        TimeSpan PlanAll()
+        {
+            var stopwatch = Stopwatch.StartNew();
+            var plan = new SortPlanner().Plan(books, workspace.Source, workspace.Destination, manifest);
+            Assert.All(plan, item => Assert.Null(item.Warning));
+            return stopwatch.Elapsed;
+        }
+
+        PlanAll();
+        var without = PlanAll();
+        foreach (var book in books)
+        {
+            workspace.WriteDestinationFile($"{book.Author}/{book.Title}/{book.Title}.mp3", "own");
+        }
+
+        foreach (var i in Enumerable.Range(0, 10_000))
+        {
+            workspace.WriteDestinationFile($"Author 0/Title number 0/Chapter {i}.mp3", "own");
+        }
+
+        var with = PlanAll();
+        Assert.True(with < (without * 3) + TimeSpan.FromSeconds(3), $"{with} with the files, {without} without");
     }
 
     /// <summary>Records in the destination's manifest that <paramref name="bookId"/> is filed in <paramref name="folder"/>.</summary>

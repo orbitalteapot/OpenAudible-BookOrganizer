@@ -3,10 +3,10 @@ import { useId } from 'react';
 /**
  * An on/off setting that takes effect at once. A real `role="switch"` button, so it is one tab
  * stop, toggles with Space or Enter, and is announced as "on" or "off" rather than "checked". The
- * thumb's position says the state as well as its colour.
+ * thumb's position says the state as well as its color.
  *
  * The button is larger than the track it draws, so the hit target is 32px tall; the negative
- * margin keeps the track centred on the label's first line all the same.
+ * margin keeps the track centered on the label's first line all the same.
  *
  * `disabled` refuses changes without the disabled attribute, so the switch keeps keyboard focus while
  * a change is being saved instead of dropping it back to the top of the page.
@@ -19,11 +19,11 @@ export default function Switch({ label, description, checked, onChange, disabled
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0">
-        <span id={labelId} className="block text-sm text-fg">
+        <span id={labelId} className="block text-sm font-medium text-fg">
           {label}
         </span>
         {description && (
-          <span id={descriptionId} className="mt-1 block text-2xs text-fg-subtle">
+          <span id={descriptionId} className="mt-0.5 block text-xs text-fg-subtle">
             {description}
           </span>
         )}
@@ -48,7 +48,7 @@ export default function Switch({ label, description, checked, onChange, disabled
             checked ? 'border-accent bg-accent' : 'border-line-strong bg-raised',
           ].join(' ')}
         >
-          {/* Forced colours drop fills, so the thumb is drawn in the system text colour to stay visible. */}
+          {/* Forced colors drop fills, so the thumb is drawn in the system text color to stay visible. */}
           <span
             className={[
               'inline-block h-3.5 w-3.5 rounded-full transition-transform duration-150',

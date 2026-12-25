@@ -1,11 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, parseLibrary } from '../api';
+import { ApiError, healthCheck, parseLibrary } from '../api';
 import useLibrary from './useLibrary';
+import { BACK_POLL_MS } from './useRetryWhenBack';
 
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal()),
   parseLibrary: vi.fn(),
+  healthCheck: vi.fn(),
 }));
 
 const book = { title: 'Dune' };
@@ -27,6 +29,19 @@ describe('useLibrary', () => {
     await waitFor(() => expect(result.current.error).toBe('Not a library export'));
     expect(result.current.books).toHaveLength(0);
     expect(result.current.loaded).toBe(false);
+  });
+
+  it("gives every book its place in the export, and its picture's address, which a new reading changes", async () => {
+    // The same book twice, as real exports have it: only the place tells them apart.
+    vi.mocked(parseLibrary).mockResolvedValueOnce({ books: [book, book], coverToken: 'one' });
+    const { result } = renderHook(() => useLibrary('/a.csv'));
+    await waitFor(() => expect(result.current.books).toHaveLength(2));
+    expect(result.current.books.map(({ index }) => index)).toEqual([0, 1]);
+    expect(result.current.books[1].coverUrl).toBe('/api/books/cover?index=1&v=one');
+
+    vi.mocked(parseLibrary).mockResolvedValueOnce({ books: [book], coverToken: 'two' });
+    await act(() => result.current.reload());
+    expect(result.current.books[0].coverUrl).toBe('/api/books/cover?index=0&v=two');
   });
 
   it('keeps the list on screen when re-reading the same export fails', async () => {
@@ -53,6 +68,26 @@ describe('useLibrary', () => {
     await waitFor(() => expect(result.current.books).toHaveLength(1));
     expect(result.current.error).toBeNull();
     expect(parseLibrary).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the export again once an organizer that did not answer is back, but not after any other error', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(healthCheck).mockResolvedValue(true);
+      vi.mocked(parseLibrary)
+        .mockRejectedValueOnce(new ApiError('No answer.', { code: 'unreachable' }))
+        .mockRejectedValueOnce(new ApiError('Not a library export', { status: 400, code: 'csvInvalid' }));
+      const { result } = renderHook(() => useLibrary('/a.csv'));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(result.current.errorCode).toBe('unreachable');
+
+      await act(() => vi.advanceTimersByTimeAsync(BACK_POLL_MS));
+      expect(result.current.error).toBe('Not a library export');
+      await act(() => vi.advanceTimersByTimeAsync(BACK_POLL_MS * 3));
+      expect(parseLibrary).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not read a found export twice on launch', async () => {

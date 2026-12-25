@@ -19,6 +19,11 @@ describe('ProgressCard', () => {
     expect(screen.queryByText(/Reading your library/)).toBeNull();
   });
 
+  it('counts a library of one book in the singular', () => {
+    render(<ProgressCard status={runningStatus({ totalBooks: 1, currentBook: 0, percentage: 0 })} cancel={vi.fn()} />);
+    expect(screen.getByText('0 of 1 book')).toBeTruthy();
+  });
+
   it('colours the bar by how the run went, not by books missing from the source', () => {
     const finished = (overrides) => ({ ...runningStatus(), state: 'finished', percentage: 100, ...overrides });
     const barFill = () => screen.getByRole('progressbar').firstChild.className;
@@ -31,6 +36,15 @@ describe('ProgressCard', () => {
 
     rerender(<ProgressCard status={finished({ isCanceled: true, counts: counts({ new: 3 }) })} cancel={vi.fn()} />);
     expect(barFill()).toContain('bg-caution');
+  });
+
+  it('says how many books were not found, in no color of its own', () => {
+    const finished = { ...runningStatus(), state: 'finished', problemCount: 5, problems: [], counts: counts({ new: 18, notFound: 5 }) };
+    render(<ProgressCard status={finished} cancel={vi.fn()} />);
+
+    expect(screen.getByText('5').className).not.toContain('caution');
+    expect(screen.getByText('Sort complete: 18 new, 5 not found.').closest('.rounded').className).toContain('positive');
+    expect(screen.getByRole('button', { name: 'Not found (5)' })).toBeTruthy();
   });
 
   it('keeps a failed Cancel to the run it was for', async () => {

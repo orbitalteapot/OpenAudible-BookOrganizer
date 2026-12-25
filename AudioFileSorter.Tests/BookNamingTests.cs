@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AudioFileSorter.Model;
 
 namespace AudioFileSorter.Tests;
@@ -29,17 +30,15 @@ public class BookNamingTests
         Assert.True(resolved.Length <= PathSanitizer.MaxSegmentLength);
     }
 
+    /// <summary>
+    /// What a number in an export means. The page reads them by the same rule, in JavaScript (seriesNumber in
+    /// layout.js), and its tests go through the same list, so that the two cannot drift apart.
+    /// </summary>
+    public static IEnumerable<object?[]> SeriesNumbers =>
+        JsonSerializer.Deserialize<string?[][]>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "series-numbers.json")))!;
+
     [Theory]
-    [InlineData("1", "1")]
-    [InlineData("Book 3", "3")]
-    [InlineData("book 3", "3")]
-    [InlineData("3.5", "3.5")]
-    [InlineData("2-3", "2-3")]
-    [InlineData("Volume 7 of the saga", "7")]
-    [InlineData("", null)]
-    [InlineData(null, null)]
-    [InlineData("N/A", null)]
-    [InlineData("no numbers here", null)]
+    [MemberData(nameof(SeriesNumbers))]
     public void ResolveSeriesSequence_extracts_the_numeric_part(string? input, string? expected)
     {
         Assert.Equal(expected, BookNaming.ResolveSeriesSequence(input));

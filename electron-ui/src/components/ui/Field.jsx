@@ -1,4 +1,6 @@
 import { forwardRef, useId, useLayoutEffect, useRef } from 'react';
+import Button from './Button';
+import StatusDot from './StatusDot';
 
 /**
  * A labelled control. The label is bound to the control by id rather than by wrapping, so the
@@ -24,20 +26,20 @@ export function Field({ label, description, hint, group = false, children, class
   return (
     <div className={className}>
       {group ? (
-        <span className="mb-2 block text-xs font-medium text-fg-muted">{label}</span>
+        <span className="mb-1.5 block text-sm font-medium text-fg">{label}</span>
       ) : (
-        <label htmlFor={id} className="mb-2 block text-xs font-medium text-fg-muted">
+        <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-fg">
           {label}
         </label>
       )}
       {description && (
-        <p id={descriptionId} className="-mt-1 mb-2 text-2xs text-fg-subtle">
+        <p id={descriptionId} className="-mt-1 mb-2 text-xs text-fg-subtle">
           {description}
         </p>
       )}
       {children(id, describedBy)}
       {hint && (
-        <div id={hintId} className="mt-2 text-2xs text-fg-subtle">
+        <div id={hintId} className="mt-2 text-xs text-fg-subtle">
           {hint}
         </div>
       )}
@@ -65,7 +67,7 @@ export function PathInput({ id, value, placeholder, icon: Icon, invalid = false,
     <div className="relative min-w-0 flex-1">
       {Icon && (
         <Icon
-          size={14}
+          size={15}
           aria-hidden="true"
           className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle"
         />
@@ -81,7 +83,7 @@ export function PathInput({ id, value, placeholder, icon: Icon, invalid = false,
         aria-describedby={describedBy}
         title={value || undefined}
         className={[
-          'h-control w-full rounded border bg-surface pr-3 text-sm text-fg-muted',
+          'h-control w-full rounded border bg-surface pr-3 text-sm text-fg',
           'placeholder:text-fg-subtle',
           Icon ? 'pl-9' : 'pl-3',
           invalid ? 'border-critical' : 'border-line-strong',
@@ -91,12 +93,60 @@ export function PathInput({ id, value, placeholder, icon: Icon, invalid = false,
   );
 }
 
+/**
+ * A file or folder the app works with: what it is for, the path in use, how it stands, and a button to
+ * choose another.
+ *
+ * `status` is `{ tone, text }` as `describePath` gives it. Without `onBrowse` there is no button, for a
+ * page that cannot choose paths. `browseBlockedReason` keeps the button but says why it is off, and
+ * `browseLabel` names it for screen readers, since every row's button reads "Browse".
+ */
+export function PathField({
+  label,
+  description,
+  icon,
+  value,
+  placeholder = 'Not set',
+  status,
+  onBrowse,
+  browseLabel,
+  browseBlockedReason,
+  className = '',
+}) {
+  return (
+    <Field
+      label={label}
+      description={description}
+      hint={status && <StatusDot tone={status.tone}>{status.text}</StatusDot>}
+      className={className}
+    >
+      {(id, describedBy) => (
+        <div className="flex gap-2">
+          <PathInput
+            id={id}
+            icon={icon}
+            value={value}
+            placeholder={placeholder}
+            invalid={status?.tone === 'critical'}
+            describedBy={describedBy}
+          />
+          {onBrowse && (
+            <Button disabledReason={browseBlockedReason} onClick={onBrowse} aria-label={browseLabel}>
+              Browse
+            </Button>
+          )}
+        </div>
+      )}
+    </Field>
+  );
+}
+
 export const TextInput = forwardRef(function TextInput({ id, icon: Icon, className = '', ...props }, ref) {
   return (
     <div className={`relative ${className}`}>
       {Icon && (
         <Icon
-          size={14}
+          size={15}
           aria-hidden="true"
           className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle"
         />

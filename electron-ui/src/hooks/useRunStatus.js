@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { cancelSort, getRunStatus, PROGRESS_TIMEOUT_MS, startSort } from '../api';
+import { ApiError, cancelSort, getRunStatus, isUnanswered, PROGRESS_TIMEOUT_MS, startSort } from '../api';
 import { unreachableMessage } from '../mode';
 
 // Fast enough for a progress bar to move smoothly while a sort runs; slow enough otherwise that
@@ -13,6 +13,17 @@ export const EXPECT_RUN_MS = 5_000;
 // has gone. Counted in time rather than in failures, because a poll that hangs takes as long as its
 // timeout to fail, not a moment. Longer while idle, where a container restarting is no news.
 export const LOST_CONTACT_MS = { running: 10_000, idle: 30_000 };
+
+/**
+ * What to say when `error` is why polls have gone unanswered since `failingSince`, or null while it is too soon
+ * to call that lost contact. An organizer that wants its password first will not come round by itself, so that
+ * is said at once, and in its own words, as is anything else it answers with.
+ */
+export function describeLostContact(error, failingSince, running) {
+  const isTooSoon = Date.now() - failingSince < (running ? LOST_CONTACT_MS.running : LOST_CONTACT_MS.idle);
+  if (isTooSoon && error.code !== 'signInNeeded') return null;
+  return error instanceof ApiError && !isUnanswered(error) ? error.message : unreachableMessage();
+}
 
 export const isRunning = (status) => status?.state === 'running';
 
@@ -62,10 +73,8 @@ export default function useRunStatus() {
         // back. A poll that was under way when it went to sleep counts from no earlier than its
         // timeout allows, as no poll takes longer to fail.
         failingSince ??= Math.max(sentAt, Date.now() - PROGRESS_TIMEOUT_MS);
-        const silentFor = Date.now() - failingSince;
-        if (silentFor >= (running ? LOST_CONTACT_MS.running : LOST_CONTACT_MS.idle)) {
-          setError(unreachableMessage());
-        }
+        const lostContact = describeLostContact(err, failingSince, running);
+        if (lostContact) setError(lostContact);
       }
       const fast = running || Date.now() < fastUntil.current;
       timer = setTimeout(poll, fast ? RUNNING_POLL_MS : IDLE_POLL_MS);
@@ -95,9 +104,9 @@ export default function useRunStatus() {
   }, []);
 
   /**
-   * Says a sort may be about to start without this page starting it: the first run of a schedule
-   * just turned on, or the catch-up run at launch. It is then picked up within a moment rather than
-   * at the next idle poll, which left "Press Start sorting to begin" showing beside a running sort.
+   * Says a sort may be about to start without this page starting it: the time of a scheduled one has
+   * come, or one missed while the app was closed runs at launch. It is then picked up within a moment
+   * rather than at the next idle poll.
    */
   const expectRun = useCallback(() => {
     fastUntil.current = Date.now() + EXPECT_RUN_MS;

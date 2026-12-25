@@ -58,7 +58,7 @@ describe('useRunStatus', () => {
     await advance(0);
     expect(getRunStatus).toHaveBeenCalledTimes(1);
 
-    // A schedule was just turned on: asked at once, then at the running cadence while idle...
+    // The time of a scheduled sort has come: asked at once, then at the running cadence while idle...
     act(() => result.current.expectRun());
     await advance(0);
     expect(getRunStatus).toHaveBeenCalledTimes(2);
@@ -114,9 +114,36 @@ describe('useRunStatus', () => {
 
     expect(result.current.status).toBeNull();
     expect(result.current.error).toBe(
-      "Can't reach the organizer server. Check that the container is running, then reload this page."
+      "Can't reach the organizer. Check that it is still running on its computer or server, then reload this page."
     );
     expect(result.current.error).not.toMatch(/backend/);
+  });
+
+  it('says at once that the organizer wants its password, and not that it cannot be reached', async () => {
+    vi.mocked(getRunStatus).mockResolvedValue(idleStatus());
+    const { result } = renderHook(() => useRunStatus());
+    await advance(0);
+
+    vi.mocked(getRunStatus).mockRejectedValue(new ApiError('A password is needed.', { status: 401, code: 'signInNeeded' }));
+    await advance(IDLE_POLL_MS);
+    expect(result.current.error).toBe('A password is needed.');
+  });
+
+  it('gives any other answer time to pass, then says what it was', async () => {
+    vi.mocked(getRunStatus).mockResolvedValue(idleStatus());
+    const { result } = renderHook(() => useRunStatus());
+    await advance(0);
+
+    vi.mocked(getRunStatus).mockRejectedValue(new ApiError('Request failed (HTTP 500)', { status: 500 }));
+    await advance(IDLE_POLL_MS * 2);
+    expect(result.current.error).toBeNull();
+    await advance(LOST_CONTACT_MS.idle);
+    expect(result.current.error).toBe('Request failed (HTTP 500)');
+
+    // A sign-in page of a proxy, say, which is no answer of the organizer's and says nothing to a person.
+    vi.mocked(getRunStatus).mockRejectedValue(new SyntaxError('Unexpected token <'));
+    await advance(IDLE_POLL_MS);
+    expect(result.current.error).toMatch(/^Can't reach the organizer/);
   });
 
   it('reports lost contact within seconds when polls hang instead of failing at once', async () => {

@@ -1,12 +1,14 @@
+using System.Security.Cryptography;
+using System.Text;
 using AudioFileSorter;
 using AudioFileSorter.Model;
 
 namespace ManagerApi.Services;
 
 /// <summary>
-/// Owns the single sort run the backend allows at a time, plus the library it works from. It is
-/// the only judge of whether a sort is running: the page and the schedule both start runs here, and
-/// both read the same <see cref="RunStatus"/>.
+/// Owns the single sort run the backend allows at a time. It is the only judge of whether a sort is
+/// running: the page and the schedule both start runs here, and both read the same
+/// <see cref="RunStatus"/>.
 ///
 /// Hosted only so the app waits for the run it is closing (see <see cref="StopAsync"/>).
 /// </summary>
@@ -14,27 +16,42 @@ public sealed class SortService : IHostedService
 {
     private const string AppClosedMessage = "Canceled because the app closed.";
 
-    private readonly CsvParser _csvParser = new();
-    private readonly FileSorter _fileSorter = new();
     private readonly SettingsService _settings;
+    private readonly LibraryService _library;
+    private readonly LibraryScanner _scanner;
+    private readonly PreviewService _preview;
+    private readonly RunJournal _journal;
     private readonly TimeProvider _time;
     private readonly CancellationToken _appStopping;
     private readonly ILogger<SortService> _logger;
     private readonly object _lock = new();
 
-    private List<OpenAudible> _books = [];
-    private string? _booksCsvPath;
-    private (DateTime LastWriteUtc, long Length)? _booksCsvStamp;
-    private RunStatus _status = RunStatus.Idle;
+    private RunStatus _status;
     private ActiveRun? _active;
 
-    public SortService(SettingsService settings, TimeProvider time, IHostApplicationLifetime lifetime, ILogger<SortService> logger)
+    public SortService(
+        SettingsService settings,
+        LibraryService library,
+        LibraryScanner scanner,
+        PreviewService preview,
+        RunJournal journal,
+        TimeProvider time,
+        IHostApplicationLifetime lifetime,
+        ILogger<SortService> logger)
     {
         _settings = settings;
+        _library = library;
+        _scanner = scanner;
+        _preview = preview;
+        _journal = journal;
         _time = time;
         _appStopping = lifetime.ApplicationStopping;
         _logger = logger;
+        _status = journal.Interrupted ?? RunStatus.Idle;
     }
+
+    /// <summary>What does the sorting, for tests that need a sort to be under way for as long as they like.</summary>
+    internal FileSorter Sorter { get; init; } = new();
 
     public bool IsSorting
     {
@@ -44,31 +61,6 @@ public sealed class SortService : IHostedService
             {
                 return _active is not null;
             }
-        }
-    }
-
-    /// <summary>
-    /// Reads the library export from the settings into memory, replacing whatever was loaded before.
-    /// Allowed while a sort runs: the run keeps the list it started with.
-    /// </summary>
-    /// <exception cref="SortPathException">No export is set, or it does not exist.</exception>
-    /// <exception cref="InvalidDataException">The file is not an OpenAudible export.</exception>
-    public async Task<CsvParseResult> ParseBooks(CancellationToken cancellationToken = default)
-    {
-        var csvPath = _settings.Effective.CsvPath;
-        if (SortPathValidator.ValidateCsv(csvPath) is { } problem)
-        {
-            throw new SortPathException(_settings.Config.Explain(problem));
-        }
-
-        return await LoadBooks(csvPath!, cancellationToken);
-    }
-
-    public List<OpenAudible> GetBooks()
-    {
-        lock (_lock)
-        {
-            return _books;
         }
     }
 
@@ -132,8 +124,40 @@ public sealed class SortService : IHostedService
 
             // Off the caller's thread: planning a large library is synchronous work, and the caller
             // is a web request or the scheduler, neither of which should wait for it.
-            active.Completion = Task.Run(() => RunSort(active, settings.CsvPath!, settings.SourcePath!, settings.DestinationPath!, options));
+            active.Completion = Task.Run(() => RunSort(active, trigger, settings, options));
             run = active.Completion;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Starts working out what a sort would do now, in place of any preview that is running, unless a sort is.
+    /// The other way around a sort never waits for a preview: it stops the one that is running.
+    /// </summary>
+    /// <returns>False when a sort is running.</returns>
+    /// <exception cref="SortPathException">The paths cannot be used; nothing was started.</exception>
+    public bool TryStartPreview()
+    {
+        if (IsSorting)
+        {
+            return false;
+        }
+
+        // Outside the lock, as when starting a sort: looking at the folders can take a while.
+        var settings = _settings.Effective;
+        if (_preview.Check(settings) is { } problem)
+        {
+            throw new SortPathException(problem);
+        }
+
+        lock (_lock)
+        {
+            if (_active is not null)
+            {
+                return false;
+            }
+
+            _preview.Start(settings, _settings.SortOptionsFor(createDestination: false));
             return true;
         }
     }
@@ -190,51 +214,92 @@ public sealed class SortService : IHostedService
         }
     }
 
-    private async Task<RunStatus> RunSort(ActiveRun run, string csvPath, string sourcePath, string destinationPath, SortOptions options)
+    private async Task<RunStatus> RunSort(ActiveRun run, RunTrigger trigger, AppSettings settings, SortOptions options)
     {
         var token = run.Cancellation.Token;
-        RunStatus final;
+        var startedUtc = UtcNow();
+        _journal.Begin(GetStatus());
+        var armedAtUtc = _settings.Schedule.ArmedAtUtc;
+        var destinationPath = settings.DestinationPath!;
+        LibraryFingerprint? seen = null;
+        Func<RunStatus, RunStatus> finish;
         try
         {
-            var books = await EnsureBooksLoaded(csvPath, token);
+            await _preview.MakeWayAsync();
+
+            // Before the export is read, so a book that arrives from here on is still new afterwards.
+            seen = settings.Schedule.Mode == ScheduleMode.Changes ? _scanner.Scan(settings).Fingerprint : null;
+            var library = await _library.LoadCurrentAsync(settings.CsvPath!, token);
 
             // Deliberately not Progress<T>: it marshals each report through the thread pool, so a
             // per-book report could be delivered after the final one.
             var progress = new InlineProgress<SortProgressInfo>(info => Update(run, status => status.With(info)));
-            var summary = await _fileSorter.SortAudioFiles(sourcePath, destinationPath, books, options, progress, token);
+            var summary = await Sorter.SortAudioFiles(settings.SourcePath!, destinationPath, library.Books, options, progress, token);
 
             RememberSortedDestination(destinationPath);
-            final = Finish(run, status => status.Completed(summary, UtcNow()));
+            var problem = FoundOnlyAnEmptySource(summary, settings.SourcePath!);
+            finish = problem is not null && trigger == RunTrigger.Scheduled
+                ? status => status.Completed(summary, UtcNow()).Failed(RunFailure.From(problem), UtcNow())
+                : status => status.Completed(summary, UtcNow()) with { FoundEmptySource = problem is not null };
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             // An app that is closing is not a person changing their mind: saying so lets the
             // schedule try again, and tells the user why the run stopped.
             var reason = _appStopping.IsCancellationRequested || IsClosingApp(run) ? AppClosedMessage : null;
-            final = Finish(run, status => status.Canceled(reason, UtcNow()));
-        }
-        catch (SortPathException ex)
-        {
-            // The paths passed when the run started, and something (a drive unplugged) changed since.
-            var problem = _settings.Config.Explain(ex.Problem);
-            final = Finish(run, status => status.Failed(problem.Message, RunErrors.Code(problem), RunErrors.Field(problem.Field), UtcNow()));
-        }
-        catch (FileNotFoundException ex)
-        {
-            final = Finish(run, status => status.Failed(ex.Message, RunErrors.CsvNotFound, RunErrors.CsvPathField, UtcNow()));
-        }
-        catch (InvalidDataException ex)
-        {
-            final = Finish(run, status => status.Failed(ex.Message, RunErrors.CsvInvalid, RunErrors.CsvPathField, UtcNow()));
+            finish = status => status.Canceled(reason, UtcNow());
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Sort failed");
-            final = Finish(run, status => status.Failed(ex.Message, null, null, UtcNow()));
+            var failure = RunFailure.From(ex, _settings.Config);
+            if (failure.Code is null)
+            {
+                _logger.LogError(ex, "Sort failed");
+            }
+            else if (ex.InnerException is { } cause)
+            {
+                _logger.LogWarning("{Problem} ({Cause})", failure.Error.ReplaceLineEndings(" "), cause.Message.ReplaceLineEndings(" "));
+            }
+
+            finish = status => status.Failed(failure, UtcNow());
         }
 
-        _logger.LogInformation("{Summary}", RunSummary.Describe(final));
-        return final;
+        return Finish(run, finish, final =>
+        {
+            _logger.LogInformation("{Summary}", RunSummary.Describe(final));
+            _journal.Record(final);
+
+            var record = RunRecord.From(final);
+            if (settings.Schedule.Mode == ScheduleMode.Changes && record.LeftBooksUnsorted)
+            {
+                // By the clock, the next sort sees to a book that could not be sorted. When new books are what
+                // sets a sort off, it has to be noted that there is one, or it would never be sorted.
+                _settings.RecordUnsorted(record, armedAtUtc, seen, DigestOfFailed(final));
+            }
+            else if (final.FoundEmptySource && settings.Schedule.Mode != ScheduleMode.Changes)
+            {
+                // Started by hand while the drive is away. It leaves the schedule as it was, and with it the
+                // retries of a sort that failed for the same reason. Waiting for new books has its own check.
+            }
+            else if (final.Error is null && (!final.IsCanceled || trigger == RunTrigger.Scheduled))
+            {
+                // A person who cancels an automatic sort has said they can do without it, so what set it off
+                // must not set it off again at once. Canceling one they started themselves says no such thing.
+                _settings.RecordSorted(startedUtc, armedAtUtc, seen, final.IsCanceled);
+            }
+        });
+    }
+
+    /// <summary>
+    /// A drive that is not mounted leaves an empty folder in its place, in which no book is found. Counted as
+    /// done, an automatic sort would leave the library until its next regular time, however soon the drive is
+    /// back. Only when no book was found: the export can name files in other folders, and those are sorted.
+    /// </summary>
+    private static SortPathProblem? FoundOnlyAnEmptySource(SortSummary summary, string sourcePath)
+    {
+        return summary.TotalBooks > 0 && summary.Counts.NotFound == summary.TotalBooks && SortPathValidator.IsEmptyFolder(sourcePath)
+            ? new SortPathProblem(SortPathField.Source, SortPathProblemCode.NotFound, $"The source folder {sourcePath} is empty. Is the drive connected?")
+            : null;
     }
 
     /// <summary>
@@ -255,6 +320,19 @@ public sealed class SortService : IHostedService
             // only the check for an empty stand-in is lost.
             _logger.LogWarning("The sort left no {File} in the destination {Path}", LibraryManifest.FileName, destinationPath);
         }
+    }
+
+    /// <summary>
+    /// Which books failed, and why. Not all of them are kept when there are very many, and books finish in any
+    /// order, so past that only how many there were can be told.
+    /// </summary>
+    private static string DigestOfFailed(RunStatus run)
+    {
+        var failed = run.Problems.Where(problem => problem.Kind == SortProblemKind.Failed).ToList();
+        var books = failed.Count < run.Counts.Failed
+            ? $"{run.Counts.Failed}"
+            : string.Join('\n', failed.Select(problem => problem.ToString()).Order(StringComparer.Ordinal));
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(books)))[..32];
     }
 
     private bool IsClosingApp(ActiveRun run)
@@ -281,76 +359,34 @@ public sealed class SortService : IHostedService
         }
     }
 
-    /// <summary>Publishes a run's final status and frees the slot for the next run.</summary>
-    private RunStatus Finish(ActiveRun run, Func<RunStatus, RunStatus> finish)
-    {
-        lock (_lock)
-        {
-            _status = finish(_status);
-            _active = null;
-            run.Cancellation.Dispose();
-            return _status;
-        }
-    }
-
     /// <summary>
-    /// Returns the loaded library, re-reading the CSV when nothing is loaded, when the run is for a
-    /// different file than the one in memory, or when that file has changed on disk since it was read.
+    /// Publishes a run's final status and frees the slot for the next run, once <paramref name="record"/>
+    /// has kept it: whoever sees that the run has finished can then find it in the history.
     /// </summary>
-    private async Task<List<OpenAudible>> EnsureBooksLoaded(string csvPath, CancellationToken cancellationToken)
+    private RunStatus Finish(ActiveRun run, Func<RunStatus, RunStatus> finish, Action<RunStatus> record)
     {
-        string? loadedPath;
-        (DateTime, long)? loadedStamp;
-        List<OpenAudible> books;
+        RunStatus final;
         lock (_lock)
         {
-            loadedPath = _booksCsvPath;
-            loadedStamp = _booksCsvStamp;
-            books = _books;
+            final = finish(_status);
         }
 
-        // OpenAudible exports over the top of the same file every time, and a container's CSV_PATH
-        // never changes at all. Matching on the path alone meant that re-exporting your library and
-        // pressing Start sorting quietly sorted whatever was read the first time — in a long-lived
-        // container, potentially days earlier.
-        var sameFile = books.Count > 0 && string.Equals(loadedPath, Path.GetFullPath(csvPath), StringComparison.OrdinalIgnoreCase);
-        var unchanged = loadedStamp is not null && loadedStamp == ReadFileStamp(csvPath);
-
-        return sameFile && unchanged
-            ? books
-            : (await LoadBooks(csvPath, cancellationToken)).Books;
-    }
-
-    private async Task<CsvParseResult> LoadBooks(string csvPath, CancellationToken cancellationToken)
-    {
-        var stamp = ReadFileStamp(csvPath);
-        var result = await _csvParser.ParseAsync(csvPath, cancellationToken);
-
-        lock (_lock)
-        {
-            _books = result.Books;
-            _booksCsvPath = Path.GetFullPath(csvPath);
-            _booksCsvStamp = stamp;
-        }
-
-        return result;
-    }
-
-    /// <summary>
-    /// How the file looked when it was read. Null when it cannot be inspected, which counts as
-    /// "changed" — re-reading costs milliseconds, and sorting a stale library costs the user a
-    /// wrong answer they have no way of noticing.
-    /// </summary>
-    private static (DateTime LastWriteUtc, long Length)? ReadFileStamp(string csvPath)
-    {
         try
         {
-            var info = new FileInfo(csvPath);
-            return info.Exists ? (info.LastWriteTimeUtc, info.Length) : null;
+            record(final);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex)
         {
-            return null;
+            // Whatever goes wrong with keeping it, a finished run must not hold up every later one.
+            _logger.LogError(ex, "The finished sort could not be recorded");
+        }
+
+        lock (_lock)
+        {
+            _status = final;
+            _active = null;
+            run.Cancellation.Dispose();
+            return final;
         }
     }
 
@@ -367,14 +403,5 @@ public sealed class SortService : IHostedService
 
         /// <summary>Cancelled because the desktop app is quitting; see <see cref="CancelSort"/>.</summary>
         public bool AppClosing { get; set; }
-    }
-
-    /// <summary>
-    /// An <see cref="IProgress{T}"/> that invokes the handler on the reporting thread instead of
-    /// queueing it, so reports are applied in the order they were made.
-    /// </summary>
-    private sealed class InlineProgress<T>(Action<T> handler) : IProgress<T>
-    {
-        public void Report(T value) => handler(value);
     }
 }

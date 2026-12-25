@@ -55,4 +55,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   /** 'system' | 'light' | 'dark': keeps native dialogs and the window background in step with the page. */
   setTheme: (theme) => ipcRenderer.invoke('app:setTheme', theme),
+
+  /** Updating this app (see updater.js). Only ever acts on a click. */
+  updates: {
+    /** `{ method, phase, version, downloaded, thenInstall, percent, transferred, total, error }`. */
+    getState: () => ipcRenderer.invoke('update:state'),
+
+    /** Fires with the whole state whenever it changes. Returns an unsubscribe. */
+    onStateChanged: (handler) => {
+      const listener = (_event, state) => handler(state);
+      ipcRenderer.on('update:state-changed', listener);
+      return () => ipcRenderer.removeListener('update:state-changed', listener);
+    },
+
+    /** Downloads `version`; with `thenInstall`, also installs it and restarts the app once no sort is running. */
+    start: ({ version, thenInstall }) => ipcRenderer.invoke('update:start', { version, thenInstall }),
+
+    /** Installs the downloaded version and restarts the app, once no sort is running. */
+    install: () => ipcRenderer.invoke('update:install'),
+    cancel: () => ipcRenderer.invoke('update:cancel'),
+
+    /** Opens a page of this project's releases in the browser; any other address is refused. */
+    openReleasePage: (url) => ipcRenderer.invoke('update:openReleasePage', url),
+  },
 });

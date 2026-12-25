@@ -30,7 +30,7 @@ describe('Library', () => {
       await act(() => vi.advanceTimersByTimeAsync(RUNNING_POLL_MS * 30));
 
       expect(screen.queryByRole('button', { name: /Sorting…/ })).toBeNull();
-      expect(screen.getByRole('alert').textContent).toMatch(/Can't reach the organizer server/);
+      expect(screen.getByRole('alert').textContent).toMatch(/Can't reach the organizer/);
     } finally {
       vi.useRealTimers();
     }
@@ -49,7 +49,7 @@ describe('Library', () => {
 
     expect(await screen.findByText('No library export chosen')).toBeTruthy();
     // The browser build cannot choose files, so it says where the path comes from instead.
-    expect(screen.getByText(/Set CSV_PATH in the container/)).toBeTruthy();
+    expect(screen.getByText(/Set CSV_PATH on the server/)).toBeTruthy();
     expect(parseLibrary).not.toHaveBeenCalled();
   });
 
@@ -121,7 +121,7 @@ describe('Library', () => {
       ).toBeTruthy();
       // The dialog said what it was for and opened at the export in use.
       expect(window.electronAPI.openFile).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'Choose the CSV export', defaultPath: '/books/library.csv' })
+        expect.objectContaining({ title: 'Choose the library export', defaultPath: '/books/library.csv' })
       );
 
       // The drive is plugged back in: the refusal goes with the folder's own error, as on the Folders card.
@@ -142,7 +142,7 @@ describe('Library', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Choose export…' }));
 
-      expect(await screen.findByText('Heaven’s River')).toBeTruthy();
+      expect(await screen.findByRole('button', { name: /^Heaven’s River/ })).toBeTruthy();
       expect(screen.queryByText(/Couldn't use this export/)).toBeNull();
     });
 
@@ -180,7 +180,7 @@ describe('Library', () => {
       await waitFor(() => expect(document.activeElement).toBe(reading));
 
       await act(async () => finishReading({ books: [book('Heaven’s River')], skippedRows: 0, warnings: [] }));
-      await screen.findByText('Heaven’s River');
+      await screen.findByRole('button', { name: /^Heaven’s River/ });
       await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search books' })));
     });
 

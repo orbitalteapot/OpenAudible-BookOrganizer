@@ -26,21 +26,14 @@ export function computeWindow({ count, rowHeight, overscan, viewportHeight, scro
 }
 
 /**
- * Renders only the rows that are actually on screen.
+ * A scrolling list, with how tall its view is and how far down it is: what a list needs to know to draw
+ * only what shows. Put `scrollRef` on the element that scrolls.
  *
- * A 10,000 book library is perfectly normal, and rendering 10,000 rows costs tens of thousands of
- * DOM nodes: the first paint stalls for seconds and every scroll frame drops. Windowing keeps the
- * node count proportional to the viewport instead of the collection, so scrolling stays smooth
- * whether the library holds fifty books or fifty thousand.
- *
- * Written by hand rather than pulled from a package: it is forty lines, and the page is served
- * under a strict CSP where every added dependency is one more thing to vet.
- *
- * @param count      total number of rows
- * @param rowHeight  fixed pixel height of one row
- * @param overscan   extra rows rendered above and below the viewport, to cover fast scrolls
+ * `reveal(top, bottom, header)` scrolls just far enough for what lies between the two to be seen, below
+ * a sticky header `header` pixels tall. The new position is known at once, so what was off screen is
+ * drawn by the next render instead of after the browser reports the scroll.
  */
-export default function useVirtualRows({ count, rowHeight, overscan = 6 }) {
+export function useScrollView() {
   const scrollRef = useRef(null);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
@@ -88,9 +81,54 @@ export default function useVirtualRows({ count, rowHeight, overscan = 6 }) {
     setScrollTop(0);
   }, []);
 
+  const reveal = useCallback((top, bottom, header = 0) => {
+    const element = scrollRef.current;
+    if (!element) return;
+    if (top - header < element.scrollTop) element.scrollTop = top - header;
+    else if (bottom > element.scrollTop + element.clientHeight) element.scrollTop = bottom - element.clientHeight;
+    setScrollTop(element.scrollTop);
+  }, []);
+
+  return { scrollRef, scrollTop, viewportHeight, scrollToTop, reveal };
+}
+
+/**
+ * Renders only the rows that are actually on screen.
+ *
+ * A 10,000 book library is perfectly normal, and rendering 10,000 rows costs tens of thousands of
+ * DOM nodes: the first paint stalls for seconds and every scroll frame drops. Windowing keeps the
+ * node count proportional to the viewport instead of the collection, so scrolling stays smooth
+ * whether the library holds fifty books or fifty thousand.
+ *
+ * Written by hand rather than pulled from a package: it is forty lines, and the page is served
+ * under a strict CSP where every added dependency is one more thing to vet.
+ *
+ * `firstVisible` and `lastVisible` are the first and last rows wholly on screen, and `revealRow(row)`
+ * scrolls one into view.
+ *
+ * @param count         total number of rows
+ * @param rowHeight     fixed pixel height of one row
+ * @param overscan      extra rows rendered above and below the viewport, to cover fast scrolls
+ * @param headerHeight  height of a sticky header above the first row, which covers the rows under it
+ */
+export default function useVirtualRows({ count, rowHeight, overscan = 6, headerHeight = 0 }) {
+  const { scrollRef, scrollTop, viewportHeight, scrollToTop, reveal } = useScrollView();
+
+  const revealRow = useCallback(
+    (row) => reveal(headerHeight + row * rowHeight, headerHeight + (row + 1) * rowHeight, headerHeight),
+    [reveal, rowHeight, headerHeight]
+  );
+
+  const lastRow = Math.max(0, count - 1);
+  const firstVisible = Math.min(Math.ceil(scrollTop / rowHeight), lastRow);
+  const lastVisible = Math.floor((scrollTop + viewportHeight - headerHeight) / rowHeight) - 1;
+
   return {
     scrollRef,
     scrollToTop,
+    revealRow,
+    firstVisible,
+    lastVisible: Math.min(Math.max(firstVisible, lastVisible), lastRow),
     ...computeWindow({ count, rowHeight, overscan, viewportHeight, scrollTop }),
   };
 }

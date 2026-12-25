@@ -1,7 +1,24 @@
+using System.Text.Json;
+
 namespace AudioFileSorter.Tests;
 
 public class PathSanitizerTests
 {
+    /// <summary>
+    /// Which names are one name: each with its key as an author or title, and as a series. The page follows the same rule, in
+    /// JavaScript (nameKey and seriesKey in layout.js), and its tests go through the same list.
+    /// </summary>
+    public static IEnumerable<object[]> NameKeys =>
+        JsonSerializer.Deserialize<string[][]>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "name-keys.json")))!;
+
+    [Theory]
+    [MemberData(nameof(NameKeys))]
+    public void The_keys_are_those_the_page_uses(string name, string key, string seriesKey)
+    {
+        Assert.Equal(key, PathSanitizer.NormalizeComparisonKey(name));
+        Assert.Equal(seriesKey, PathSanitizer.NormalizeSeriesKey(name));
+    }
+
     [Theory]
     [InlineData("Harry Potter", "Harry Potter")]
     [InlineData("  Harry   Potter  ", "Harry Potter")]
@@ -137,6 +154,54 @@ public class PathSanitizerTests
     [InlineData("A Song of Ice and Fire", "Song of Ice and Fire Saga")]
     public void NormalizeSeriesKey_ignores_articles_and_decorators(string first, string second)
     {
+        Assert.Equal(PathSanitizer.NormalizeSeriesKey(first), PathSanitizer.NormalizeSeriesKey(second));
+    }
+
+    [Theory]
+    [InlineData("Slime, Vol. 1.5", "Slime, Vol. 15")]
+    [InlineData("9-11", "911")]
+    [InlineData("9\u201311", "911")]
+    public void Keys_keep_the_mark_between_two_digits(string first, string second)
+    {
+        Assert.NotEqual(PathSanitizer.NormalizeComparisonKey(first), PathSanitizer.NormalizeComparisonKey(second));
+        Assert.NotEqual(PathSanitizer.NormalizeSeriesKey(first), PathSanitizer.NormalizeSeriesKey(second));
+    }
+
+    [Theory]
+    [InlineData("20,000 Leagues", "20000 Leagues")]
+    [InlineData("9-11", "9\u201311")]
+    [InlineData("Vol. 1", "Vol 1")]
+    [InlineData("Book 1 - 1984.", "Book 1 1984")]
+    public void Keys_still_ignore_every_other_mark(string first, string second)
+    {
+        Assert.Equal(PathSanitizer.NormalizeComparisonKey(first), PathSanitizer.NormalizeComparisonKey(second));
+        Assert.Equal(PathSanitizer.NormalizeSeriesKey(first), PathSanitizer.NormalizeSeriesKey(second));
+    }
+
+    [Theory]
+    [InlineData("\u0930\u093e\u092e", "\u0930\u092e\u093e")] // Hindi: Ram, Rama
+    [InlineData("\u0b95\u0bb2\u0bcd", "\u0b95\u0bbe\u0bb2\u0bcd")] // Tamil: stone, leg
+    [InlineData("\u0e21\u0e32", "\u0e21\u0e49\u0e32")] // Thai: come, horse
+    [InlineData("Learn C++", "Learn C#")]
+    [InlineData("Learn C++", "Learn C")]
+    [InlineData("Learn C#", "Learn C")]
+    public void Keys_keep_vowel_signs_and_the_sign_after_a_letter(string first, string second)
+    {
+        Assert.NotEqual(PathSanitizer.NormalizeComparisonKey(first), PathSanitizer.NormalizeComparisonKey(second));
+        Assert.NotEqual(PathSanitizer.NormalizeSeriesKey(first), PathSanitizer.NormalizeSeriesKey(second));
+        Assert.Equal(PathSanitizer.EarlierKey(PathSanitizer.NormalizeComparisonKey(first)), PathSanitizer.EarlierKey(PathSanitizer.NormalizeComparisonKey(second)));
+    }
+
+    [Theory]
+    [InlineData("\u0645\u0650\u0635\u0652\u0631", "\u0645\u0635\u0631")] // Arabic: Egypt, with its vowels and without
+    [InlineData("\u05e9\u05b8\u05c1\u05dc\u05d5\u05b9\u05dd", "\u05e9\u05dc\u05d5\u05dd")] // Hebrew: peace
+    [InlineData("I \u2764\ufe0f Audio", "I \u2764 Audio")] // An emoji, in color and plain
+    [InlineData("\u0930\u094d\u200d\u092f", "\u0930\u094d\u092f")] // Hindi, with a joiner that only chooses how it looks
+    [InlineData("Series # 1", "Series 1")]
+    [InlineData("Q + A", "Q A")]
+    public void Keys_ignore_what_one_name_is_written_with_and_without(string first, string second)
+    {
+        Assert.Equal(PathSanitizer.NormalizeComparisonKey(first), PathSanitizer.NormalizeComparisonKey(second));
         Assert.Equal(PathSanitizer.NormalizeSeriesKey(first), PathSanitizer.NormalizeSeriesKey(second));
     }
 

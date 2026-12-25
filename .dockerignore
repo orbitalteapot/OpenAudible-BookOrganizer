@@ -21,7 +21,6 @@
 **/obj
 **/secrets.dev.yaml
 **/values.dev.yaml
-LICENSE
 README.md
 CONTRIBUTING.md
 
@@ -33,11 +32,14 @@ electron-ui/release
 electron-ui/backend-bin
 electron-ui/dist
 
-# Written by the image build itself, from the freshly built frontend. A copy left behind by a
-# local test run would be merged into it rather than replaced, shipping stale assets.
+# The image takes the web page straight from its own frontend stage. A copy left behind by a local
+# test run would be published beside it, shipping stale assets.
 ManagerApi/wwwroot
 
 # Not part of the image.
 AudioFileSorter.Tests
 .github
+docs
 images
+scripts
+data

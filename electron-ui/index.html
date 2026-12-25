@@ -2,14 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- The desktop backend listens on a loopback port Electron picks at launch, so any port is allowed. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:* http://localhost:*; img-src 'self' data: https:;" />
-    <!-- Inline so it needs no network request and stays within the self-only CSP. -->
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23588fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 14v-2a9 9 0 0 1 18 0v2'/%3E%3Cpath d='M3 14h3v6H5a2 2 0 0 1-2-2z'/%3E%3Cpath d='M21 14h-3v6h1a2 2 0 0 0 2-2z'/%3E%3C/svg%3E"
-    />
+    <!-- viewport-fit=cover: the bottom bar keeps clear of a phone's home indicator by itself. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!--
+      Nothing is loaded from anywhere but the app itself. The desktop backend listens on a loopback port
+      Electron picks at launch, so any port there is allowed: for requests, and for the book covers it serves.
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; img-src 'self' data: http://127.0.0.1:* http://localhost:*;" />
+    <!-- The page's own canvas color (src/index.css), for the browser's toolbar on a phone. -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f4f0" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1513" />
+    <!-- Drawn by scripts/make-icons.js. -->
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <title>OpenAudible Book Organizer</title>
   </head>
   <body>

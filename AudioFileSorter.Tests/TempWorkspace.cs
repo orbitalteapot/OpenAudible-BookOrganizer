@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using AudioFileSorter.Model;
 
 namespace AudioFileSorter.Tests;
@@ -52,6 +53,48 @@ public sealed class TempWorkspace : IDisposable
         return WriteCsv(Enumerable.Range(0, count).Select(i => $"Book {i},Author,book-{i}").ToArray());
     }
 
+    /// <summary>
+    /// A library that is still being copied when a test comes to stop the sort, however fast the disk. Its
+    /// files are empty space, so making them costs nothing: only let a sort of it finish when it has to.
+    /// </summary>
+    public string WriteEndlessLibrary(int count = 300)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            using var file = File.Create(Path.Combine(Source, $"book-{i}.m4b"));
+            file.SetLength(5_000_000);
+        }
+
+        return WriteCsv(Enumerable.Range(0, count).Select(i => $"Book {i},Author,book-{i}").ToArray());
+    }
+
+    /// <summary>
+    /// Takes every permission off <paramref name="folder"/> until the result is disposed. Null where that keeps
+    /// nobody out: root goes in all the same, and Windows has no Unix modes to set.
+    /// </summary>
+    public static IDisposable? TryClose(string folder)
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+        {
+            return null;
+        }
+
+        var closed = new ClosedFolder(folder, File.GetUnixFileMode(folder));
+        File.SetUnixFileMode(folder, UnixFileMode.None);
+        return closed;
+    }
+
+    private sealed class ClosedFolder(string folder, UnixFileMode mode) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(folder, mode);
+            }
+        }
+    }
+
     public string WriteDestinationFile(string relativePath, string content)
     {
         var path = Path.Combine(Destination, relativePath);
@@ -90,6 +133,20 @@ public sealed class TempWorkspace : IDisposable
             .Select(path => Path.GetRelativePath(Destination, path).Replace(Path.DirectorySeparatorChar, '/'))
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    /// <summary>Makes the record what version 3.1.4 would have written.</summary>
+    public void ForgetHashesAndTimes()
+    {
+        var path = Path.Combine(Destination, LibraryManifest.FileName);
+        var record = JsonNode.Parse(File.ReadAllText(path))!;
+        foreach (var file in record["books"]!.AsObject().SelectMany(book => book.Value!["files"]!.AsArray()))
+        {
+            file!.AsObject().Remove("hash");
+            file.AsObject().Remove("written");
+        }
+
+        File.WriteAllText(path, record.ToJsonString());
     }
 
     /// <summary>

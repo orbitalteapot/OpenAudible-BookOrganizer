@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using AudioFileSorter.Model;
 using ManagerApi.Services;
@@ -68,7 +70,7 @@ public class SettingsServiceTests
         Assert.Equal("/books", state.Settings.SourcePath);
         Assert.Null(state.Settings.ComparisonMode);
         Assert.Equal(CopySpeed.Gentle, state.Settings.CopySpeed);
-        Assert.Null(state.Settings.ScheduleIntervalMinutes);
+        Assert.Equal(new SchedulePlan(), state.Settings.Schedule);
         Assert.Equal(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), state.Schedule.LastAttemptUtc);
     }
 
@@ -207,6 +209,37 @@ public class SettingsServiceTests
         Assert.StartsWith("The saved settings could not be read", store.LoadWarning);
     }
 
+    [Theory]
+    [InlineData("2026-01-01T13:00:00+01:00", true)]
+    [InlineData("2026-01-01T12:00:00Z", true)]
+    [InlineData("2026-01-01T12:00:00", true)]
+    [InlineData("0001-01-01T00:00:00Z", false)]
+    [InlineData("0001-01-01T00:00:00+14:00", false)]
+    [InlineData("1969-12-31T23:59:59Z", false)]
+    [InlineData("9999-12-31T23:59:59Z", false)]
+    [InlineData("yesterday", false)]
+    public async Task A_saved_time_is_read_as_the_moment_it_is_and_one_that_makes_no_sense_stops_nothing(string saved, bool isRead)
+    {
+        using var workspace = new TempWorkspace();
+        var path = Path.Combine(workspace.Root, "settings.json");
+        File.WriteAllText(path, $$"""
+            { "settings": { "schedule": { "mode": "daily" } },
+              "schedule": { "armedAtUtc": "{{saved}}", "lastAttemptUtc": "{{saved}}", "armedCondition": "daily 03:00" } }
+            """);
+        using var backend = new TestBackend(new ServerConfig { SettingsPath = path });
+
+        DateTime? expected = isRead ? new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc) : null;
+        Assert.Equal(expected, backend.Settings.Schedule.ArmedAtUtc);
+        Assert.Equal(expected, backend.Settings.Schedule.LastAttemptUtc);
+
+        using var scheduler = backend.CreateScheduler();
+        await scheduler.StartAsync(CancellationToken.None);
+        await Task.Delay(100);
+        Assert.False(scheduler.ExecuteTask!.IsCompleted);
+        Assert.NotNull(scheduler.GetStatus().NextRunUtc);
+        await scheduler.StopAsync(CancellationToken.None);
+    }
+
     [Fact]
     public void A_last_run_this_version_cannot_read_keeps_the_schedule_times()
     {
@@ -220,7 +253,7 @@ public class SettingsServiceTests
 
         var schedule = new SettingsStore(path, NullLogger<SettingsStore>.Instance).Load().Schedule;
 
-        // Losing the times would start an automatic sort at once.
+        // Losing the times would put off the next automatic sort by a whole interval.
         var expected = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         Assert.Equal(expected, schedule.LastAttemptUtc);
         Assert.Equal(expected, schedule.LastSuccessUtc);
@@ -325,20 +358,20 @@ public class SettingsServiceTests
             CsvPath = "/data/books.csv",
             SourcePath = "/source",
             DestinationPath = "/destination",
-            ScheduleIntervalMinutes = 360,
+            Schedule = TestBackend.Every(360),
             SettingsPath = Path.Combine(workspace.Root, "settings.json")
         };
         using var backend = new TestBackend(config);
 
         Assert.Equal("/source", backend.Settings.Effective.SourcePath);
-        Assert.Equal(360, backend.Settings.Effective.ScheduleIntervalMinutes);
+        Assert.Equal(TestBackend.Every(360), backend.Settings.Effective.Schedule);
 
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
         backend.Settings.UpdateSchedule(state => state with { LastAttemptUtc = DateTime.UtcNow });
 
         var saved = JsonNode.Parse(File.ReadAllText(config.SettingsPath))!["settings"]!;
         Assert.Null(saved["sourcePath"]);
-        Assert.Null(saved["scheduleIntervalMinutes"]);
+        Assert.Equal("off", saved["schedule"]!["mode"]!.GetValue<string>());
         Assert.Equal("gentle", saved["copySpeed"]!.GetValue<string>());
     }
 
@@ -368,7 +401,7 @@ public class SettingsServiceTests
     }
 
     [Fact]
-    public void Turning_automatic_sorting_on_records_when_and_raises_a_change()
+    public void Every_change_to_the_schedule_starts_it_from_now_and_saving_it_unchanged_does_not()
     {
         using var workspace = new TempWorkspace();
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero));
@@ -383,14 +416,434 @@ public class SettingsServiceTests
         var changes = 0;
         backend.Settings.Changed += (_, _) => changes++;
 
-        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { ScheduleIntervalMinutes = 360 }, out var error), error?.Message);
-        Assert.Equal(time.GetUtcNow().UtcDateTime, backend.Settings.Schedule.EnabledAtUtc);
-        Assert.Equal(1, changes);
+        foreach (var patch in new[]
+                 {
+                     new SchedulePatch("interval", 360), new SchedulePatch(IntervalMinutes: 720), new SchedulePatch("daily", Time: "04:30"),
+                     new SchedulePatch("weekly", Day: "friday"), new SchedulePatch(Day: "saturday"), new SchedulePatch(Time: "05:00"),
+                     new SchedulePatch("changes"), new SchedulePatch("off"), new SchedulePatch("interval")
+                 })
+        {
+            time.Advance(TimeSpan.FromHours(1));
+            Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = patch }, out var error), error?.Message);
+            Assert.Equal(time.GetUtcNow().UtcDateTime, backend.Settings.Schedule.ArmedAtUtc);
+        }
 
-        // Changing the interval of a schedule that is already on is not turning it on.
+        Assert.Equal(9, changes);
+        Assert.Equal(
+            new SchedulePlan { Mode = ScheduleMode.Interval, IntervalMinutes = 720, Time = new TimeOnly(5, 0), Day = DayOfWeek.Saturday },
+            backend.Settings.Effective.Schedule);
+
+        var armedAt = backend.Settings.Schedule.ArmedAtUtc;
         time.Advance(TimeSpan.FromHours(1));
-        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { ScheduleIntervalMinutes = 720 }, out _));
-        Assert.Equal(time.GetUtcNow().UtcDateTime.AddHours(-1), backend.Settings.Schedule.EnabledAtUtc);
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch("interval", 720) }, out _));
+        // Nor does a value that only another mode uses.
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch(Time: "06:00") }, out _));
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out _));
+        Assert.Equal(armedAt, backend.Settings.Schedule.ArmedAtUtc);
+    }
+
+    [Theory]
+    [InlineData("""{ "mode": "sometimes" }""")]
+    [InlineData("""{ "mode": "3" }""")]
+    [InlineData("""{ "time": "25:00" }""")]
+    [InlineData("""{ "time": "3 pm" }""")]
+    [InlineData("""{ "day": "caturday" }""")]
+    [InlineData("""{ "day": "" }""")]
+    public void A_schedule_that_makes_no_sense_is_refused_under_the_schedule(string patch)
+    {
+        using var backend = new TestBackend(new ServerConfig());
+
+        Assert.False(backend.Settings.TryUpdate(
+            new AppSettingsPatch { Schedule = JsonSerializer.Deserialize<SchedulePatch>(patch, JsonSerializerOptions.Web) }, out var error));
+
+        Assert.Equal("schedule", error!.Field);
+        Assert.Equal(new SchedulePlan(), backend.Settings.Effective.Schedule);
+    }
+
+    [Fact]
+    public void A_schedule_set_by_the_server_cannot_be_changed_but_the_rest_of_it_is_remembered()
+    {
+        using var workspace = new TempWorkspace();
+        var settingsPath = Path.Combine(workspace.Root, "settings.json");
+        File.WriteAllText(settingsPath, """{ "settings": { "schedule": { "mode": "daily", "intervalMinutes": 720, "time": "04:30", "day": "friday" } } }""");
+        var config = ServerConfig.FromEnvironment(Env(("SORT_SCHEDULE", "changes"), ("OABO_SETTINGS_PATH", settingsPath)));
+        using var backend = new TestBackend(config);
+
+        Assert.Equal(
+            new SchedulePlan { Mode = ScheduleMode.Changes, IntervalMinutes = 720, Time = new TimeOnly(4, 30), Day = DayOfWeek.Friday },
+            backend.Settings.Effective.Schedule);
+        Assert.False(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch("off") }, out var error));
+        Assert.Equal("schedule", error!.Field);
+        Assert.Contains("SORT_SCHEDULE", error.Message);
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch("changes"), CopySpeed = "gentle" }, out _));
+
+        // The person's own choice is still there for when the variable goes.
+        using var freed = new TestBackend(new ServerConfig { SettingsPath = settingsPath });
+        Assert.Equal(ScheduleMode.Daily, freed.Settings.Effective.Schedule.Mode);
+    }
+
+    [Fact]
+    public void A_file_from_before_there_was_more_than_an_interval_keeps_its_schedule()
+    {
+        using var workspace = new TempWorkspace();
+        var path = Path.Combine(workspace.Root, "settings.json");
+        File.WriteAllText(path, """
+            { "version": 1, "settings": { "sourcePath": "/books", "scheduleIntervalMinutes": 360 },
+              "schedule": { "enabledAtUtc": "2026-01-01T00:00:00Z", "lastSuccessUtc": "2026-01-02T00:00:00Z", "lastAttemptUtc": "2026-01-02T00:00:00Z" } }
+            """);
+        using var backend = new TestBackend(new ServerConfig { SettingsPath = path });
+
+        backend.Settings.EnsureArmed();
+
+        Assert.Equal(TestBackend.Every(360), backend.Settings.Effective.Schedule);
+        Assert.Equal(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), backend.Settings.Schedule.ArmedAtUtc);
+        Assert.Equal(new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc), backend.Settings.Schedule.LastSuccessUtc);
+
+        var saved = JsonNode.Parse(File.ReadAllText(path))!;
+        Assert.Equal("interval", saved["settings"]!["schedule"]!["mode"]!.GetValue<string>());
+        Assert.Null(saved["settings"]!["scheduleIntervalMinutes"]);
+        Assert.Null(saved["schedule"]!["enabledAtUtc"]);
+    }
+
+    [Fact]
+    public void The_new_settings_are_saved_and_read_back()
+    {
+        using var workspace = new TempWorkspace();
+        var config = new ServerConfig { SettingsPath = Path.Combine(workspace.Root, "settings.json") };
+        using (var first = new TestBackend(config))
+        {
+            Assert.True(first.Settings.TryUpdate(
+                new AppSettingsPatch { FolderLayout = "seriesTitle", CopyCovers = true, WriteDetails = true, CheckForUpdates = false }, out _));
+        }
+
+        using var restarted = new TestBackend(config);
+        var options = restarted.Settings.SortOptionsFor(createDestination: false);
+
+        Assert.Equal(FolderLayout.SeriesTitle, options.Layout);
+        Assert.True(options.CopyCovers);
+        Assert.True(options.WriteDetails);
+        Assert.False(restarted.Settings.Effective.CheckForUpdates);
+    }
+
+    [Theory]
+    [InlineData("flat")]
+    [InlineData("")]
+    public void An_unknown_folder_layout_is_refused(string layout)
+    {
+        using var backend = new TestBackend(new ServerConfig());
+
+        Assert.False(backend.Settings.TryUpdate(new AppSettingsPatch { FolderLayout = layout }, out var error));
+
+        Assert.Equal("folderLayout", error!.Field);
+        Assert.Contains("bookNumberTitle", error.Message);
+    }
+
+    [Fact]
+    public void The_environments_defaults_apply_until_one_is_picked_on_the_page()
+    {
+        var config = ServerConfig.FromEnvironment(Env(("FOLDER_LAYOUT", "AuthorTitle"), ("COPY_COVERS", "yes"), ("WRITE_DETAILS", "1")));
+        using var backend = new TestBackend(config);
+
+        Assert.Equal(FolderLayout.AuthorTitle, backend.Settings.Effective.FolderLayout);
+        Assert.True(backend.Settings.Effective.CopyCovers);
+        Assert.True(backend.Settings.Effective.WriteDetails);
+
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { FolderLayout = "bookNumber", CopyCovers = false }, out _));
+        Assert.Equal(FolderLayout.BookNumber, backend.Settings.Effective.FolderLayout);
+        Assert.False(backend.Settings.Effective.CopyCovers);
+        Assert.True(backend.Settings.Effective.WriteDetails);
+    }
+
+    [Fact]
+    public void Looking_for_releases_can_be_fixed_by_the_environment()
+    {
+        using var backend = new TestBackend(ServerConfig.FromEnvironment(Env(("CHECK_FOR_UPDATES", "off"))));
+
+        Assert.False(backend.Settings.Effective.CheckForUpdates);
+        Assert.False(backend.Settings.TryUpdate(new AppSettingsPatch { CheckForUpdates = true }, out var error));
+        Assert.Equal("checkForUpdates", error!.Field);
+        Assert.True(SettingsResponse.From(backend.Settings).Locks.CheckForUpdates);
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CheckForUpdates = false }, out _));
+    }
+
+    [Theory]
+    [InlineData("FOLDER_LAYOUT", "flat")]
+    [InlineData("COPY_COVERS", "maybe")]
+    [InlineData("WRITE_DETAILS", "2")]
+    [InlineData("CHECK_FOR_UPDATES", "weekly")]
+    [InlineData("SORT_SCHEDULE", "hourly")]
+    [InlineData("SORT_SCHEDULE", "daily 3")]
+    [InlineData("SORT_SCHEDULE", "weekly 03:00")]
+    [InlineData("SORT_SCHEDULE", "5m")]
+    [InlineData("WEBHOOK_URL", "ftp://example.com/secret")]
+    [InlineData("WEBHOOK_URL", "example.com/secret")]
+    [InlineData("WEBHOOK_ON", "sometimes")]
+    public void An_unreadable_variable_is_ignored_with_a_warning_that_names_it(string variable, string value)
+    {
+        var config = ServerConfig.FromEnvironment(Env((variable, value)));
+
+        var warning = Assert.Single(config.Warnings);
+        Assert.StartsWith(variable, warning);
+        Assert.DoesNotContain("secret", warning);
+        Assert.False(config.ScheduleLocked);
+        Assert.Null(config.WebhookUrl);
+    }
+
+    [Theory]
+    [InlineData("Europe/Olso")]
+    [InlineData("europe/oslo")]
+    [InlineData("CEST")]
+    [InlineData("GMT+2")]
+    [InlineData(" Europe/Oslo")]
+    [InlineData("\"Europe/Oslo\"")]
+    [InlineData("CET-1CEST,M3.5.0,M10.5.0/3")]
+    [InlineData("W. Europe Standard Time")]
+    [InlineData("/no/such/zone")]
+    [InlineData(":")]
+    public void A_time_zone_that_is_taken_for_utc_is_warned_about(string value)
+    {
+        // Windows does not go by TZ, and a Mac's disk does not mind capitals.
+        if (OperatingSystem.IsWindows() || (OperatingSystem.IsMacOS() && value == "europe/oslo"))
+        {
+            return;
+        }
+
+        var warning = Assert.Single(ServerConfig.FromEnvironment(Env(("TZ", value), ("SORT_SCHEDULE", "daily 03:00"))).Warnings);
+
+        Assert.StartsWith($"TZ=\"{value}\" was ignored", warning);
+        Assert.Contains("UTC", warning);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Europe/Oslo")]
+    [InlineData(":Europe/Oslo")]
+    [InlineData("/usr/share/zoneinfo/Europe/Oslo")]
+    [InlineData("Etc/GMT+2")]
+    [InlineData("UTC")]
+    [InlineData("UTC0")]
+    public void A_time_zone_that_works_is_not_warned_about(string? value)
+    {
+        Assert.Empty(ServerConfig.FromEnvironment(Env(("TZ", value))).Warnings);
+    }
+
+    /// <summary>The real program, as .NET looks for the time zones only once. "Use a name like Europe/London" is no help here.</summary>
+    [Theory]
+    [InlineData("Europe/London", true)]
+    [InlineData("Etc/UTC", false)]
+    [InlineData("GMT", false)]
+    public async Task Without_any_time_zones_on_the_computer_it_says_what_to_install(string value, bool isWarnedAbout)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var workspace = new TempWorkspace();
+        using var program = Process.Start(new ProcessStartInfo("dotnet", [typeof(ServerConfig).Assembly.Location, "serve"])
+        {
+            Environment =
+            {
+                ["TZ"] = value, ["TZDIR"] = workspace.Root, ["ASPNETCORE_URLS"] = "http://127.0.0.1:0", ["CHECK_FOR_UPDATES"] = "false"
+            },
+            RedirectStandardOutput = true
+        })!;
+        var log = new List<string>();
+        try
+        {
+            while (await program.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)) is { } line && !line.Contains("Application started"))
+            {
+                log.Add(line);
+            }
+        }
+        finally
+        {
+            program.Kill();
+        }
+
+        Assert.NotEmpty(log);
+        var warnings = log.Where(line => line.Contains("TZ=")).ToList();
+        if (isWarnedAbout)
+        {
+            Assert.Contains("was ignored — this computer has no time zone data. Install the package tzdata.", Assert.Single(warnings));
+        }
+        else
+        {
+            Assert.Empty(warnings);
+        }
+    }
+
+    [Theory]
+    [InlineData("off", "off")]
+    [InlineData("Changes", "changes")]
+    [InlineData("6h", "interval 360")]
+    [InlineData("30m", "interval 30")]
+    [InlineData("1d", "interval 1440")]
+    [InlineData("daily 03:00", "daily 03:00")]
+    [InlineData(" Daily  3:05 ", "daily 03:05")]
+    [InlineData("weekly sunday 03:00", "weekly sunday 03:00")]
+    [InlineData("weekly Wed 23:59", "weekly wednesday 23:59")]
+    public void Sort_schedule_takes_every_kind_of_schedule_and_fixes_it(string value, string condition)
+    {
+        var config = ServerConfig.FromEnvironment(Env(("SORT_SCHEDULE", value)));
+
+        Assert.Empty(config.Warnings);
+        Assert.True(config.ScheduleLocked);
+        Assert.Equal(condition, config.Schedule!.Condition);
+    }
+
+    [Fact]
+    public void Sort_schedule_wins_over_sort_interval_and_says_so()
+    {
+        var config = ServerConfig.FromEnvironment(Env(("SORT_SCHEDULE", "changes"), ("SORT_INTERVAL", "6h")));
+
+        Assert.Equal(ScheduleMode.Changes, config.Schedule!.Mode);
+        Assert.Contains("SORT_INTERVAL was ignored", Assert.Single(config.Warnings));
+        Assert.Equal(TestBackend.Every(360), ServerConfig.FromEnvironment(Env(("SORT_INTERVAL", "6h"))).Schedule);
+    }
+
+    [Fact]
+    public void The_password_and_the_webhooks_address_are_kept_out_of_the_log()
+    {
+        var config = ServerConfig.FromEnvironment(Env(
+            ("OABO_PASSWORD", "hunter2 "), ("WEBHOOK_URL", "https://hooks.example.com/services/T0/secret"), ("ASPNETCORE_URLS", "http://0.0.0.0:5123")));
+        var log = new RecordingLogger<ServerConfig>();
+
+        config.Log(log);
+
+        Assert.Equal("hunter2 ", config.Password);
+        Assert.Equal("admin", config.Username);
+        Assert.Contains("Password required: yes", log.Messages);
+        Assert.Contains(log.Messages, message => message.Contains("hooks.example.com"));
+        Assert.DoesNotContain(log.Messages, message => message.Contains("hunter2") || message.Contains("secret"));
+        Assert.DoesNotContain("hunter2", config.ToString());
+    }
+
+    [Fact]
+    public void A_server_others_can_reach_without_a_password_says_so_in_the_log()
+    {
+        var open = new RecordingLogger<ServerConfig>();
+        new ServerConfig { BindUrl = "http://0.0.0.0:5123" }.Log(open);
+        var local = new RecordingLogger<ServerConfig>();
+        new ServerConfig().Log(local);
+
+        // Not only the people on the network: a site one of them opens can point its own name at this server.
+        Assert.Contains(open.Messages, message => message.Contains("web sites") && message.Contains("OABO_PASSWORD") && message.Contains("ALLOWED_HOSTS"));
+        Assert.DoesNotContain(local.Messages, message => message.Contains("OABO_PASSWORD"));
+    }
+
+    [Fact]
+    public void A_server_that_answers_to_chosen_names_only_says_which_and_no_longer_warns_of_web_sites()
+    {
+        var log = new RecordingLogger<ServerConfig>();
+        ServerConfig.FromEnvironment(Env(("ALLOWED_HOSTS", "books.example.com,nas"), ("ASPNETCORE_URLS", "http://0.0.0.0:5123"))).Log(log);
+
+        Assert.Contains(log.Messages, message => message.Contains("books.example.com, nas"));
+        Assert.DoesNotContain(log.Messages, message => message.Contains("web sites"));
+        Assert.Contains(log.Messages, message => message.Contains("OABO_PASSWORD"));
+    }
+
+    [Theory]
+    [InlineData("books.example.com", "books.example.com")]
+    [InlineData(" Books.Example.com. ,, nas ", "books.example.com nas")]
+    [InlineData("https://books.example.com/, nas.local:5123", "books.example.com nas.local")]
+    [InlineData("book_organizer,bücher.example", "book_organizer xn--bcher-kva.example")]
+    [InlineData("Bu\u0308cher.example,xn--bcher-kva.example,faß.example", "xn--bcher-kva.example xn--bcher-kva.example xn--fa-hia.example")]
+    [InlineData("xn--a", "xn--a")]
+    public void Allowed_hosts_are_read_as_people_write_them(string value, string names)
+    {
+        var config = ServerConfig.FromEnvironment(Env(("ALLOWED_HOSTS", value)));
+
+        Assert.Empty(config.Warnings);
+        Assert.Equal(names.Split(' '), config.AllowedHosts);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public void Without_allowed_hosts_no_name_is_refused(string? value)
+    {
+        Assert.Null(ServerConfig.FromEnvironment(Env(("ALLOWED_HOSTS", value))).AllowedHosts);
+    }
+
+    [Theory]
+    [InlineData("*")]
+    [InlineData("*.example.com")]
+    [InlineData("books.example.com nas.local")]
+    public void An_allowed_host_that_is_no_name_is_warned_about_and_lets_nobody_else_in(string value)
+    {
+        var config = ServerConfig.FromEnvironment(Env(("ALLOWED_HOSTS", value)));
+
+        Assert.StartsWith($"\"{value}\" in ALLOWED_HOSTS was ignored", Assert.Single(config.Warnings));
+        Assert.Empty(config.AllowedHosts!);
+    }
+
+    [Theory]
+    [InlineData("server")]
+    [InlineData("desktop")]
+    [InlineData(null)]
+    public void Outside_of_docker_nobody_is_told_about_containers(string? edition)
+    {
+        var config = ServerConfig.FromEnvironment(Env(("SOURCE_PATH", "/not/there"), ("OABO_EDITION", edition)));
+
+        var problem = config.Explain(new SortPathProblem(
+            SortPathField.Source, SortPathProblemCode.NotFound, "The source folder was not found: /not/there"));
+
+        Assert.Equal("The source folder was not found: /not/there (set by SOURCE_PATH).", problem.Message);
+        Assert.Equal("CSV_PATH is not set.", config.Explain(new SortPathProblem(SortPathField.Csv, SortPathProblemCode.NotSet, "")).Message);
+    }
+
+    [Fact]
+    public void In_docker_a_folder_that_is_closed_is_a_matter_of_which_user_it_runs_as()
+    {
+        var config = ServerConfig.FromEnvironment(Env(("SOURCE_PATH", "/source"), ("OABO_EDITION", "docker")));
+
+        var problem = config.Explain(new SortPathProblem(
+            SortPathField.Source, SortPathProblemCode.NotReadable, "The organizer has no permission to open the source folder: /source"));
+
+        Assert.Equal(
+            "The organizer has no permission to open the source folder: /source. " +
+            "Set PUID and PGID to a user and group who may open it on the host.", problem.Message);
+        Assert.Equal(SortPathProblemCode.NotReadable, problem.Code);
+    }
+
+    /// <summary>The defaults would quietly stand in for settings that are there, another folder layout included.</summary>
+    [Fact]
+    public void Settings_in_a_folder_that_is_closed_are_not_taken_for_none()
+    {
+        using var workspace = new TempWorkspace();
+        var folder = Directory.CreateDirectory(Path.Combine(workspace.Root, "settings")).FullName;
+        var path = Path.Combine(folder, "settings.json");
+        File.WriteAllText(path, """{"settings":{"folderLayout":"authorTitle"}}""");
+        using (var closed = TempWorkspace.TryClose(folder))
+        {
+            if (closed is null)
+            {
+                return;
+            }
+
+            using var backend = new TestBackend(new ServerConfig { SettingsPath = path });
+            Assert.Contains(SettingsResponse.From(backend.Settings).ServerWarnings, warning => warning.Contains("could not be read"));
+        }
+
+        Assert.Equal([path], Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public void A_store_that_only_reads_leaves_the_file_alone_whatever_is_in_it()
+    {
+        using var workspace = new TempWorkspace();
+        var path = Path.Combine(workspace.Root, "settings.json");
+        File.WriteAllText(path, "{ not json");
+        var store = new SettingsStore(path, NullLogger<SettingsStore>.Instance, readOnly: true);
+
+        Assert.Equal(new AppSettings(), store.Load().Settings);
+        Assert.True(store.TrySave(new SavedState(new AppSettings { SourcePath = "/x" }, new ScheduleState()), out _));
+
+        Assert.Equal("{ not json", File.ReadAllText(path));
+        Assert.Single(Directory.GetFiles(workspace.Root));
+        Assert.Contains("could not be read", store.LoadWarning);
     }
 
     [Fact]
@@ -406,11 +859,11 @@ public class SettingsServiceTests
             DestinationPath = unplugged
         }, out _));
 
-        Assert.False(backend.Settings.TryUpdate(new AppSettingsPatch { ScheduleIntervalMinutes = 360 }, out var error));
+        Assert.False(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch("interval", 360) }, out var error));
 
         Assert.Equal("destinationPath", error!.Field);
         Assert.Equal("destinationMissing", error.Code);
-        Assert.Null(backend.Settings.Effective.ScheduleIntervalMinutes);
+        Assert.False(backend.Settings.Effective.Schedule.IsOn);
         Assert.False(Directory.Exists(unplugged));
     }
 
@@ -458,7 +911,7 @@ public class SettingsServiceTests
                 CsvPath = csv,
                 SourcePath = workspace.Source,
                 DestinationPath = workspace.Destination,
-                ScheduleIntervalMinutes = 360
+                Schedule = new SchedulePatch("interval", 360)
             }, out var saveError), saveError?.Message);
         }
 
@@ -472,11 +925,11 @@ public class SettingsServiceTests
         });
 
         Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { CopySpeed = "gentle" }, out var error), error?.Message);
-        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { ScheduleIntervalMinutes = null }, out error), error?.Message);
-        Assert.Null(backend.Settings.Effective.ScheduleIntervalMinutes);
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch("off") }, out error), error?.Message);
+        Assert.False(backend.Settings.Effective.Schedule.IsOn);
 
         // Turning it on again would only fail every 15 minutes.
-        Assert.False(backend.Settings.TryUpdate(new AppSettingsPatch { ScheduleIntervalMinutes = 360 }, out error));
+        Assert.False(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch("interval", 360) }, out error));
         Assert.Equal("destinationPath", error!.Field);
     }
 
@@ -490,7 +943,7 @@ public class SettingsServiceTests
             CsvPath = workspace.WriteCsv(),
             SourcePath = workspace.Source,
             DestinationPath = workspace.Destination,
-            ScheduleIntervalMinutes = 360
+            Schedule = new SchedulePatch("interval", 360)
         }, out var error), error?.Message);
 
         Directory.Delete(workspace.Destination);
@@ -519,8 +972,8 @@ public class SettingsServiceTests
     {
         using var backend = new TestBackend(new ServerConfig());
 
-        Assert.False(backend.Settings.TryUpdate(new AppSettingsPatch { ScheduleIntervalMinutes = minutes }, out var error));
-        Assert.Equal("scheduleIntervalMinutes", error!.Field);
+        Assert.False(backend.Settings.TryUpdate(new AppSettingsPatch { Schedule = new SchedulePatch(IntervalMinutes: minutes) }, out var error));
+        Assert.Equal("schedule", error!.Field);
     }
 
     [Fact]

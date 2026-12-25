@@ -11,9 +11,9 @@ on:
     tags:
       - '*.*.*'
 
+# The jobs that publish something ask for more themselves. The others run what npm packages bring along.
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   # ── Build and test before anything is tagged or published ────────────────────
@@ -58,6 +58,8 @@ jobs:
   resolve-version:
     name: Resolve release version
     needs: [verify]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -71,12 +73,12 @@ jobs:
 
       - name: Compute version
         id: version
+        env:
+          # Empty when the run came from pushing a tag, which then names the version. Handed over as
+          # a variable, so whatever was typed is only ever text to the script.
+          REQUESTED: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-            VERSION="${{ inputs.version }}"
-          else
-            VERSION="${GITHUB_REF_NAME}"
-          fi
+          VERSION="${REQUESTED:-$GITHUB_REF_NAME}"
           if ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'; then
             echo "Error: release version must be X.Y.Z or X.Y.Z-<pre-release> (for example 1.2.3, 1.2.3-beta.1)"
             exit 1
@@ -91,10 +93,12 @@ jobs:
             IS_PRERELEASE=false
           fi
 
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "major_minor=${CORE%.*}" >> $GITHUB_OUTPUT
-          echo "tag=$VERSION" >> $GITHUB_OUTPUT
-          echo "is_prerelease=$IS_PRERELEASE" >> $GITHUB_OUTPUT
+          {
+            echo "version=$VERSION"
+            echo "major_minor=${CORE%.*}"
+            echo "tag=$VERSION"
+            echo "is_prerelease=$IS_PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
           echo "Releasing $VERSION (pre-release: $IS_PRERELEASE)"
 
       # Only the manual trigger needs a tag made; a run started by pushing one already has it.
@@ -129,216 +133,65 @@ jobs:
           git tag "${VERSION}" -m "Release ${VERSION}"
           git push origin "${VERSION}"
 
-  # ── Windows x64 NSIS installer ───────────────────────────────────────────────
-  build-windows:
-    name: Windows x64 installer
+  # ── Desktop app: Windows setup, dmg, AppImage, deb and rpm ───────────────────
+  build-desktop:
+    name: Desktop app
     needs: [resolve-version, verify]
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v6
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.resolve-version.outputs.version }}
 
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
-      - name: Set app version from tag
-        shell: bash
-        run: |
-          cd electron-ui
-          npm version "${{ needs.resolve-version.outputs.version }}" --no-git-tag-version --allow-same-version
-
-      - name: Install npm dependencies
-        working-directory: electron-ui
-        run: npm ci
-
-      - name: Build Windows installer
-        working-directory: electron-ui
-        run: npm run dist:win
-
-      - name: Upload Windows artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-installer
-          path: electron-ui/release/*.exe
-
-  # ── Linux x64 installers (AppImage + deb) ───────────────────────────────────
-  build-linux:
-    name: Linux x64 installers
+  # ── Server edition: portable archives, Windows setup, deb, rpm and pkg ───────
+  build-server:
+    name: Server edition
     needs: [resolve-version, verify]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
+    uses: ./.github/workflows/server.yml
+    with:
+      version: ${{ needs.resolve-version.outputs.version }}
 
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
-      - name: Set app version from tag
-        run: |
-          cd electron-ui
-          npm version "${{ needs.resolve-version.outputs.version }}" --no-git-tag-version --allow-same-version
-
-      - name: Install npm dependencies
-        working-directory: electron-ui
-        run: npm ci
-
-      - name: Build Linux installers
-        working-directory: electron-ui
-        run: |
-          npm run publish:backend:linux
-          npm run build
-          npx electron-builder --publish never --linux AppImage deb --x64
-
-      - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: linux-installers
-          path: |
-            electron-ui/release/*.AppImage
-            electron-ui/release/*.deb
-
-  # ── macOS x64 installer (dmg) ────────────────────────────────────────────────
-  build-mac-x64:
-    name: macOS x64 installer
-    needs: [resolve-version, verify]
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
-      - name: Set app version from tag
-        run: |
-          cd electron-ui
-          npm version "${{ needs.resolve-version.outputs.version }}" --no-git-tag-version --allow-same-version
-
-      - name: Install npm dependencies
-        working-directory: electron-ui
-        run: npm ci
-
-      - name: Build macOS x64 installer
-        working-directory: electron-ui
-        env:
-          # Skip code-signing for unsigned CI builds
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: |
-          npm run publish:backend:mac
-          npm run build
-          npx electron-builder --publish never --mac dmg --x64
-
-      - name: Upload macOS x64 artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-x64-installer
-          path: electron-ui/release/*.dmg
-
-  # ── macOS arm64 installer (dmg) ──────────────────────────────────────────────
-  build-mac-arm64:
-    name: macOS arm64 installer
-    needs: [resolve-version, verify]
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
-      - name: Set app version from tag
-        run: |
-          cd electron-ui
-          npm version "${{ needs.resolve-version.outputs.version }}" --no-git-tag-version --allow-same-version
-
-      - name: Install npm dependencies
-        working-directory: electron-ui
-        run: npm ci
-
-      - name: Build macOS arm64 installer
-        working-directory: electron-ui
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: |
-          npm run publish:backend:mac-arm
-          npm run build
-          npx electron-builder --publish never --mac dmg --arm64
-
-      - name: Upload macOS arm64 artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-arm64-installer
-          path: electron-ui/release/*.dmg
-
-  # ── Docker image → ghcr.io ───────────────────────────────────────────────────
+  # ── Docker image, tried but not yet published ────────────────────────────────
   build-docker:
-    name: Docker image (Web App)
+    name: Docker image
     needs: [resolve-version, verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v4
 
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          # Spelled out in lower case rather than reusing the repository name: GHCR requires
-          # lower case, and leaving the folding implicit is what let the README document a
-          # pull command ("openaudible-book-organizer") that never matched what was published.
-          images: ghcr.io/${{ github.repository_owner }}/openaudible-bookorganizer
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          # A pre-release is published under its exact version only: 'latest' and the X.Y tag
-          # must keep pointing at the last stable release.
-          tags: |
-            type=raw,value=${{ needs.resolve-version.outputs.version }}
-            type=raw,value=${{ needs.resolve-version.outputs.major_minor }},enable=${{ needs.resolve-version.outputs.is_prerelease == 'false' }}
-            type=raw,value=latest,enable=${{ needs.resolve-version.outputs.is_prerelease == 'false' }}
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
+      # Built and run for this machine before anything is published: a pull of "latest" gets whatever is
+      # there, with no release page in between to hold a broken image back.
+      - name: Build image to test
+        uses: docker/build-push-action@v7
         env:
           DOCKER_BUILD_RECORD_UPLOAD: "false"
         with:
           context: .
           file: ManagerApi/Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          load: true
+          tags: book-organizer:release
+          build-args: |
+            VERSION=${{ needs.resolve-version.outputs.version }}
 
-  # ── GitHub Release with all artifacts ─────────────────────────────────────────
+      - name: Run it
+        run: docker/smoke-test.sh book-organizer:release
+
+  # ── Publish: the image on ghcr.io, and the GitHub release with all files ──────
+  #
+  # The only job anybody outside sees something of. It waits for every other one, so that nobody who
+  # follows "latest" gets a version of which the rest could not be built.
   create-release:
-    name: Create GitHub Release
+    name: Publish
     needs:
       - resolve-version
-      - build-windows
-      - build-linux
-      - build-mac-x64
-      - build-mac-arm64
+      - build-desktop
+      - build-server
       - build-docker
+    permissions:
+      contents: write
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -346,28 +199,74 @@ jobs:
       - name: Download all build artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: '!looks-*'
           path: artifacts
+
+      - name: Gather the files and their checksums
+        run: packaging/gather-release.sh "${{ needs.resolve-version.outputs.version }}" artifacts assets
 
       - name: Choose release notes
         id: notes
         run: |
           if [ "${{ needs.resolve-version.outputs.is_prerelease }}" == "true" ] && [ -f .github/release-body-beta.md ]; then
-            echo "path=.github/release-body-beta.md" >> $GITHUB_OUTPUT
+            echo "path=.github/release-body-beta.md" >> "$GITHUB_OUTPUT"
           else
-            echo "path=.github/release-body.md" >> $GITHUB_OUTPUT
+            echo "path=.github/release-body.md" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          # Spelled out in lower case rather than reusing the repository name: GHCR requires
+          # lower case, and leaving the folding implicit is what let the README document a
+          # pull command ("openaudible-book-organizer") that never matched what was published.
+          images: ghcr.io/${{ github.repository_owner }}/openaudible-bookorganizer
+          # The rest of the labels are worked out by this action, or set in the Dockerfile.
+          labels: |
+            org.opencontainers.image.title=OpenAudible Book Organizer
+            org.opencontainers.image.description=Sorts an OpenAudible library into Author / Series / Book folders, from a web page, on a schedule or from the command line.
+            org.opencontainers.image.licenses=GPL-3.0-only
+            org.opencontainers.image.version=${{ needs.resolve-version.outputs.version }}
+          # A pre-release is published under its exact version only: 'latest' and the X.Y tag
+          # must keep pointing at the last stable release.
+          tags: |
+            type=raw,value=${{ needs.resolve-version.outputs.version }}
+            type=raw,value=${{ needs.resolve-version.outputs.major_minor }},enable=${{ needs.resolve-version.outputs.is_prerelease == 'false' }}
+            type=raw,value=latest,enable=${{ needs.resolve-version.outputs.is_prerelease == 'false' }}
+
+      # No emulator is needed for arm64: the Dockerfile compiles on this machine and only copies the
+      # result into the arm64 image.
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          file: ManagerApi/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ needs.resolve-version.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.resolve-version.outputs.tag }}
           name: OpenAudible Book Organizer ${{ needs.resolve-version.outputs.version }}
           body_path: ${{ steps.notes.outputs.path }}
           prerelease: ${{ needs.resolve-version.outputs.is_prerelease == 'true' }}
           generate_release_notes: true
-          files: |
-            artifacts/windows-installer/*.exe
-            artifacts/linux-installers/*.AppImage
-            artifacts/linux-installers/*.deb
-            artifacts/macos-x64-installer/*.dmg
-            artifacts/macos-arm64-installer/*.dmg
+          fail_on_unmatched_files: true
+          files: assets/*

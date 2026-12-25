@@ -1,0 +1,63 @@
+OpenAudible Book Organizer, server edition
+==========================================
+
+Start it, now and with the computer
+    sudo systemctl enable --now book-organizer
+and open http://127.0.0.1:5123 on this computer. Choose the export and the two folders there.
+
+
+Let it reach your books
+-----------------------
+The service runs as a user of its own, "book-organizer", which can only read and write what every
+user can. A home folder is usually closed to it. Pick one:
+
+1. Run it as yourself. Simplest, and the sorted books belong to you.
+       sudo systemctl edit book-organizer
+   and add, with your own user name:
+       [Service]
+       User=me
+       Group=me
+   Then: sudo systemctl restart book-organizer
+
+2. Let its own user in, with the folders you chose on the page. It only has to read the source:
+       sudo setfacl -R -m u:book-organizer:rX -m d:u:book-organizer:rX /path/to/audiobooks
+       sudo setfacl -R -m u:book-organizer:rwX -m d:u:book-organizer:rwX /path/to/library
+   Save the export in the audiobooks folder, where it can now be read, and let the service through
+   the folders above:
+       sudo setfacl -m u:book-organizer:x /home/me
+
+The service has a /tmp of its own, so do not keep the export there.
+
+
+Open the page from other computers
+----------------------------------
+Set an address and a password in /etc/book-organizer/server.env, then
+    sudo systemctl restart book-organizer
+If a firewall is running, allow TCP port 5123 in it.
+
+
+Files
+-----
+    /etc/book-organizer/server.env     settings of the service
+    /var/lib/book-organizer            what was chosen on the page, and the history of earlier sorts
+    journalctl -u book-organizer       what it has been doing
+
+
+Command line
+------------
+"book-organizer help" lists the commands; "book-organizer sort" and "preview" do one sort without
+the service.
+
+
+Update it
+---------
+Install a newer package over it, or let this fetch and check the newest one:
+    curl -fsSL https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest/download/install.sh | sh
+Everything you chose stays, and the service is restarted if it was running.
+
+
+Remove it
+---------
+    sudo apt remove book-organizer      or      sudo dnf remove book-organizer
+Settings and history stay. "sudo apt purge book-organizer" deletes them too. Your audiobooks, in both
+folders, are never touched.

@@ -1,15 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { parseLibrary } from '../api';
+import { coverUrl, parseLibrary } from '../api';
+import useRetryWhenBack from './useRetryWhenBack';
 
-const EMPTY = { books: [], skippedRows: 0, warnings: [] };
+const EMPTY = { books: [], skippedRows: 0, warnings: [], coverToken: null };
+
+/**
+ * The books with what only their place in the export says: `index`, which is what the backend knows a
+ * book by (real exports repeat ASINs, so no field of the book will do), and `coverUrl`, null when the
+ * backend serves no pictures. Added here, before any page filters or sorts the list and loses the place.
+ */
+function placed(books, coverToken) {
+  return books.map((book, index) => ({
+    ...book,
+    index,
+    coverUrl: coverToken ? coverUrl(index, coverToken) : null,
+  }));
+}
 
 /**
  * The books in the library export named in the settings. Read again whenever `csvPath` changes —
  * on launch once the settings arrive, and after a different export is chosen on either page — so
  * the Library and the Sort page always work from the same file.
  *
+ * `coverToken` changes each time the export is read, so it also says which reading `books` is from.
+ *
  * `loaded` is set once the current export has been read, to tell "nothing read yet" from "read,
  * but empty".
+ *
+ * `error` is why it could not be read, and `errorCode` its code. An organizer that did not answer is asked
+ * again once it does.
  *
  * `csvFound` is whether the backend last saw the export on disk. A read that failed is tried again
  * when it turns true, so an export on a drive plugged in, or a volume mounted, after the app started
@@ -23,7 +42,7 @@ export default function useLibrary(csvPath, csvFound, refreshStatus) {
   const [library, setLibrary] = useState(EMPTY);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [failure, setFailure] = useState(null);
   const latest = useRef(0);
   // Read in the effect below, which must run only when the export turns up, not after every failure.
   const lastReadFailed = useRef(false);
@@ -36,15 +55,17 @@ export default function useLibrary(csvPath, csvFound, refreshStatus) {
     const id = ++latest.current;
     lastReadFailed.current = false;
     setLoading(true);
-    setError(null);
+    setFailure(null);
 
     try {
       const result = await parseLibrary();
       if (id !== latest.current) return;
+      const coverToken = result.coverToken ?? null;
       setLibrary({
-        books: result.books ?? [],
+        books: placed(result.books ?? [], coverToken),
         skippedRows: result.skippedRows ?? 0,
         warnings: result.warnings ?? [],
+        coverToken,
       });
       setLoaded(true);
       const status = statusRef.current;
@@ -52,7 +73,7 @@ export default function useLibrary(csvPath, csvFound, refreshStatus) {
     } catch (err) {
       if (id === latest.current) {
         lastReadFailed.current = true;
-        setError(err.message);
+        setFailure(err);
       }
     } finally {
       if (id === latest.current) setLoading(false);
@@ -71,5 +92,10 @@ export default function useLibrary(csvPath, csvFound, refreshStatus) {
     if (csvFound && lastReadFailed.current) reload();
   }, [csvFound, reload]);
 
-  return useMemo(() => ({ ...library, loaded, loading, error, reload }), [library, loaded, loading, error, reload]);
+  useRetryWhenBack(failure, reload);
+
+  return useMemo(
+    () => ({ ...library, loaded, loading, error: failure?.message ?? null, errorCode: failure?.code ?? null, reload }),
+    [library, loaded, loading, failure, reload]
+  );
 }

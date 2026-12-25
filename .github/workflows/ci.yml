@@ -40,7 +40,7 @@ jobs:
         run: dotnet test OpenAudibleBookManager.sln -c Release --no-build --verbosity normal
 
   frontend:
-    name: Frontend build
+    name: Frontend build and tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -64,16 +64,67 @@ jobs:
         run: npm run build
 
   docker:
-    name: Docker image builds
-    runs-on: ubuntu-latest
+    name: Docker image (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The release builds both from one machine; here each is built and run on its own kind.
+        include:
+          - arch: amd64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
 
+      - uses: docker/setup-buildx-action@v4
+
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         env:
           DOCKER_BUILD_RECORD_UPLOAD: "false"
         with:
           context: .
           file: ManagerApi/Dockerfile
-          push: false
+          load: true
+          tags: book-organizer:ci
+
+      - name: Run it
+        run: docker/smoke-test.sh book-organizer:ci
+
+  server:
+    name: Server edition
+    uses: ./.github/workflows/server.yml
+    with:
+      version: 0.0.0-ci
+
+  desktop:
+    name: Desktop app
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: 0.0.0-ci
+
+  scripts:
+    name: Scripts and workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Check shell scripts
+        run: shellcheck install.sh docker/*.sh packaging/*.sh packaging/*/*.sh
+
+      # Three shells, as "sh" is a different one on Debian, on Red Hat and on a NAS.
+      - name: Try install.sh
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends busybox
+          packaging/test-install.sh dash
+          packaging/test-install.sh bash
+          packaging/test-install.sh "busybox sh"
+
+      - name: Check workflows
+        run: docker run --rm --volume "$PWD:/repo:ro" --workdir /repo rhysd/actionlint:1.7.12 -color
+
+      - name: Check the Compose file
+        run: docker compose --file docker-compose.yml config --quiet
