@@ -700,6 +700,72 @@ public class DataSafetyTests
         Assert.Empty(Directory.GetFileSystemEntries(workspace.Destination));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_drive_that_goes_while_the_emptied_folders_are_removed_is_not_given_a_record_either(bool isCanceled)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // As above.
+        }
+
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", "a-book");
+        await Sort(workspace, BookA);
+
+        // Asked for once the folder is gone, before the record is written.
+        var emptied = InLibrary(workspace, "An Author", "A");
+        var sorter = new FileSorter
+        {
+            NewFiles = manifest => new WatchedFiles(manifest, () =>
+            {
+                if (!Directory.Exists(emptied) && Directory.Exists(workspace.Destination) && !Directory.Exists(workspace.Destination + "-drive"))
+                {
+                    Directory.Move(workspace.Destination, workspace.Destination + "-drive");
+                    Directory.CreateDirectory(workspace.Destination);
+                }
+            })
+        };
+        using var cancellation = new CancellationTokenSource();
+        var cancel = new InlineProgress(report =>
+        {
+            if (isCanceled && report.Counts.Total == 1)
+            {
+                cancellation.Cancel();
+            }
+        });
+
+        var stopped = await Record.ExceptionAsync(() => sorter.SortAudioFiles(
+            workspace.Source, workspace.Destination, [TempWorkspace.Book("Renamed", filename: "a", asin: BookA.ASIN), BookB], new SortOptions { MaxParallelism = 1 }, cancel, cancellation.Token));
+
+        Assert.True(Directory.Exists(workspace.Destination + "-drive"));
+        Assert.Empty(Directory.GetFileSystemEntries(workspace.Destination));
+        if (isCanceled)
+        {
+            Assert.IsAssignableFrom<OperationCanceledException>(stopped);
+        }
+        else
+        {
+            Assert.Equal(SortPathProblemCode.DestinationUnmounted, Assert.IsType<SortPathException>(stopped).Problem.Code);
+        }
+
+        // Connected again, the next sort finds the book where it was moved to.
+        Directory.Delete(workspace.Destination);
+        Directory.Move(workspace.Destination + "-drive", workspace.Destination);
+        await Sort(workspace, TempWorkspace.Book("Renamed", filename: "a", asin: BookA.ASIN));
+        Assert.Equal(["An Author/Renamed/Renamed.m4b"], workspace.DestinationFiles());
+    }
+
+    private sealed class WatchedFiles(LibraryManifest manifest, Action onExists) : LiveFiles(manifest)
+    {
+        public override bool Exists(string file)
+        {
+            onExists();
+            return base.Exists(file);
+        }
+    }
+
     [Fact]
     public async Task A_drive_that_goes_while_the_books_are_planned_is_not_given_a_record_either()
     {

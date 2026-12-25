@@ -169,6 +169,9 @@ next sort.
 Folders this leaves empty are removed. After a crash or a power cut some can stay; you can delete them. A folder in which
 a NAS or Windows keeps something of its own, such as `@eaDir` or `Thumbs.db`, stays too.
 
+If a crash or a power cut stops a sort that was moving books, sort once more before you choose another layout. Otherwise a
+cover, a details file or an older format of a book that was just being moved can stay in the folder it was moving to.
+
 A file that is not provably the book's stays behind, and **Problems** names it. If the book's audio or PDF cannot be read,
 the whole book stays where it is until a later sort can read it.
 

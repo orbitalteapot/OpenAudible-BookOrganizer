@@ -77,7 +77,6 @@ public class FileSorter
         try
         {
             await SortBooksAsync(run, SaveAsPlanned, () => NewFiles(manifest), cancellationToken, new Progress(run, SaveEvery).Add);
-            manifest.ThrowIfGoneFromDisk();
         }
         finally
         {
@@ -96,6 +95,8 @@ public class FileSorter
             }
         }
 
+        // Here rather than above, as the drive may also go while the empty folders are removed, and what ended the run is not to be hidden.
+        manifest.ThrowIfGoneFromDisk();
         return run.Tally.ToSummary();
 
         // Planning may have found a book's record under another id than it has now. Should this sort be killed, the next one looks
@@ -347,6 +348,12 @@ public class FileSorter
         foreach (var attempt in run.Attempts)
         {
             PutOnRecord(run, manifest, attempt, tally);
+        }
+
+        // Asked again right before it is written: removing the folders of a whole library takes a while on a slow disk.
+        if (manifest.IsGoneFromDisk())
+        {
+            return;
         }
 
         try
