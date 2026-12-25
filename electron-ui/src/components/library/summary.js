@@ -1,4 +1,4 @@
-import { bookAuthors } from '../../layout';
+import { bookAuthors, seriesKey } from '../../layout';
 import { durationMinutes } from '../../format';
 
 /** "141 hours", "3 hours"; less than an hour is "45 minutes". */
@@ -23,7 +23,7 @@ export function summarizeLibrary(books) {
   let minutes = 0;
   for (const book of books) {
     bookAuthors(book).forEach((author) => authors.add(author.toLowerCase()));
-    if (book.seriesName?.trim()) series.add(book.seriesName.trim().toLowerCase());
+    if (book.seriesName?.trim()) series.add(seriesKey(book.seriesName));
     minutes += durationMinutes(book.duration) ?? 0;
   }
 

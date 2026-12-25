@@ -156,25 +156,28 @@ function LibraryPage({
             onNavigate={onNavigate}
           />
         ) : (
-          <EmptyState
-            icon={BookOpen}
-            title={emptyTitle(library)}
-            titleRef={emptyTitleRef}
-            titleProps={emptyActionFocus}
-            description={csvPath}
-          >
-            <div className="flex flex-wrap justify-center gap-2">
-              <LibraryActions
-                library={library}
-                canChoose={canChoose}
-                onChoose={choose}
-                runActive={runActive}
-                buttonProps={emptyActionFocus}
-              />
-            </div>
-            {error && <Banner tone="critical">{error}</Banner>}
-            <ImportNotice skippedRows={library.skippedRows} warnings={library.warnings} />
-          </EmptyState>
+          // It scrolls where a window is too short for it, as the page with books does.
+          <div className="-mx-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2">
+            <EmptyState
+              icon={BookOpen}
+              title={emptyTitle(library)}
+              titleRef={emptyTitleRef}
+              titleProps={emptyActionFocus}
+              description={csvPath}
+            >
+              <div className="flex flex-wrap justify-center gap-2">
+                <LibraryActions
+                  library={library}
+                  canChoose={canChoose}
+                  onChoose={choose}
+                  runActive={runActive}
+                  buttonProps={emptyActionFocus}
+                />
+              </div>
+              {error && <Banner tone="critical">{error}</Banner>}
+              <ImportNotice skippedRows={library.skippedRows} warnings={library.warnings} />
+            </EmptyState>
+          </div>
         )}
         {dialog}
       </>

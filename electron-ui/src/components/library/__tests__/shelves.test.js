@@ -80,6 +80,12 @@ describe('a series shelf', () => {
     expect(shelves[0].authors).toEqual(['Dan Abnett', 'Graham McNeill']);
   });
 
+  it('is one shelf for the spellings a sort gives one folder', () => {
+    const books = [book('One', 'Butler Stories', '1'), book('Two', 'The Butler Stories Series', '2')];
+    expect(reading(books)).toEqual(['One', 'Two']);
+    expect(shelvesOf(books)[0].name).toBe('Butler Stories');
+  });
+
   it('does not call a book missing that a filter hides', () => {
     const books = series('1', '2', '3');
     const [shelf] = shelvesOf(books, new Set([books[0].index, books[2].index]));

@@ -27,7 +27,14 @@ public sealed class TestBackend : IDisposable
         Journal = new RunJournal(History, Webhook);
         Sort = new SortService(Settings, Library, Scanner, Preview, Journal, Time, Lifetime, NullLogger<SortService>.Instance)
         {
-            Sorter = new FileSorter { NewFiles = manifest => new HookedFiles(manifest) { OnCopy = file => OnCopy?.Invoke(file) } }
+            Sorter = new FileSorter
+            {
+                NewFiles = manifest =>
+                {
+                    OnSort?.Invoke();
+                    return new HookedFiles(manifest) { OnCopy = file => OnCopy?.Invoke(file) };
+                }
+            }
         };
     }
 
@@ -45,6 +52,17 @@ public sealed class TestBackend : IDisposable
 
     /// <summary>Called with the destination before anything is copied to it.</summary>
     private Action<string>? OnCopy { get; set; }
+
+    /// <summary>Called before a sort looks at its first book.</summary>
+    private Action? OnSort { get; set; }
+
+    /// <summary>Has the next sort wait before its first book, until told to go on.</summary>
+    public HeldUpCopy HoldUpSorting()
+    {
+        var sort = new HeldUpCopy();
+        OnSort = sort.Wait;
+        return sort;
+    }
 
     /// <summary>Has the next sort wait with the first book it copies, until told to go on.</summary>
     public HeldUpCopy HoldUpCopying()

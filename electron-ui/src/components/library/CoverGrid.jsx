@@ -94,8 +94,9 @@ export default function CoverGrid({ books, inSource, onOpen, resetKey, handleRef
   const first = start * columns;
   const visible = books.slice(first, end * columns);
 
+  // No scroll anchoring: rows drawn above the ones on screen make a browser undo the step up just taken.
   return (
-    <div ref={ref} {...listProps} className="-mx-2 min-h-0 flex-1 overflow-y-auto px-2 pt-2 focus-visible:outline-offset-[-2px]">
+    <div ref={ref} {...listProps} className="-mx-2 min-h-0 flex-1 overflow-y-auto px-2 [overflow-anchor:none] pt-2 focus-visible:outline-offset-[-2px]">
       <div ref={gridRef}>
         <ul
           aria-label="Audiobooks"

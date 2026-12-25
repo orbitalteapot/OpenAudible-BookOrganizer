@@ -56,7 +56,7 @@ function PathTree({ folders, file }) {
           )}
           <span
             title={name}
-            className={`min-w-0 truncate ${numbered ? 'font-medium text-brass' : isFile ? 'text-fg-subtle' : 'text-fg-muted'}`}
+            className={`one-line min-w-0 ${numbered ? 'font-medium text-brass' : isFile ? 'text-fg-subtle' : 'text-fg-muted'}`}
           >
             {name}
           </span>

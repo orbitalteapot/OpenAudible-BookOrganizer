@@ -237,9 +237,10 @@ public sealed class SortService : IHostedService
             var summary = await Sorter.SortAudioFiles(settings.SourcePath!, destinationPath, library.Books, options, progress, token);
 
             RememberSortedDestination(destinationPath);
-            finish = trigger == RunTrigger.Scheduled && FoundOnlyAnEmptySource(summary, settings.SourcePath!) is { } problem
+            var problem = FoundOnlyAnEmptySource(summary, settings.SourcePath!);
+            finish = problem is not null && trigger == RunTrigger.Scheduled
                 ? status => status.Completed(summary, UtcNow()).Failed(RunFailure.From(problem), UtcNow())
-                : status => status.Completed(summary, UtcNow());
+                : status => status.Completed(summary, UtcNow()) with { FoundEmptySource = problem is not null };
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -274,6 +275,11 @@ public sealed class SortService : IHostedService
                 // By the clock, the next sort sees to a book that could not be sorted. When new books are what
                 // sets a sort off, it has to be noted that there is one, or it would never be sorted.
                 _settings.RecordUnsorted(record, armedAtUtc, seen, DigestOfFailed(final));
+            }
+            else if (final.FoundEmptySource && settings.Schedule.Mode != ScheduleMode.Changes)
+            {
+                // Started by hand while the drive is away. It leaves the schedule as it was, and with it the
+                // retries of a sort that failed for the same reason. Waiting for new books has its own check.
             }
             else if (final.Error is null && (!final.IsCanceled || trigger == RunTrigger.Scheduled))
             {

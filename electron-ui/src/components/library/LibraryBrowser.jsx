@@ -5,7 +5,7 @@ import { pluralBooks } from '../../format';
 import { compareBooks, filterBooks, SORT_LABELS } from '../../sorting';
 import Button from '../ui/Button';
 import { EmptyState } from '../ui/Surface';
-import { nameTogether } from '../../layout';
+import { nameTogether, seriesKey } from '../../layout';
 import BookDrawer from './BookDrawer';
 import CoverGrid from './CoverGrid';
 import { applicableFilters, applyFilters, countActive, NO_FILTERS, readFacets } from './facets';
@@ -125,7 +125,7 @@ export default function LibraryBrowser({ books, inSource, settings, searchRef })
   };
 
   const ownedInSeries = (book) =>
-    allShelves.series.find(({ key }) => key === book.seriesName?.trim().toLowerCase())?.books.length ?? 0;
+    allShelves.series.find(({ key }) => key === seriesKey(book.seriesName))?.books.length ?? 0;
 
   const handlePick = useCallback((key, value) => setChosenFilters((current) => ({ ...current, [key]: value })), []);
   const handleClear = () => {

@@ -205,7 +205,11 @@ public sealed class SortPlanner(SortOptions? options = null)
         public List<string> Ids { get; init; } = [];
 
         public string? AudioSource { get; init; }
-        public bool IsRepeat { get; set; }
+
+        /// <summary>The row this one repeats, or null when it is the book itself (see <see cref="MarkRepeats"/>).</summary>
+        public Book? RepeatOf { get; set; }
+
+        public bool IsRepeat => RepeatOf is not null;
         public string? PdfSource { get; set; }
 
         public string AuthorFolder { get; set; } = string.Empty;
@@ -660,7 +664,7 @@ public sealed class SortPlanner(SortOptions? options = null)
             byId.TryAdd(book.Id!, first);
             if (first != book)
             {
-                book.IsRepeat = true;
+                book.RepeatOf = first;
                 first.Ids.AddRange(book.Ids);
             }
         }
@@ -1693,7 +1697,7 @@ public sealed class SortPlanner(SortOptions? options = null)
 
     /// <summary>
     /// A repeat, and a book missing from the source, end up with no folder and nothing to write: the
-    /// sort counts a repeat as up to date, as its first listing copies it. A book is its audio, so a
+    /// sort counts a repeat as up to date, as its first listing copies it, unless that is missing too. A book is its audio, so a
     /// missing book's PDF is not copied on its own either: that would report it sorted and give library
     /// tools a book folder with nothing to play.
     /// </summary>
@@ -1702,7 +1706,7 @@ public sealed class SortPlanner(SortOptions? options = null)
         Book = book.Row,
         Title = book.Title,
         BookId = book.Id,
-        IsMissingFromSource = !book.IsRepeat && book.AudioSource is null,
+        IsMissingFromSource = (book.RepeatOf ?? book).AudioSource is null,
         TargetDirectory = book.Folder,
         AudioSource = book.AudioDestination is null ? null : book.AudioSource,
         AudioDestination = book.AudioDestination,

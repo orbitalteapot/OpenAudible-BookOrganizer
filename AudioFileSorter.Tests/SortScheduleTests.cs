@@ -598,6 +598,65 @@ public class SortScheduleTests
         await scheduler.StopAsync(CancellationToken.None);
     }
 
+    /// <summary>Pressing Start while the drive is still away sorts nothing, and must not end the retries.</summary>
+    [Theory]
+    [InlineData("interval", false)]
+    [InlineData("daily", false)]
+    [InlineData("weekly", false)]
+    [InlineData("weekly", true)]
+    public async Task A_sort_started_by_hand_that_finds_an_empty_source_leaves_the_retry_standing(string mode, bool joined)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("book.m4b", "audio");
+        var time = new FakeTimeProvider(Now);
+        time.SetLocalTimeZone(TimeZoneInfo.Utc);
+        using var backend = new TestBackend(new ServerConfig(), time);
+        Assert.True(backend.Settings.TryUpdate(new AppSettingsPatch
+        {
+            CsvPath = workspace.WriteCsv("A Book,An Author,book"),
+            SourcePath = workspace.Source,
+            DestinationPath = workspace.Destination,
+            Schedule = new SchedulePatch(mode, 60, "13:00", "sunday")
+        }, out var error), error?.Message);
+        var elsewhere = workspace.Source + "-unmounted";
+        Directory.Move(workspace.Source, elsewhere);
+        Directory.CreateDirectory(workspace.Source);
+
+        time.Advance(TimeSpan.FromMinutes(60));
+        using var scheduler = backend.CreateScheduler();
+        Task<RunStatus> manual;
+        if (joined)
+        {
+            // The regular time finds a sort started by hand running, which counts for both.
+            using var start = backend.HoldUpSorting();
+            Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out manual));
+            await scheduler.StartAsync(CancellationToken.None);
+            await WaitForSlotToJoin(backend);
+            start.GoOn();
+        }
+        else
+        {
+            await scheduler.StartAsync(CancellationToken.None);
+            await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastAttemptUtc is not null, "the regular run");
+            time.Advance(TimeSpan.FromMinutes(5));
+            Assert.True(backend.Sort.TryStartSort(RunTrigger.Manual, SortOptions.Default, out manual));
+        }
+
+        // The person who started it is told what it found, not that it failed.
+        Assert.Null((await manual).Error);
+        await TestBackend.WaitUntil(() => backend.Settings.Schedule.LastAttemptUtc is not null, "the slot to be recorded");
+        var status = scheduler.GetStatus();
+        Assert.True(status.Retrying);
+        Assert.Equal(Now.AddMinutes(75), status.NextRunUtc);
+
+        Directory.Delete(workspace.Source);
+        Directory.Move(elsewhere, workspace.Source);
+        time.Advance(TimeSpan.FromMinutes(joined ? 14 : 9));
+        await AdvanceUntil(time, () => backend.Settings.Schedule.LastRun is { Error: null, Counts.New: 1 }, "the retry");
+        Assert.False(scheduler.GetStatus().Retrying);
+        await scheduler.StopAsync(CancellationToken.None);
+    }
+
     /// <summary>The export can name each book's file in full, and then the source folder does not matter.</summary>
     [Fact]
     public async Task An_automatic_run_with_an_empty_source_that_finds_its_books_elsewhere_is_done()

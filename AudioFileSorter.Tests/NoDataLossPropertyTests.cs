@@ -1845,7 +1845,15 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                     IsAudio(file) && PathComparer.Equals(Parent(file), folder) && StampOf(facts, file) is null &&
                     facts.Summary.Problems.Any(problem => problem.Kind == SortProblemKind.Failed &&
                         problem.Message.Contains(file.Replace('/', Path.DirectorySeparatorChar), PathSanitizer.PathComparison))));
-            if (!isExplained && !isInTheWay)
+
+            // The record knows nothing of the book, so nothing says that a copy an older version made is not one the person changed. It
+            // is left as it is, in the book's folder, and the problems name it.
+            var isUnproven = facts.RecordBefore.Books.Keys.All(key => KeyOwner(key) != id) &&
+                facts.After.Any(file => ContentOwner(file.Value) is { Kind: FileKind.Audio } owner && owner.Id == id &&
+                    facts.Before.Any(was => was.Value == file.Value && StampOf(facts, was.Key) is null) &&
+                    facts.Summary.Problems.Any(problem => problem.Kind == SortProblemKind.Failed &&
+                        problem.Message.Contains(file.Key.Replace('/', Path.DirectorySeparatorChar), PathSanitizer.PathComparison)));
+            if (!isExplained && !isInTheWay && !isUnproven)
             {
                 return $"The library does not have the download of book {id}, {Label(download.Audio)}.";
             }

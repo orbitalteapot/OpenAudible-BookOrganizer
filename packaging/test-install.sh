@@ -208,6 +208,14 @@ install --uninstall
 expect "it removes the program" "$status" 0
 [ ! -e "$installed" ] && [ ! -L "$installed" ] && [ ! -e "$home/.local/lib/book-organizer" ] || die "the program is still there"
 expect "but not the settings" "$(ls "$home/.local/share/book-organizer")" $'history.json\nmine.txt\nsettings.json'
+says "and says where they are" "still in $home/.local/share/book-organizer."
+install --uninstall
+expect "a second time there is nothing to remove" "$status:$(ls "$home/.local/share/book-organizer")" $'1:history.json\nmine.txt\nsettings.json'
+install --uninstall --delete-settings
+expect "but the settings it left can still be deleted" "$status:$(ls "$home/.local/share/book-organizer")" 0:mine.txt
+install --uninstall --delete-settings
+expect "once" "$status" 1
+echo '{}' > "$home/.local/share/book-organizer/settings.json"
 install --server --yes
 install --uninstall --delete-settings
 expect "with --delete-settings, only what is not its own is left" "$(ls "$home/.local/share/book-organizer")" mine.txt

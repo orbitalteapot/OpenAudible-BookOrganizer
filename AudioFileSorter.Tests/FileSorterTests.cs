@@ -1610,6 +1610,17 @@ public class FileSorterTests
     }
 
     [Fact]
+    public async Task Sort_calls_a_book_listed_twice_missing_twice_when_it_is_in_neither_listing()
+    {
+        // Counted as up to date, one repeat kept the page from saying that no book at all was found, and to check the source folder.
+        using var workspace = new TempWorkspace();
+
+        var summary = await Sort(workspace, TempWorkspace.Book(), TempWorkspace.Book());
+
+        Assert.Equal(SortCounts.Empty with { NotFound = 2 }, summary.Counts);
+    }
+
+    [Fact]
     public async Task Sort_files_a_book_listed_twice_under_two_titles_once_and_keeps_it_that_way()
     {
         // The same book from two accounts or regions, one listing's title spelled differently.

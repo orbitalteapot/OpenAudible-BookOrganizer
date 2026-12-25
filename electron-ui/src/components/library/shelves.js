@@ -1,4 +1,4 @@
-import { bookAuthors, sequenceNumbers, seriesNumber } from '../../layout';
+import { bookAuthors, sequenceNumbers, seriesKey, seriesNumber } from '../../layout';
 import { durationMinutes } from '../../format';
 import { collator, compareBooks } from '../../sorting';
 
@@ -68,7 +68,7 @@ function makeShelf(key, name, books) {
 
 /**
  * The library as one shelf per series, and one more, `alone`, for the books in none. Books are grouped by
- * the series' name alone, since a series can have many authors.
+ * the series' name alone, since a series can have many authors, and under any spelling a sort takes for one.
  */
 export function readShelves(books) {
   const series = new Map();
@@ -79,7 +79,7 @@ export function readShelves(books) {
       alone.push(book);
       continue;
     }
-    const key = name.toLowerCase();
+    const key = seriesKey(name);
     if (!series.has(key)) series.set(key, { name, books: [] });
     series.get(key).books.push(book);
   }

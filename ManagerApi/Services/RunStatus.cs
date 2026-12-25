@@ -56,6 +56,13 @@ public sealed record RunStatus
     [JsonIgnore]
     public bool Planned { get; init; }
 
+    /// <summary>
+    /// It found none of the books, and the source folder empty: a drive that is away, most likely. Whoever
+    /// started it, the library is not sorted, so the schedule does not count it.
+    /// </summary>
+    [JsonIgnore]
+    public bool FoundEmptySource { get; init; }
+
     /// <summary>Why the run stopped early, for the user. Null when it ran to the end or was canceled by a person.</summary>
     public string? Error { get; init; }
 

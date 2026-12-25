@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using AudioFileSorter.Model;
 using ManagerApi.Services;
@@ -278,6 +279,9 @@ public class RunHistoryTests
         Assert.Equal(2, backend.WebhookCalls.Requests.Count);
         var (request, body) = backend.WebhookCalls.Requests[1];
         Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal("application/json", request.Content!.Headers.ContentType!.MediaType);
+        // Without a length it is sent in chunks, which a simple receiver does not understand.
+        Assert.Equal(Encoding.UTF8.GetByteCount(body), request.Content.Headers.ContentLength);
         Assert.Equal("https://hooks.example.com/services/T0/secret", request.RequestUri!.AbsoluteUri);
         var message = JsonDocument.Parse(body).RootElement;
         Assert.Equal("sort.finished", message.GetProperty("event").GetString());

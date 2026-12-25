@@ -224,6 +224,8 @@ describe('filterBooks', () => {
     ['cafe olfass istanbul', 'Café Ölfaß İstanbul'],
     ['nesbo', 'Nesbø'],
     ['ender’s', "Ender's Game"],
+    ['ender´s', "Ender's Game"],
+    ["ender's", 'Ender´s Game'],
     ["ender's", 'Ender’s Game'],
     ['чеховъ', 'ЧЕХОВЪ'],
   ])('finds by %s the title %s', (query, title) => {

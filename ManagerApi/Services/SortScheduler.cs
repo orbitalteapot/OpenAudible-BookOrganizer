@@ -220,6 +220,7 @@ public sealed class SortScheduler : BackgroundService
 
         RunRecord record;
         var joinedManualRun = false;
+        var foundEmptySource = false;
         try
         {
             if (!_sortService.TryStartSort(RunTrigger.Scheduled, options, out var run))
@@ -230,7 +231,9 @@ public sealed class SortScheduler : BackgroundService
                 joinedManualRun = true;
             }
 
-            record = RunRecord.From(await run);
+            var status = await run;
+            foundEmptySource = status.FoundEmptySource;
+            record = RunRecord.From(status);
         }
         catch (SortPathException ex)
         {
@@ -243,11 +246,13 @@ public sealed class SortScheduler : BackgroundService
         // A run that ended with an error (including one cut short by the app closing) did not sort
         // the library, so it is tried again soon; one a person cancelled is left until next time.
         // Cancelling the manual sort this slot waited for is not declining the slot, though: the
-        // rest of the library would otherwise wait a whole interval. Nor are new books sorted while
-        // some of them are not, as SortService has recorded. That goes by the schedule there is now: to one
-        // by the clock, chosen meanwhile, a sort that got to the end is a sort.
+        // rest of the library would otherwise wait a whole interval. Nor did a manual sort that found the
+        // source empty, its drive being away, sort the library. Nor are new books sorted while some of them
+        // are not, as SortService has recorded. That goes by the schedule there is now: to one by the clock,
+        // chosen meanwhile, a sort that got to the end is a sort.
         var succeeded = record.Error is null &&
                         !(joinedManualRun && record.IsCanceled) &&
+                        !foundEmptySource &&
                         !(_settings.Effective.Schedule.Mode == ScheduleMode.Changes && record.LeftBooksUnsorted);
 
         _settings.RecordAttempt(record, armedAtUtc, startedUtc, succeeded);

@@ -1,4 +1,4 @@
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
@@ -134,7 +134,9 @@ public sealed class WebhookNotifier(
         try
         {
             using var client = clients.CreateClient(ClientName);
-            using var response = await client.PostAsJsonAsync(url, message, JsonOptions, stoppingToken);
+            // Not PostAsJsonAsync: it leaves out the length of the message, which a simple receiver cannot do without.
+            using var content = new StringContent(JsonSerializer.Serialize(message, JsonOptions), Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync(url, content, stoppingToken);
             return response.IsSuccessStatusCode
                 ? (null, false)
                 : ($"it answered {(int)response.StatusCode}", (int)response.StatusCode is >= 500 or 408 or 429);

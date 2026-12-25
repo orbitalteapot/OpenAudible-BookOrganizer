@@ -1041,11 +1041,41 @@ find_installed() {
     if [ "$edition" != server ] && is_ours "${dir:-$(default_folder)}/docker-compose.yml"; then found="$found docker"; fi
 }
 
+delete_home_settings() {
+    delete_settings "$data"
+    rm -f -- "$config/server.env"
+    rmdir -- "$config" 2> /dev/null || true
+}
+
+delete_system_settings() {
+    # The .deb has done most of this. The patterns are for root's shell: nobody else can list the folder.
+    as_root sh -c 'rm -f /var/lib/book-organizer/settings.json* /var/lib/book-organizer/history.json* \
+        /etc/book-organizer/server.env* /etc/systemd/system/book-organizer.service.d/user.conf
+        rmdir /var/lib/book-organizer /etc/book-organizer /etc/systemd/system/book-organizer.service.d 2> /dev/null || true'
+}
+
+# Leaves in $left what --delete-settings finds of a server edition that was removed without it: "home" and "system".
+# Docker needs no such thing: its docker-compose.yml stays with the settings, and it is found by that.
+find_left_settings() {
+    left=
+    if [ "$edition" = docker ] || [ -n "$dir" ]; then return 0; fi
+    for file in "$data"/settings.json* "$data"/history.json* "$config/server.env"; do
+        if [ -e "$file" ]; then left=home; fi
+    done
+    if [ -d /var/lib/book-organizer ] || [ -d /etc/book-organizer ]; then left="$left system"; fi
+}
+
 uninstall() {
     system=$(uname -s)
     find_installed
     case $found in
-        '') die "Nothing to remove was found${dir:+ in $dir}." ;;
+        '')
+            if [ "$delete_settings" = yes ]; then find_left_settings; else left=; fi
+            [ -n "$left" ] || die "Nothing to remove was found${dir:+ in $dir}."
+            case $left in *home*) delete_home_settings ;; esac
+            case $left in *system*) delete_system_settings ;; esac
+            say "Deleted the settings and the history."
+            ;;
         *home*docker | *system*docker) usage_error "Both the server and the Docker version are here. Add --server or --docker to say which one." ;;
     esac
 
@@ -1079,12 +1109,14 @@ uninstall_from_home() {
     fi
 
     if [ "$delete_settings" = yes ]; then
-        delete_settings "$data"
-        rm -f -- "$config/server.env"
-        rmdir -- "$config" 2> /dev/null || true
+        delete_home_settings
         say "Deleted the settings and the history."
     else
-        say "Settings and history are still in $data and $config."
+        kept=
+        for folder in "$data" "$config"; do
+            if [ -d "$folder" ]; then kept="${kept:+$kept and }$folder"; fi
+        done
+        if [ -n "$kept" ]; then say "Settings and history are still in $kept."; fi
     fi
 }
 
@@ -1104,10 +1136,7 @@ uninstall_from_system() {
     fi
 
     if [ "$delete_settings" = yes ]; then
-        # The .deb has done most of this. The patterns are for root's shell: nobody else can list the folder.
-        as_root sh -c 'rm -f /var/lib/book-organizer/settings.json* /var/lib/book-organizer/history.json* \
-            /etc/book-organizer/server.env* /etc/systemd/system/book-organizer.service.d/user.conf
-            rmdir /var/lib/book-organizer /etc/book-organizer /etc/systemd/system/book-organizer.service.d 2> /dev/null || true'
+        delete_system_settings
         say "Deleted the settings and the history."
     else
         say "Settings and history are still in /var/lib/book-organizer and /etc/book-organizer."

@@ -68,12 +68,15 @@ const UNMARKED = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ð: 
 export function searchable(text) {
   return text
     .toLowerCase()
+    // Before the accents: NFKD makes a space and an accent of the one, and two single marks of the other.
+    .replace(/´/g, "'")
+    .replace(/″/g, '"')
     .normalize('NFKD')
     .replace(/([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu, '$1')
     .normalize('NFC')
     .replace(/[ßæœøłđðþı]/g, (letter) => UNMARKED[letter])
-    .replace(/[‘’‛ʼʻ′`´]/g, "'")
-    .replace(/[“”„‟″]/g, '"');
+    .replace(/[‘’‛ʼʻ′`]/g, "'")
+    .replace(/[“”„‟]/g, '"');
 }
 
 // Worked out once for each book, not on every pause in typing.

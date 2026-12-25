@@ -14,6 +14,8 @@ If something is wrong, please [open an issue](https://github.com/orbitalteapot/O
 - **Desktop app on Linux:** quit version 3 first, with **Quit** in its title bar or its tray icon. While it runs, opening
   the new one only brings the old one back.
 - **Docker:** the [Docker guide](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/main/docs/docker.md#upgrade-from-3x) has the steps.
+  Where they say `latest`, also in the `image:` line of `docker-compose.yml`, put the version at the top of this page: `latest`
+  is the latest release, not this test version.
 - **Your library:** the first sort, also an automatic one, [may move a few books](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/main/docs/how-it-works.md#libraries-sorted-by-version-3).
 
 ## Download
