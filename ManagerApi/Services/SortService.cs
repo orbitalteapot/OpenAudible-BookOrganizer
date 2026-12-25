@@ -258,7 +258,7 @@ public sealed class SortService : IHostedService
             }
             else if (ex.InnerException is { } cause)
             {
-                _logger.LogWarning("{Problem} ({Cause})", failure.Error, cause.Message);
+                _logger.LogWarning("{Problem} ({Cause})", failure.Error.ReplaceLineEndings(" "), cause.Message.ReplaceLineEndings(" "));
             }
 
             finish = status => status.Failed(failure, UtcNow());

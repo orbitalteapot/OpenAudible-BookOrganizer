@@ -121,7 +121,8 @@ public static class ApiEndpoints
                     }
                     else if (ex.InnerException is { } cause)
                     {
-                        logger.LogWarning("{Problem} ({Cause})", failure.Error, cause.Message);
+                        // On one line, also when the path in it is not.
+                        logger.LogWarning("{Problem} ({Cause})", failure.Error.ReplaceLineEndings(" "), cause.Message.ReplaceLineEndings(" "));
                     }
 
                     return Results.BadRequest(ErrorResponse.From(failure));

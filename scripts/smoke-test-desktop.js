@@ -88,6 +88,13 @@ async function closes(app) {
   await until('the backend to be gone', () => fetch(`${backend}/api/health`).then(() => false, () => true));
 }
 
+/** Runs in the page, with its document as "this". */
+function clickButton(label) {
+  const button = [...this.querySelectorAll('button')].find((b) => b.innerText.trim() === label && !b.disabled);
+  button?.click();
+  return button !== undefined;
+}
+
 /** The app with its window open, spoken to over Chromium's own debugging protocol. */
 async function start({ withoutOutput = false } = {}) {
   const child = spawn(program, [`--remote-debugging-port=${PORT}`, ...appOptions], {
@@ -111,8 +118,9 @@ async function start({ withoutOutput = false } = {}) {
   let calls = 0;
   socket.onmessage = ({ data }) => {
     const answer = JSON.parse(data);
-    waiting.get(answer.id)?.(answer);
+    const settle = waiting.get(answer.id);
     waiting.delete(answer.id);
+    if (typeof settle === 'function') settle(answer);
   };
   socket.onclose = () => waiting.forEach((settle) => settle({ error: { message: 'The window is gone' } }));
   const send = (method, params) =>
@@ -123,24 +131,26 @@ async function start({ withoutOutput = false } = {}) {
       setTimeout(() => reject(new Error('The app does not answer')), WAIT_MS);
     });
 
-  const run = async (expression) => {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  const resultOf = ({ result, exceptionDetails }) => {
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
+    return result;
   };
+  const run = async (expression) => resultOf(await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).value;
+  const untilInPage = (what, check) =>
+    until(what, () => check().catch(() => false)).catch(async (error) => {
+      console.error(await run('document.body.innerText').catch(String));
+      throw error;
+    });
   return {
     child,
     run,
-    until: (what, expression) =>
-      until(what, () => run(expression).catch(() => false)).catch(async (error) => {
-        console.error(await run('document.body.innerText').catch(String));
-        throw error;
+    until: (what, expression) => untilInPage(what, () => run(expression)),
+    click: (label) =>
+      untilInPage(`the button "${label}"`, async () => {
+        const { objectId } = resultOf(await send('Runtime.evaluate', { expression: 'document' }));
+        const clicked = await send('Runtime.callFunctionOn', { functionDeclaration: String(clickButton), objectId, arguments: [{ value: label }], returnByValue: true });
+        return resultOf(clicked).value;
       }),
-    async click(label) {
-      const button = `[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === ${JSON.stringify(label)} && !b.disabled)`;
-      await this.until(`the button "${label}"`, `${button} !== undefined`);
-      await run(`${button}.click()`);
-    },
     async picture(name) {
       if (!screenshots) return;
       // Whatever slides or fades in has by then.
