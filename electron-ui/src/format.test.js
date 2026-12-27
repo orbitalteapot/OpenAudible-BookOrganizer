@@ -65,6 +65,15 @@ describe('summariseRun', () => {
     expect(summary.details).toContain('1 book could not be copied. The problems list says why.');
   });
 
+  it('says first what is wrong with the whole library', () => {
+    const problems = [{ kind: 'warning', message: 'The disk is full, so 1 book was not copied.', isAboutLibrary: true }, { kind: 'failed', message: 'No room.' }];
+
+    expect(summariseRun({ counts: counts({ failed: 1, new: 4 }), problemCount: 2, problems }).details).toEqual([
+      'The disk is full, so 1 book was not copied.',
+      'The problems list names every book that could not be copied.',
+    ]);
+  });
+
   it('says how far a canceled run got', () => {
     const summary = summariseRun({ counts: counts({ new: 1, upToDate: 2 }), isCanceled: true });
 
