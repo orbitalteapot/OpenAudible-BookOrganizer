@@ -69,16 +69,73 @@ public class LibraryWatchTests
     {
         using var library = new WatchedLibrary();
         await library.Look();
-        var modified = File.GetLastWriteTimeUtc(library.Export);
+        var export = File.ReadAllText(library.Export);
 
-        File.SetLastWriteTimeUtc(library.Export, modified.AddMinutes(5));
+        File.WriteAllText(library.Export, export.Replace("The Hobbit", "The Hobbit, or There and Back Again", StringComparison.Ordinal).Replace("The Hobbit, or There and Back Again", "\"The Hobbit, or There and Back Again\"", StringComparison.Ordinal));
         await library.Look();
         Assert.NotNull(library.Due);
 
-        File.SetLastWriteTimeUtc(library.Export, modified);
+        File.WriteAllText(library.Export, export);
+        File.SetLastWriteTimeUtc(library.Export, Now.AddMinutes(5));
         await library.Look();
         Assert.Null(library.Due);
         Assert.Equal(WatchState.Waiting, library.Status.State);
+    }
+
+    [Theory]
+    [InlineData("The Hobbit,Tolkien,the-hobbit,3\nDune,Herbert,dune,4\n", false)]
+    [InlineData("Dune,Herbert,dune,4\nThe Hobbit,Tolkien,the-hobbit,3\n", false)]
+    [InlineData("The Hobbit,Tolkien,the-hobbit,4.99999\nDune,Herbert,dune,1.5\n", false)]
+    [InlineData("The Hobbit,Tolkien,the-hobbit,3\nDune,Herbert,dune,4\nEmma,Austen,emma,4\n", true)]
+    [InlineData("The Hobbit,Tolkien,the-hobbit,3\nDune,Frank Herbert,dune,4\n", true)]
+    public async Task Exporting_the_same_list_again_is_no_news(string rows, bool isNews)
+    {
+        const string header = "Title,Author,File name,Ave. Rating\n";
+        using var library = new WatchedLibrary(keepsSettings: true);
+        File.WriteAllText(library.Export, header + "The Hobbit,Tolkien,the-hobbit,3\nDune,Herbert,dune,4\n");
+        library.StartWatchingAnew();
+        await library.Look();
+
+        File.WriteAllText(library.Export, header + rows);
+        File.SetLastWriteTimeUtc(library.Export, Now.AddDays(1));
+        await library.Look(minutes: 5);
+        Assert.Equal(isNews, library.Due is not null);
+
+        // Nor is it after a restart.
+        library.Restart();
+        await library.Look(minutes: 5);
+        Assert.Equal(isNews, library.Due is not null);
+    }
+
+    [Fact]
+    public async Task What_version_4_0_0_remembered_of_the_export_starts_nothing()
+    {
+        using var library = new WatchedLibrary(keepsSettings: true);
+        await library.Look();
+        library.Backend.Settings.UpdateSchedule(state => state with { Baseline = state.Baseline! with { Books = null } });
+        library.Restart();
+
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+
+        // By now it knows what the export says too.
+        File.SetLastWriteTimeUtc(library.Export, Now.AddDays(1));
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+    }
+
+    [Fact]
+    public async Task A_book_that_arrives_in_a_folder_of_its_own_is_new()
+    {
+        using var library = new WatchedLibrary();
+        File.WriteAllText(library.Export, "Title,Author,File name,M4B\nDune,Herbert,Dune,/data/OpenAudible/books/Herbert/Dune/Dune.m4b\n");
+        library.StartWatchingAnew();
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+
+        library.Workspace.WriteSourceFile("Herbert/Dune/Dune.m4b");
+        await library.Look();
+        Assert.NotNull(library.Due);
     }
 
     [Fact]

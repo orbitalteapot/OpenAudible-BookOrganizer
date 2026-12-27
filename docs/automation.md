@@ -48,11 +48,11 @@ speed, covers and details files.
 ## When new books arrive
 
 The organizer looks at the export and at the source folder once a minute, and compares what it finds with the last time.
-It compares names, sizes and dates, and does not read the books.
+For books it compares names, sizes and dates, and does not read them.
 
 **What counts as a change**
 
-- The export is new or different.
+- The books in the export are different. Saving the same list again starts nothing, nor do new ratings.
 - There is a new or changed audio file (`.m4b`, `.mp3` or `.m4a`) or PDF in the source folder, or in a folder the export
   names.
 - There is a new or changed cover picture, when **Copy cover pictures** is on.

@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ArrowRight, Check, CircleDashed, FolderInput, Plus, RefreshCw, X } from 'lucide-react';
-import { CHANGE_KEYS, formatBytes, formatDateTime, pluralBooks, RUN_COUNTS, summarisePreview } from '../../format';
+import { CHANGE_KEYS, describeRoom, formatBytes, formatDateTime, pluralBooks, RUN_COUNTS, summarisePreview } from '../../format';
 import { isRunning, useElementWidth, useVirtualRows } from '../../hooks';
 import Button from '../ui/Button';
 import Disclosure from '../ui/Disclosure';
@@ -187,6 +187,7 @@ function filterOptions(counts, total, changes) {
 function PreviewResult({ preview, onAgain, againBlocked, previewing }) {
   const { headline, details, changes } = summarisePreview(preview);
   const { items, counts, problems, startedUtc } = preview;
+  const room = describeRoom(preview);
   const options = useMemo(() => filterOptions(counts, items.length, changes), [counts, items, changes]);
   // Kept with the preview it was chosen in: the next one may not have that outcome at all.
   const [choice, setChoice] = useState(null);
@@ -212,6 +213,8 @@ function PreviewResult({ preview, onAgain, againBlocked, previewing }) {
           The settings or the library have changed since, so a sort may do something else.
         </Banner>
       )}
+
+      {room && <Banner tone="caution">{room}</Banner>}
 
       <div>
         {/* Each count in one piece with the dot after it, so a narrow page breaks the line between them. */}

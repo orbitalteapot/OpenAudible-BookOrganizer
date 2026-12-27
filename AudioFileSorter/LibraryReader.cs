@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using AudioFileSorter.Model;
@@ -88,6 +89,13 @@ public static class LibraryReader
             throw new FileNotFoundException($"The library export was not found: {path}", path);
         }
 
+        if (await IsSpreadsheetAsync(path, cancellationToken))
+        {
+            throw new InvalidDataException(
+                "This is an Excel file, which the organizer cannot read. Export your library from OpenAudible again with " +
+                "File > Export Book List, and save it as CSV or JSON.");
+        }
+
         if (!await StartsLikeJsonAsync(path, cancellationToken))
         {
             return await new CsvParser().ParseAsync(path, cancellationToken);
@@ -95,6 +103,32 @@ public static class LibraryReader
 
         var (encoding, warning) = await ExportEncoding.DetectAsync(path, cancellationToken);
         return ReadJson(await File.ReadAllTextAsync(path, encoding, cancellationToken), warning, cancellationToken);
+    }
+
+    /// <summary>
+    /// Undoes what an export does to names meant for people: some of its titles are taken from a web page as they are, with "&amp;amp;" for "&amp;".
+    /// File names are left alone, as they are what the files are called.
+    /// </summary>
+    internal static void Tidy(OpenAudible book)
+    {
+        book.Title = Decoded(book.Title);
+        book.ShortTitle = Decoded(book.ShortTitle);
+        book.Author = Decoded(book.Author);
+        book.NarratedBy = Decoded(book.NarratedBy);
+        book.SeriesName = Decoded(book.SeriesName);
+        book.Publisher = Decoded(book.Publisher);
+        book.Genre = Decoded(book.Genre);
+
+        static string? Decoded(string? text) => text?.Contains('&') == true ? WebUtility.HtmlDecode(text) : text;
+    }
+
+    /// <summary>Whether the file is a spreadsheet, which OpenAudible can export the book list as too: xlsx is a zip archive.</summary>
+    private static async Task<bool> IsSpreadsheetAsync(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        var start = new byte[4];
+        var read = await stream.ReadAtLeastAsync(start, start.Length, throwOnEndOfStream: false, cancellationToken);
+        return read == start.Length && (start.AsSpan().SequenceEqual("PK\u0003\u0004"u8) || start.AsSpan().SequenceEqual(new byte[] { 0xD0, 0xCF, 0x11, 0xE0 }));
     }
 
     private static async Task<bool> StartsLikeJsonAsync(string path, CancellationToken cancellationToken)
@@ -192,8 +226,7 @@ public static class LibraryReader
                 }
             }
 
-            // Where the CSV export only says there is an M4B, a path to it is as good as one in the list of files.
-            book.FilePaths ??= new[] { book.M4B, book.MP3 }.OfType<string>().FirstOrDefault(SourceFileLocator.IsAudioFile);
+            Tidy(book);
             return (book, null);
         }
         catch (InvalidOperationException)

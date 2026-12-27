@@ -2,8 +2,8 @@ namespace AudioFileSorter.Model;
 
 /// <summary>Outcome of a completed sort run.</summary>
 /// <param name="Problems">
-/// The problems encountered, oldest first. When there are more than <see cref="SortOptions.MaxProblems"/>, the books that
-/// failed come before warnings, and those before books not found.
+/// The problems encountered, oldest first. When there are more than <see cref="SortOptions.MaxProblems"/>, what is wrong
+/// with the whole library comes first, then books that failed, then warnings, then books not found.
 /// </param>
 /// <param name="ProblemCount">All problems encountered, which may be more than <paramref name="Problems"/> holds.</param>
 public sealed record SortSummary(int TotalBooks, SortCounts Counts, IReadOnlyList<SortProblem> Problems, int ProblemCount)

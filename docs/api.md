@@ -503,6 +503,7 @@ curl http://127.0.0.1:5123/api/sort/preview
     "total": 46
   },
   "bytesToCopy": 9823347,
+  "freeBytes": 52428800000,
   "items": [
     {
       "title": "A Study in Scarlet — Arthur Conan Doyle",
@@ -524,6 +525,10 @@ curl http://127.0.0.1:5123/api/sort/preview
   "isStale": false
 }
 ```
+
+`freeBytes` is how much room there is on the disk with the library, or `null` when the system does not say.
+
+A problem about the whole library, such as a full disk, also has `"isAboutLibrary": true`.
 
 `action` is `new`, `updated`, `moved`, `upToDate`, `notFound` or `failed`. `from` and `to` are folders inside the
 destination. `isStale` is `true` when the settings have changed or a sort has run since, so the preview may no longer be

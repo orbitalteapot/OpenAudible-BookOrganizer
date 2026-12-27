@@ -56,9 +56,11 @@ folder will refuse to be written.
 The export can be a CSV or a JSON file. The organizer goes by what is in it, not by its name.
 
 For each book, it looks for the file under the names and paths in the export: **File name**, **File Paths**, and the
-**M4B**, **MP3** and **PDF** columns. A path from another computer is no problem, as it also looks for the bare file name
-in the source folder. It does not search subfolders for a book that the export does not place there. The file itself has to
-be there: a symbolic link to a file somewhere else is not copied, and that book counts as **Failed**.
+**M4B**, **MP3** and **PDF** columns. Books that OpenAudible keeps in subfolders are found by the path in those columns. A
+path from another computer is no problem: of `/data/books/Conan Doyle/Scarlet.m4b`, it looks for `Conan Doyle/Scarlet.m4b`
+in your source folder, and then for the bare file name. It does not search subfolders for a book that the export does not
+place there. The file itself has to be there: a symbolic link to a file somewhere else is not copied, and that book counts
+as **Failed**.
 
 It copies one audio file per book, in the format `.m4b`, `.mp3` or `.m4a`, and the companion PDF if there is one. A file that
 is still empty is not taken for a book. A file that changes while it is copied is not kept, and is copied again at the next
@@ -145,10 +147,10 @@ a copy outside the library.
 A small change in the middle of a file can go unseen by **Quick**. The file then stays as it is, also when a new
 download arrives. That book then counts as **Failed**, with a message that names your file.
 
-Version 3 kept less of a record. In a library it sorted, such a small change may not be noticed, and a new download then
-replaces the file. If you changed files there, run your first sort with **Verify contents**, before OpenAudible downloads
-those books again. It reads every book, finds the ones you changed, and leaves them alone, also in later sorts. Once a new
-download is in the source folder, even **Verify contents** cannot tell such a change from an older copy.
+Version 3 kept less of a record. In a library it sorted, or one whose record was deleted, such a small change may not be
+noticed. So the first time a new download replaces a file there, the older one is kept beside it, as in
+`A Study in Scarlet.m4b.previous`, and **Problems** names it. Players pass over it. Delete it if you did not change it. After
+a sort with **Verify contents**, the organizer knows its own copies, and keeps none that you did not change.
 
 **A PDF, cover or details file you changed** is left as it is.
 

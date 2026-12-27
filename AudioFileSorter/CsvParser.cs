@@ -84,7 +84,9 @@ public class CsvParser
 
                 try
                 {
-                    books.Add(csv.GetRecord<OpenAudible>());
+                    var book = csv.GetRecord<OpenAudible>();
+                    LibraryReader.Tidy(book);
+                    books.Add(book);
                 }
                 catch (Exception ex) when (ex is CsvHelperException or FormatException)
                 {

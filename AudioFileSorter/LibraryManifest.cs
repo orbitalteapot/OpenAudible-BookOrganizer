@@ -269,8 +269,11 @@ public sealed class LibraryManifest
         $"{bookId}{LeftBehind}{Path.GetRelativePath(Root, folder).Replace(Path.DirectorySeparatorChar, '/')}";
 
     /// <summary>What is recorded as left behind by (see <see cref="IdOfLeftBehind"/>) or set aside from (see <see cref="SetAside"/>) <paramref name="bookId"/>, by id.</summary>
-    internal IEnumerable<KeyValuePair<string, ManifestEntry>> LeftBehindBy(string bookId) =>
-        _books.Where(book => book.Key.StartsWith(bookId + LeftBehind, StringComparison.Ordinal));
+    internal IEnumerable<KeyValuePair<string, ManifestEntry>> LeftBehindBy(string bookId)
+    {
+        var prefix = bookId + LeftBehind;
+        return _books.Where(book => book.Key.StartsWith(prefix, StringComparison.Ordinal));
+    }
 
     /// <summary>Records what is recorded for <paramref name="bookId"/> under another id, as another book turned out to go by that one. Returns the new id.</summary>
     internal string SetAside(string bookId)

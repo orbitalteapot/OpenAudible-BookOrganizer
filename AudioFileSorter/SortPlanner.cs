@@ -301,7 +301,7 @@ public sealed class SortPlanner(SortOptions? options = null)
             books.Add(new Book(row, naming, BuildTitle(row, naming)) { Id = ids.FirstOrDefault(), Ids = ids, AudioSource = audioSource });
         }
 
-        MarkRepeats(books);
+        MarkRepeats(books, manifest);
         NameByFullTitles(books.Where(book => !book.IsRepeat).ToList());
         Sources = new SourceFiles(sourceRoot, books.Select(book => book.AudioSource).OfType<string>());
         var covers = new CoverLocator(sourceRoot);
@@ -678,14 +678,26 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// Of the rows listing one book, the first with its audio in the source is the book, and one
     /// without only when no row has it, so a book is never reported both sorted and missing. Only a
     /// row with neither an id nor a file is a book of its own whatever else is listed.
+    ///
+    /// Listed with a file each, the one of which the library has a copy is the book, or each new order of the export would replace the one
+    /// by the other. An export that gives two books one ASIN looks the same but for the titles, so then the person is told.
     /// </summary>
-    private static void MarkRepeats(List<Book> books)
+    private static void MarkRepeats(List<Book> books, LibraryManifest manifest)
     {
         var byId = new Dictionary<string, Book>(StringComparer.Ordinal);
         var bySource = new Dictionary<string, Book>(PathComparer);
 
         // The rows with the file first, so a row without it repeats one with it wherever it is listed.
-        var withFile = books.Where(book => book.AudioSource is not null);
+        var withFile = books.Where(book => book.AudioSource is not null).ToList();
+        var listedTwice = withFile
+            .GroupBy(book => book.Id!, StringComparer.Ordinal)
+            .Where(rows => rows.Select(book => book.AudioSource!).Distinct(PathComparer).Count() > 1)
+            .SelectMany(rows => rows)
+            .ToHashSet();
+        withFile = withFile
+            .OrderByDescending(book => listedTwice.Contains(book) && manifest.Get(book.Id!) is { } entry && HoldsAudioOf(book, entry))
+            .ThenByDescending(book => listedTwice.Contains(book) && manifest.Get(book.Id!) is { } entry && NameKey(entry.Title) == NameKey(book.Title))
+            .ToList();
         foreach (var book in withFile.Concat(books.Where(book => book.AudioSource is null && book.Id is not null)))
         {
             var first = (book.AudioSource is null ? null : bySource.GetValueOrDefault(book.AudioSource)) ?? byId.GetValueOrDefault(book.Id!) ?? book;
@@ -698,6 +710,13 @@ public sealed class SortPlanner(SortOptions? options = null)
             if (first != book)
             {
                 book.RepeatOf = first;
+                if (book.AudioSource is { } file && first.AudioSource is { } sorted && !PathComparer.Equals(file, sorted) && NameKey(book.Title) != NameKey(first.Title))
+                {
+                    first.Warnings.Add(
+                        $"The export lists \"{book.Title}\" under the same ASIN or key, so the two are taken for one book, and {Path.GetFileName(file)} is not " +
+                        "copied. If they are two books, correct that in OpenAudible and export again.");
+                }
+
                 first.Ids.AddRange(book.Ids);
             }
         }

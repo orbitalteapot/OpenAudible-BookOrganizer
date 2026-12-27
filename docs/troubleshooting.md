@@ -19,6 +19,9 @@ the bottom of the sidebar), how you installed it, and the exact message.
 **"Windows protected your PC", or macOS will not open it.** The downloads are not code-signed. The
 [install guide](install.md#warnings-you-will-see) says what to press, and how to check a download.
 
+**Windows 11: "Smart App Control blocked an app".** It blocks many programs that are not code-signed, and has no button to
+run them anyway. The [install guide](install.md#warnings-you-will-see) says what you can do.
+
 **Linux: "Couldn't find a valid ICU package", or the desktop app says "Book Organizer didn't start".** Install your
 distribution's ICU library: `libicu` on Fedora, `libicu-dev` on Debian and Ubuntu. The `.deb` and `.rpm` packages bring it
 along; the AppImage and the plain archives do not.
@@ -51,6 +54,8 @@ says where it is kept. With Docker set up by the script, it is in the file `.env
 
 **"This file does not look like an OpenAudible export".** It is another file, or it was saved again by another program
 with other column names. In OpenAudible, export with **File > Export Book List**, and choose that file.
+
+**"This is an Excel file".** OpenAudible can save the book list as CSV, JSON or Excel. Export it again as CSV or JSON.
 
 **"The export is not saved as UTF-8, as OpenAudible saves it, so it was read as Windows text".** A spreadsheet program may
 have saved it again. Check that accented letters look right in the Library before you sort, or export again.
@@ -98,8 +103,18 @@ line is sorting into the same library. Wait for it to finish.
 ## Books that are not found, or fail
 
 **"No audio file for this book in the source folder".** The book is in your export, but not downloaded, or it is somewhere
-else. Check that the source folder is the one that holds the `.m4b` or `.mp3` files themselves. If all books are missing, it
-is the wrong folder.
+else. Check that the source folder is the one that holds the `.m4b` or `.mp3` files. If all books are missing, it is the
+wrong folder. If you moved books, or had OpenAudible sort them into folders, export again: the export says where each one is.
+
+**"The disk with your library is full".** Books that did not fit count as **Failed**. The rest are sorted, and nothing is
+left half done. Make room, or choose another destination, and sort again. **Preview** tells you beforehand when there may
+not be enough room.
+
+**"… is a symbolic link, and only the file itself is copied".** Put the file itself in the source folder in place of the
+link.
+
+**"The export lists … under the same ASIN or key, so the two are taken for one book".** Only one of the two is in your
+library. If they are different books, correct the ASIN of one in OpenAudible and export again.
 
 **"The book's file in the source folder is empty".** OpenAudible is still downloading or converting it. Sort again later.
 
@@ -118,8 +133,11 @@ you have no permission to read it. Do not delete it. Close the program or correc
 **"Not sorted yet: its folder … still holds files of another book".** That other book could not be moved out. **Problems**
 says why. Put that right and sort again.
 
-**"Could not copy the file".** The rest of the message is from your system. Common reasons are a full disk, a drive that
-went away, or a file that is open in another program.
+**"Could not copy the file".** The rest of the message is from your system. Common reasons are a drive that went
+away, or a file that is open in another program.
+
+**"Replaced by the new download, and kept as ….previous".** Version 3 put too little on record to tell whether you had
+changed that file, so the old one is kept beside the new one, once. If you did not change it, delete it.
 
 **"The sort was stopped, as the destination folder … no longer holds the .openaudible-organizer file it had when the sort
 began".** The drive went away during the sort. Connect it and sort again; it goes on where it stopped.

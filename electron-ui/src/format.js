@@ -443,11 +443,12 @@ export function summariseRun(run) {
   }
 
   const hasWarnings = run?.problemCount > countOf(counts, 'notFound');
-  const tone = countOf(counts, 'failed') > 0 || noneFound(counts) ? 'critical' : hasWarnings ? 'caution' : 'positive';
+  const hasFailures = countOf(counts, 'failed') > 0;
+  const tone = hasFailures || noneFound(counts) ? 'critical' : hasWarnings ? 'caution' : 'positive';
   const headline = noneFound(counts)
     ? `Sort complete, but no book was found in the source folder (${pluralBooks(processed)} in the export).`
     : processed > 0
-      ? `Sort complete: ${describeCounts(counts)}.`
+      ? `${hasFailures ? 'Sort finished with problems' : 'Sort complete'}: ${describeCounts(counts)}.`
       : 'Sort complete: the export lists no books.';
 
   return { headline, details: notes, tone };
@@ -484,6 +485,13 @@ export function summarisePreview(preview) {
   );
   if (preview.bytesToCopy > 0) parts.push(`${formatBytes(preview.bytesToCopy)} to copy`);
   return { headline: parts.join(' · '), details, changes };
+}
+
+/** Why a sort may run out of room, going by a finished preview, or null when there is enough or that is not known. */
+export function describeRoom(preview) {
+  const { bytesToCopy = 0, freeBytes = null } = preview ?? {};
+  if (freeBytes === null || bytesToCopy <= freeBytes) return null;
+  return `There may not be enough room: ${formatBytes(bytesToCopy)} to copy, ${formatBytes(freeBytes)} free on the disk with your library.`;
 }
 
 /** The version without the commit a build adds to it: "4.0.0+3f2a1c" is of no use to anyone reading it. */

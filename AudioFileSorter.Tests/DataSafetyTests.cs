@@ -188,8 +188,79 @@ public class DataSafetyTests
         var summary = await Sort(workspace, new SortOptions { ComparisonMode = mode }, BookA);
 
         Assert.Equal(SortCounts.Empty with { Updated = 1 }, summary.Counts);
-        Assert.Equal(0, summary.ProblemCount);
         Assert.Equal("new download", File.ReadAllText(InLibrary(workspace, "An Author", "A", "A.m4b")));
+
+        // Nothing tells that it was untouched, so it is kept, and named once.
+        Assert.Contains("A.m4b.previous", Assert.Single(summary.Problems).Message);
+        Assert.Equal(original, File.ReadAllText(InLibrary(workspace, "An Author", "A", "A.m4b.previous")));
+        workspace.WriteSourceFile("a.m4b", "newer download");
+        Assert.Equal(0, (await Sort(workspace, BookA)).ProblemCount);
+        Assert.Equal(["An Author/A/A.m4b", "An Author/A/A.m4b.previous"], workspace.DestinationFiles());
+    }
+
+    [Fact]
+    public async Task A_file_kept_aside_gets_its_name_back_when_the_new_one_cannot_take_its_place()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", TempWorkspace.SameSizeEditedPair().Original);
+        await Sort(workspace, BookA);
+        workspace.ForgetHashesAndTimes();
+        workspace.WriteSourceFile("a.m4b", "new download");
+        var sorter = new FileSorter
+        {
+            NewFiles = manifest => new HookedFiles(manifest) { OnReplacing = _ => throw new IOException("The drive went.") }
+        };
+
+        var summary = await sorter.SortAudioFiles(workspace.Source, workspace.Destination, [BookA]);
+
+        Assert.Equal(1, summary.Counts.Failed);
+        Assert.DoesNotContain(".previous", Assert.Single(summary.Problems).Message);
+        Assert.Equal(["An Author/A/A.m4b"], workspace.DestinationFiles());
+        Assert.Equal(TempWorkspace.SameSizeEditedPair().Original, File.ReadAllText(InLibrary(workspace, "An Author", "A", "A.m4b")));
+    }
+
+    /// <summary>What a person did before the record knew all a file held is not lost to the next download, whatever made the record forget.</summary>
+    [Theory]
+    [InlineData("3.1.4", false)]
+    [InlineData("3.1.2", false)]
+    [InlineData("deleted", false)]
+    [InlineData("deleted", true)]
+    [InlineData("renamed and forgotten", false)]
+    [InlineData("renamed and forgotten", true)]
+    public async Task An_edit_nothing_can_tell_of_is_kept_beside_the_new_download(string how, bool isMovedToo)
+    {
+        using var workspace = new TempWorkspace();
+        var (original, edited) = TempWorkspace.SameSizeEditedPair();
+        workspace.WriteSourceFile("a.m4b", original);
+        await Sort(workspace, BookA);
+        File.WriteAllText(InLibrary(workspace, "An Author", "A", "A.m4b"), edited);
+        if (how == "3.1.4")
+        {
+            workspace.ForgetHashesAndTimes();
+        }
+        else
+        {
+            File.Delete(Path.Combine(workspace.Destination, LibraryManifest.FileName));
+        }
+
+        if (how == "renamed and forgotten")
+        {
+            Directory.Move(InLibrary(workspace, "An Author", "A"), InLibrary(workspace, "An Author", "A (2)"));
+        }
+
+        Assert.Equal(0, (await Sort(workspace, BookA)).ProblemCount);
+        workspace.WriteSourceFile("a.m4b", "new download");
+        var options = new SortOptions();
+        var book = TempWorkspace.Book(title: "A", filename: "a", asin: "1", seriesName: isMovedToo ? "Saga" : null, seriesSequence: isMovedToo ? "1" : null);
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [book], options);
+
+        var summary = await Sort(workspace, options, book);
+
+        Assert.Equal(SortCounts.Empty with { Updated = 1 }, summary.Counts);
+        Assert.Equal(summary.Problems, preview.Problems);
+        Assert.Contains(".previous", Assert.Single(summary.Problems).Message);
+        Assert.Contains(workspace.DestinationFiles(), file => file.EndsWith("/A.m4b.previous", StringComparison.Ordinal) && File.ReadAllText(Path.Combine(workspace.Destination, file)) == edited);
+        Assert.Contains(workspace.DestinationFiles(), file => file.EndsWith("/A.m4b", StringComparison.Ordinal) && File.ReadAllText(Path.Combine(workspace.Destination, file)) == "new download");
     }
 
     [Fact]
@@ -614,6 +685,50 @@ public class DataSafetyTests
     }
 
     // ----- Disks that do what they like ----------------------------------------------------------
+
+    [Theory]
+    [InlineData("a.m4b")]
+    [InlineData("a.pdf")]
+    public async Task A_link_in_the_source_folder_is_said_to_be_one(string name)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Making links takes a right there that a test may not have.
+        }
+
+        using var workspace = new TempWorkspace();
+        var elsewhere = Path.Combine(workspace.Root, "elsewhere");
+        File.WriteAllText(elsewhere, "the file itself");
+        workspace.WriteSourceFile(name == "a.m4b" ? "other.m4b" : "a.m4b");
+        File.CreateSymbolicLink(Path.Combine(workspace.Source, name), elsewhere);
+        var book = TempWorkspace.Book(title: "A", filename: "a");
+
+        var preview = await new FileSorter().PreviewAsync(workspace.Source, workspace.Destination, [book]);
+        var summary = await Sort(workspace, book);
+
+        Assert.Equal(SortCounts.Empty with { Failed = 1 }, summary.Counts);
+        Assert.Equal(summary.Counts, preview.Counts);
+        Assert.Contains("is a symbolic link", Assert.Single(summary.Problems).Message);
+        Assert.Equal(summary.Problems, preview.Problems);
+    }
+
+    [Fact]
+    public async Task Of_two_books_with_one_asin_the_one_that_is_in_the_library_stays_there_and_the_other_is_named()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("a.m4b", "alpha");
+        workspace.WriteSourceFile("z.m4b", "zebra");
+        var alpha = TempWorkspace.Book(title: "Alpha", filename: "a", asin: "1");
+        var zebra = TempWorkspace.Book(title: "Zebra", filename: "z", asin: "1");
+        foreach (var (books, download) in new[] { (new[] { alpha, zebra }, "alpha"), ([zebra, alpha], "alpha"), ([zebra, alpha], "alpha again") })
+        {
+            workspace.WriteSourceFile("a.m4b", download);
+            var summary = await Sort(workspace, books);
+
+            Assert.Contains("\"Zebra", Assert.Single(summary.Problems).Message);
+            Assert.Equal(["An Author/Alpha/Alpha.m4b"], workspace.DestinationFiles());
+        }
+    }
 
     [Fact]
     public async Task A_book_is_not_left_behind_in_its_own_folder_when_the_disk_spells_the_accent_apart()

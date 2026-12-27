@@ -169,7 +169,7 @@ public sealed class RunHistory
         status.TotalBooks,
         status.Counts,
         status.ProblemCount,
-        status.Problems.OrderBy(problem => problem.Kind).Take(MaxProblems).ToList(),
+        status.Problems.OrderByDescending(problem => problem.IsAboutLibrary).ThenBy(problem => problem.Kind).Take(MaxProblems).ToList(),
         status.IsCanceled,
         status.Error,
         status.ErrorCode,

@@ -26,7 +26,7 @@ public class LibraryScanner(ServerConfig config)
     /// The folders the export's books are looked for in, kept until the export changes: reading it once a
     /// minute to find that nothing has would be the most expensive part of looking.
     /// </summary>
-    private (string Subject, IReadOnlyList<string> Folders)? _folders;
+    private (string Subject, IReadOnlyList<string> Folders, string? Books)? _folders;
 
     public virtual LibraryScan Scan(AppSettings settings)
     {
@@ -54,13 +54,19 @@ public class LibraryScanner(ServerConfig config)
             return LibraryScan.Unavailable("The library export is empty. It may still be being written.");
         }
 
-        var folders = FoldersFor(exportPath, exportStamp, source);
+        var (folders, books) = Read(exportPath, exportStamp, source);
         var files = new List<(string Folder, string Entry)>();
         var images = new List<(string Folder, string Entry)>();
         var emptyFiles = new List<string>();
         var imageFolders = withImages ? new CoverLocator(source).Folders : [];
+        var isThere = new Dictionary<string, bool>(StringComparer.Ordinal);
         foreach (var folder in folders.Concat(imageFolders).Distinct(StringComparer.Ordinal))
         {
+            if (folder != source && !IsThere(folder, isThere))
+            {
+                continue;
+            }
+
             foreach (var file in FilesIn(folder, isRequired: folder == source))
             {
                 var isImage = withImages && CoverLocator.IsImage(file.Path);
@@ -83,25 +89,43 @@ public class LibraryScanner(ServerConfig config)
         return new LibraryScan(
             new LibraryFingerprint(exportPath, exportStamp, source, Digest(files), withImages ? Digest(images) : null, emptyFiles)
             {
-                Marks = new FileMarks(Marks(files), Marks(images))
+                Marks = new FileMarks(Marks(files), Marks(images)),
+                Books = books
             },
             null);
     }
 
-    private IReadOnlyList<string> FoldersFor(string exportPath, string exportStamp, string source)
+    /// <summary>
+    /// Whether <paramref name="folder"/> is there, asked of the disk only when the folder it is in is. Each book may be in any
+    /// of a few folders, and in a large library that makes thousands, most of them in one that does not exist.
+    /// </summary>
+    private static bool IsThere(string folder, Dictionary<string, bool> known)
+    {
+        if (!known.TryGetValue(folder, out var isThere))
+        {
+            var parent = Path.GetDirectoryName(folder);
+            isThere = (parent is null || IsThere(parent, known)) && Directory.Exists(folder);
+            known[folder] = isThere;
+        }
+
+        return isThere;
+    }
+
+    private (IReadOnlyList<string> Folders, string? Books) Read(string exportPath, string exportStamp, string source)
     {
         var subject = string.Join('\n', exportPath, exportStamp, source);
         lock (_lock)
         {
             if (_folders?.Subject == subject)
             {
-                return _folders.Value.Folders;
+                return (_folders.Value.Folders, _folders.Value.Books);
             }
         }
 
         // An export that cannot be made sense of only leaves the source folder itself to watch; the sort
         // that follows says what is wrong with it.
         IReadOnlyList<OpenAudible> books;
+        var isExport = true;
         try
         {
             books = LibraryReader.ParseAsync(exportPath, CancellationToken.None).GetAwaiter().GetResult().Books;
@@ -109,6 +133,7 @@ public class LibraryScanner(ServerConfig config)
         catch (InvalidDataException)
         {
             books = [];
+            isExport = false;
         }
 
         var folders = books
@@ -117,12 +142,33 @@ public class LibraryScanner(ServerConfig config)
             .Select(folder => Path.TrimEndingDirectorySeparator(folder))
             .Distinct(StringComparer.Ordinal)
             .ToList();
+        var digest = isExport ? DigestOf(books) : null;
         lock (_lock)
         {
-            _folders = (subject, folders);
+            _folders = (subject, folders, digest);
         }
 
-        return folders;
+        return (folders, digest);
+    }
+
+    /// <summary>
+    /// A digest of what a sort uses of the export's books, whatever their order. OpenAudible can write the same list again and again,
+    /// and what others think of a book, or whether it has been listened to, is no reason to sort.
+    /// </summary>
+    private static string DigestOf(IReadOnlyList<OpenAudible> books)
+    {
+        var entries = books.Select(book => string.Join(
+            '\u001f',
+            book.Key, book.ProductID, book.ASIN, book.Title, book.ShortTitle, book.Author, book.NarratedBy, book.SeriesName, book.SeriesSequence,
+            book.Publisher, book.ReleaseDate?.ToString("O", CultureInfo.InvariantCulture), book.Language, book.Genre, book.Description, book.Summary,
+            book.Filename, book.FilePaths, book.M4B, book.MP3, book.PDF, book.Image));
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var entry in entries.Order(StringComparer.Ordinal))
+        {
+            hash.AppendData(Encoding.UTF8.GetBytes(entry + '\u001e'));
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset())[..32];
     }
 
     private static List<(string Path, long Length, DateTime Modified)> FilesIn(string folder, bool isRequired)

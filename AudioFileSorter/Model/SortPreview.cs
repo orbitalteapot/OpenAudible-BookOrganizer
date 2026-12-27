@@ -37,4 +37,11 @@ public sealed record SortPreview(
     long BytesToCopy,
     IReadOnlyList<PreviewItem> Items,
     IReadOnlyList<SortProblem> Problems,
-    int ProblemCount);
+    int ProblemCount)
+{
+    /// <summary>
+    /// The room there is on the destination's disk, as its file system says, or null when it does not. A few say something that is not
+    /// true, so it is worth a warning and no more.
+    /// </summary>
+    public long? FreeBytes { get; init; }
+}
