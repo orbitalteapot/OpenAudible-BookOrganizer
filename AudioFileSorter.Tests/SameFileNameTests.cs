@@ -35,6 +35,8 @@ public class SameFileNameTests
     [InlineData(null, "/data/books/Dune.m4b", true)]
     [InlineData(null, "true", false)]
     [InlineData("true", "true", false)]
+    [InlineData("/data/books/Y/Dune.m4b", "true", false)]
+    [InlineData("/data/books/Y/Dune.m4b", "true", true)]
     [InlineData("/data/books/Y/Dune.m4b", "/data/books/X/Dune.m4b", false)]
     public async Task Whatever_the_export_says_the_copy_of_one_does_not_become_the_other(string? pathOfY, string pathOfX, bool isXNew)
     {
@@ -57,17 +59,42 @@ public class SameFileNameTests
     }
 
     [Fact]
-    public async Task A_new_download_of_a_book_listed_twice_takes_the_place_of_the_old()
+    public async Task A_book_does_not_get_another_that_was_put_where_it_was()
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("Y/Dune.m4b", "audio of Y");
+        workspace.WriteSourceFile("X/Dune.m4b", "audio of X");
+        var books = new[] { Dune("Y", "/data/books/Y/Dune.m4b", "1"), Dune("X", "/data/books/X/Dune.m4b", "2") };
+        await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books);
+
+        // The export is older than this.
+        File.Move(Path.Combine(workspace.Source, "X", "Dune.m4b"), Path.Combine(workspace.Source, "Y", "Dune.m4b"), overwrite: true);
+        var summary = await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books);
+
+        Assert.Equal(SortCounts.Empty with { NotFound = 2 }, summary.Counts);
+        Assert.Equal("audio of Y", File.ReadAllText(Path.Combine(workspace.Destination, "Y", "Dune", "Dune.m4b")));
+        Assert.Equal("audio of X", File.ReadAllText(Path.Combine(workspace.Destination, "X", "Dune", "Dune.m4b")));
+    }
+
+    [Theory]
+    [InlineData(null, "/data/books/Dune.m4b", null, "2", "Dune")]
+    [InlineData("/data/m4b/Dune.m4b", "/data/m4b/Dune.m4b", "/data/mp3/Dune.mp3", "2", "Dune")]
+    [InlineData("/data/m4b/Dune.m4b", "/data/m4b/Dune.m4b", "/data/mp3/Dune.mp3", "1", "Dune")]
+    [InlineData("true", "true", null, "2", "Dune, Unabridged")]
+    [InlineData(null, null, null, "2", "Dune, Unabridged")]
+    public async Task A_new_download_of_a_book_listed_twice_takes_the_place_of_the_old(string? path, string? otherPath, string? mp3, string otherAsin, string otherTitle)
     {
         using var workspace = new TempWorkspace();
         workspace.WriteSourceFile("Dune.m4b", "audio");
-        var books = new[] { Dune("X", null, "1"), Dune("X", "/data/books/Dune.m4b", "2") };
+        var books = new[] { Dune("X", path, "1"), Dune("X", otherPath, otherAsin, otherTitle) };
+        (books[0].MP3, books[1].MP3) = (mp3, mp3);
         await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books);
         workspace.WriteSourceFile("Dune.m4b", "newer audio");
-        Array.Reverse(books);
 
         Assert.Equal(SortCounts.Empty with { Updated = 1, UpToDate = 1 }, (await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books)).Counts);
-        Assert.Equal(["X/Dune/Dune.m4b"], workspace.DestinationFiles());
+        Array.Reverse(books);
+        Assert.Equal(0, (await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books)).Counts.New);
+        Assert.Single(workspace.DestinationFiles());
     }
 
     [Fact]

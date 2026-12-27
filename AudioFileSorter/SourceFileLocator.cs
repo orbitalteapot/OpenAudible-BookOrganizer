@@ -27,12 +27,12 @@ public static class SourceFileLocator
     /// file of another. "Y/Dune.m4b" is also looked for as "Dune.m4b", as the files may have been put together since the export, but when
     /// another book was at just that place, that is the other book's, and the first is not there.
     /// </summary>
-    /// <param name="isOnRecord">
-    /// Whether the library has a file on record as the audio of the book at an index, or null when it has no audio of that book on record. Two
-    /// books that each have their own are never taken for one, however little the export says.
-    /// </param>
-    public static string?[] FindAudioFiles(
-        IReadOnlyList<OpenAudible> books, string sourceRoot, int parallelism = 1, Func<int, string, bool?>? isOnRecord = null, CancellationToken cancellationToken = default)
+    public static string?[] FindAudioFiles(IReadOnlyList<OpenAudible> books, string sourceRoot, int parallelism = 1, CancellationToken cancellationToken = default) =>
+        FindAudioFiles(books, sourceRoot, inLibrary: null, parallelism, cancellationToken);
+
+    /// <param name="inLibrary">What the library has of these books, which tells more of them apart than the export does.</param>
+    internal static string?[] FindAudioFiles(
+        IReadOnlyList<OpenAudible> books, string sourceRoot, RecordedAudio? inLibrary, int parallelism = 1, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(books);
 
@@ -50,7 +50,6 @@ public static class SourceFileLocator
             var mistaken = Enumerable.Range(0, found.Length)
                 .Where(index => found[index] is not null)
                 .GroupBy(index => FullPath(found[index]!), PathComparer)
-                .Where(group => group.Skip(1).Any())
                 .SelectMany(group => NotIts(group.ToList(), group.Key).Select(index => (Index: index, File: group.Key)))
                 .ToList();
             if (mistaken.Count == 0)
@@ -69,36 +68,50 @@ public static class SourceFileLocator
             }
         }
 
-        IEnumerable<int> NotIts(List<int> rows, string file)
+        // Which of the books that found this file it is not of. What this cannot tell is left as the export has it: one book, listed more than once.
+        List<int> NotIts(List<int> rows, string file)
         {
+            // Whatever the export says, a book never gives its copy for one that the library has as another's.
+            var ofAnother = inLibrary is null ? [] : rows.Where(index => inLibrary.IsOfAnother(index, file)).ToList();
+            if (ofAnother.Count > 0 || rows.Count == 1)
+            {
+                return ofAnother;
+            }
+
             var places = rows.ToDictionary(index => index, index => RecordedPlaces(books[index]));
             var claims = rows.ToDictionary(index => index, index => Claim(books[index], places[index], file));
             var best = claims.Values.Max();
-            var its = rows.Where(index => claims[index] == best).ToList();
-            var itsPlaces = its.SelectMany(index => places[index]).Select(place => string.Join('/', place)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var others = rows.Where(index => !places[index].Any(place => itsPlaces.Contains(string.Join('/', place)))).ToList();
+            var mistaken = rows.Where(index => rows.Any(other => other != index && !AreSame(index, other) && IsRathers(index, other))).ToList();
 
-            // A row that places the book somewhere else is of another book. One that places it nowhere may be of the same, listed again, but
-            // not when it is by someone else.
-            var elsewhere = others
-                .Where(index => claims[index] != best && (places[index].Count > 0 || !its.Any(row => IsSameText(books[row].Author, books[index].Author))))
-                .ToHashSet();
-            if (isOnRecord is null)
+            // Once those with the best claim have lost it, the others are looked at again without them.
+            return mistaken.Any(index => claims[index] == best) ? mistaken.Where(index => claims[index] == best).ToList() : mistaken;
+
+            bool AreSame(int one, int other) =>
+                HaveSameId(books[one], books[other]) ||
+                (places[one].Count == 0 && places[other].Count == 0 && claims[one] == claims[other]) ||
+                places[one].Select(place => string.Join('/', place)).Intersect(places[other].Select(place => string.Join('/', place)), StringComparer.OrdinalIgnoreCase).Any();
+
+            // Whether the file is the other's, or at least may be, while the library has different audio of this one that would be replaced by it.
+            bool IsRathers(int index, int other)
             {
-                return elsewhere;
-            }
+                var hasOtherAudio = inLibrary?.IsOf(index, file) == false;
+                if (claims[index] == best)
+                {
+                    // Of two places that are as likely, or one of a file that is elsewhere now and a book that is only said to have one.
+                    return hasOtherAudio && (claims[other] == best || (claims[other] == JustThere && !HaveSameName(books[index], books[other])));
+                }
 
-            // The library may know better: a book with other audio there is another one. But not where the export has both at the same place, or
-            // only one of the same title and author is in the library: that is a new download of a book that is listed twice.
-            var known = rows.ToDictionary(index => index, index => isOnRecord(index, file));
-            var isTie = itsPlaces.Count > 1 || (itsPlaces.Count == 0 && its.Count > 1);
-            var isKnown = its.Any(index => known[index] == true);
-            return elsewhere
-                .Concat(others.Where(index => known[index] == false && rows.Any(row => row != index && (known[row] is not null || !HaveSameName(books[row], books[index])))))
-                .Concat(isTie && (isKnown || itsPlaces.Count > 1) ? its.Where(index => known[index] == false) : [])
-                .Distinct();
+                // Placed elsewhere, it is another book. Placed nowhere, it may be the same, listed again.
+                return claims[other] == best && (
+                    places[index].Count > 0 ||
+                    !IsSameText(books[index].Author, books[other].Author) ||
+                    (hasOtherAudio && (inLibrary!.IsOf(other, file) is not null || !HaveSameName(books[index], books[other]))));
+            }
         }
     }
+
+    private static bool HaveSameId(OpenAudible book, OpenAudible other) =>
+        new[] { (book.ASIN, other.ASIN), (book.Key, other.Key), (book.ProductID, other.ProductID) }.Any(ids => !string.IsNullOrWhiteSpace(ids.Item1) && IsSameText(ids.Item1, ids.Item2));
 
     private static bool HaveSameName(OpenAudible book, OpenAudible other) => IsSameText(book.Title, other.Title) && IsSameText(book.Author, other.Author);
 
@@ -107,8 +120,11 @@ public static class SourceFileLocator
     /// <summary>How much speaks for <paramref name="file"/> being the book's: where the export places that, or else whether it says that there is one.</summary>
     private static (int Same, int LeftOver) Claim(OpenAudible book, List<string[]> places, string file) =>
         places.Count > 0 ? places.Select(place => Agreement(place, file)).Max()
-        : new[] { book.M4B, book.MP3, book.FilePaths }.All(string.IsNullOrWhiteSpace) ? (-1, 0)
-        : (0, 0);
+        : new[] { book.M4B, book.MP3, book.FilePaths }.All(string.IsNullOrWhiteSpace) ? NotThere
+        : JustThere;
+
+    private static readonly (int Same, int LeftOver) JustThere = (0, 0);
+    private static readonly (int Same, int LeftOver) NotThere = (-1, 0);
 
     /// <summary>Where the export says the book's audio was, each as its folders and its name. Without the names alone, which say of no folder.</summary>
     private static List<string[]> RecordedPlaces(OpenAudible book) =>

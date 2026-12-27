@@ -290,21 +290,11 @@ public sealed class SortPlanner(SortOptions? options = null)
         public List<string> Warnings { get; } = [];
     }
 
-    /// <summary>Whether <paramref name="file"/> is the audio on record under an id of the row's own, or null when there is none on record.</summary>
-    private static bool? IsOnRecord(OpenAudible row, string file, LibraryManifest manifest)
-    {
-        var entries = BookIdsFor(row, null, string.Empty).Select(manifest.Get).OfType<ManifestEntry>().Where(entry => entry.Files.Any(SourceFileLocator.IsAudioFile)).ToList();
-        return entries.Count == 0 || FileComparison.Stamp(file) is not { } stamp ? null : entries.Any(entry => HoldsAudio(entry, stamp));
-    }
-
-    private static bool HoldsAudio(ManifestEntry entry, ContentStamp audio) =>
-        entry.Files.Where(SourceFileLocator.IsAudioFile).Any(name => entry.Stamps.TryGetValue(name, out var held) && held.LooksLike(audio));
-
     /// <summary>Works out every row's identity, files and wanted folder, and which rows repeat a book listed before.</summary>
     private List<Book> ResolveBooks(IReadOnlyList<OpenAudible> rows, string sourceRoot, LibraryManifest manifest, CancellationToken cancellationToken)
     {
         var books = new List<Book>(rows.Count);
-        var audioSources = SourceFileLocator.FindAudioFiles(rows, sourceRoot, isOnRecord: (index, file) => IsOnRecord(rows[index], file, manifest), cancellationToken: cancellationToken);
+        var audioSources = SourceFileLocator.FindAudioFiles(rows, sourceRoot, new RecordedAudio(rows.Select(row => BookIdsFor(row, null, sourceRoot)).ToList(), manifest), cancellationToken: cancellationToken);
         foreach (var (row, audioSource) in rows.Zip(audioSources))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -617,7 +607,7 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// cannot be read right now is still the book's, and it must not be copied a second time beside it.
     /// </summary>
     private static bool HoldsAudioOf(Book book, ManifestEntry entry) =>
-        book.AudioSource is not null && FileComparison.Stamp(book.AudioSource) is { } download && HoldsAudio(entry, download);
+        book.AudioSource is not null && FileComparison.Stamp(book.AudioSource) is { } download && RecordedAudio.Holds(entry, download);
 
     /// <summary>
     /// Keeps the record of a book whose file name <paramref name="book"/> has now apart from it (see <see cref="MayBeRecordedAs"/>).
