@@ -394,12 +394,14 @@ function sourceFolderAdvice() {
 }
 
 /** What the user may want to act on or be told about, whichever way the run ended. */
-function outcomeNotes(counts) {
+function outcomeNotes(counts, problems) {
+  const aboutLibrary = (problems ?? []).filter((problem) => problem.isAboutLibrary).map((problem) => problem.message);
   const moved = countOf(counts, 'moved');
   const notFound = countOf(counts, 'notFound');
   const failed = countOf(counts, 'failed');
 
   return [
+    ...aboutLibrary,
     // Every cause lands in the same count (see SortPlanner): another folder layout, a book whose details have
     // changed, and files an older version left loose or in a "Book N" folder two books shared. The note names
     // them all rather than blaming one the user may know nothing about.
@@ -409,7 +411,10 @@ function outcomeNotes(counts) {
       (noneFound(counts)
         ? `None of the books in the export were found in the source folder. ${sourceFolderAdvice()}`
         : `${pluralBooks(notFound)} in the export ${notFound === 1 ? 'has' : 'have'} no file in the source folder. These are usually books that have not been downloaded yet.`),
-    failed > 0 && `${pluralBooks(failed)} could not be copied. The problems list says why.`,
+    failed > 0 &&
+      (aboutLibrary.length > 0
+        ? 'The problems list names every book that could not be copied.'
+        : `${pluralBooks(failed)} could not be copied. The problems list says why.`),
   ].filter(Boolean);
 }
 
@@ -426,7 +431,7 @@ function outcomeNotes(counts) {
 export function summariseRun(run) {
   const counts = run?.counts;
   const processed = booksProcessed(counts);
-  const notes = outcomeNotes(counts);
+  const notes = outcomeNotes(counts, run?.problems);
   const soFar = processed > 0 ? [`Before it stopped: ${describeCounts(counts)}.`] : [];
 
   if (run?.isCanceled) {
@@ -443,11 +448,12 @@ export function summariseRun(run) {
   }
 
   const hasWarnings = run?.problemCount > countOf(counts, 'notFound');
-  const tone = countOf(counts, 'failed') > 0 || noneFound(counts) ? 'critical' : hasWarnings ? 'caution' : 'positive';
+  const hasFailures = countOf(counts, 'failed') > 0;
+  const tone = hasFailures || noneFound(counts) ? 'critical' : hasWarnings ? 'caution' : 'positive';
   const headline = noneFound(counts)
     ? `Sort complete, but no book was found in the source folder (${pluralBooks(processed)} in the export).`
     : processed > 0
-      ? `Sort complete: ${describeCounts(counts)}.`
+      ? `${hasFailures ? 'Sort finished with problems' : 'Sort complete'}: ${describeCounts(counts)}.`
       : 'Sort complete: the export lists no books.';
 
   return { headline, details: notes, tone };
@@ -484,6 +490,13 @@ export function summarisePreview(preview) {
   );
   if (preview.bytesToCopy > 0) parts.push(`${formatBytes(preview.bytesToCopy)} to copy`);
   return { headline: parts.join(' · '), details, changes };
+}
+
+/** Why a sort may run out of room, going by a finished preview, or null when there is enough or that is not known. */
+export function describeRoom(preview) {
+  const { bytesToCopy = 0, freeBytes = null } = preview ?? {};
+  if (freeBytes === null || bytesToCopy <= freeBytes) return null;
+  return `There may not be enough room: ${formatBytes(bytesToCopy)} to copy, ${formatBytes(freeBytes)} free on the disk with your library.`;
 }
 
 /** The version without the commit a build adds to it: "4.0.0+3f2a1c" is of no use to anyone reading it. */

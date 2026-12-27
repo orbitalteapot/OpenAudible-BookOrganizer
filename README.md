@@ -102,7 +102,8 @@ folder `art` beside OpenAudible's `books`, take its entry out, or the container 
 Signing certificates cost money every year, so your system will warn you about files you download from here:
 
 - **Windows** may show "Windows protected your PC". Choose **More info**, then **Run anyway**. If it then asks for
-  permission, it calls the publisher unknown.
+  permission, it calls the publisher unknown. On some Windows 11 computers, Smart App Control blocks the file
+  altogether. The install guide says what you can do then.
 - **macOS** refuses to open the app the first time. After that, open **System Settings > Privacy & Security** and choose
   **Open Anyway**. The [install guide](docs/install.md#warnings-you-will-see) says what to do when that is not offered.
 
@@ -172,7 +173,7 @@ Choose on the **Automation** page when books are sorted:
 | Choice | A sort starts |
 | --- | --- |
 | **Only when I press Start** | Never by itself. |
-| **When new books arrive** | When there is a new export, or a new or changed book in the source folder, and nothing has changed for two minutes since. |
+| **When new books arrive** | When the export has other books or names than before, or there is a new or changed book in the source folder, and nothing has changed for two minutes since. |
 | **On a schedule** | Every few hours, or every day or week at the time you set. |
 
 A sort starts only when its condition is met. Choosing or changing any of these never starts one; for that there
@@ -223,6 +224,14 @@ settings, your history and your books stay as they are.
   install it over the old one.
 - **Server:** run the install command again, or install the newer package over the old one.
 - **Docker:** run `docker compose pull && docker compose up -d` in the folder with your `docker-compose.yml`.
+
+**From version 3,** your settings and your library carry over too, but the steps are different:
+
+- **Desktop app:** download the new version and install it over the old one. On Windows, do not uninstall version 3 first:
+  its uninstaller deletes your settings. On Linux, quit version 3 first.
+- **Docker:** the old `docker-compose.yml` builds the image itself, so `pull` does nothing. Replace its `build:` lines
+  as the [Docker guide](docs/docker.md#upgrade-from-3x) shows.
+- **After that,** press **Preview** before the first sort. It may move [a few books](docs/how-it-works.md#libraries-sorted-by-version-3).
 
 ## Guides
 

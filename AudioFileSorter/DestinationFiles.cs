@@ -55,6 +55,41 @@ internal abstract class DestinationFiles
     /// <returns>What was written, or null when there is a file by now that may not be replaced: it is left alone.</returns>
     public abstract Task<ContentStamp?> CopyAsync(string source, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken);
 
+    /// <summary>Whether the sort has found the disk full.</summary>
+    public DiskSpace? Space { get; set; }
+
+    /// <summary>Renames a file that is about to be replaced to <paramref name="aside"/>, which is free.</summary>
+    public abstract void KeepAside(string file, string aside);
+
+    /// <summary>Undoes <see cref="KeepAside"/>, if it can be: where it stays otherwise, it is as safe.</summary>
+    public virtual void PutBack(string aside, string file)
+    {
+        try
+        {
+            File.Move(aside, file, overwrite: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // What went wrong with the new file is what is told of.
+        }
+    }
+
+    /// <summary>What <paramref name="file"/> is to be called when it is kept beside the one that replaces it. No player takes it for audio.</summary>
+    public string NameToKeepAside(string file) => Enumerable.Range(1, int.MaxValue)
+        .Select(attempt => $"{file}{(attempt == 1 ? "" : $" ({attempt})")}.previous")
+        .First(name => !Exists(name) && !Path.Exists(name));
+
+    /// <summary>
+    /// A link in the source folder is not followed: it may lead into the library, to a file the sort then moves or replaces.
+    /// </summary>
+    protected static void RefuseLink(string source)
+    {
+        if (SourceFileLocator.IsLink(source))
+        {
+            throw new IOException($"{source} is a symbolic link, and only the file itself is copied. Put that in the source folder instead.");
+        }
+    }
+
     /// <summary>Writes <paramref name="content"/> into place. Otherwise as <see cref="CopyAsync"/>.</summary>
     public abstract Task<ContentStamp?> WriteAsync(byte[] content, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken);
 
@@ -159,6 +194,8 @@ internal class LiveFiles(LibraryManifest manifest) : DestinationFiles
         return true;
     }
 
+    public override void KeepAside(string file, string aside) => File.Move(file, aside, overwrite: false);
+
     private static async Task RenameOrMoveAcrossAsync(string from, string to, CancellationToken cancellationToken)
     {
         if (!TryRename(from, to))
@@ -217,6 +254,8 @@ internal class LiveFiles(LibraryManifest manifest) : DestinationFiles
     /// </summary>
     public override async Task<ContentStamp?> CopyAsync(string source, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken)
     {
+        RefuseLink(source);
+        Space?.ThrowIfTooSmallFor(source, destination);
         const string changed = "The file in the source folder changed while it was being copied, as it does while OpenAudible " +
                                "is still writing it. It is copied again on the next sort.";
 
@@ -442,6 +481,8 @@ internal sealed class PreviewFiles(MovedAwayFiles movedAway) : DestinationFiles
         cancellationToken.ThrowIfCancellationRequested();
         RefuseFolder(destination);
 
+        RefuseLink(source);
+
         // Opened, so a file that cannot be read shows up now and not when the sort gets to it.
         using var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 1);
         _arrived[destination] = source;
@@ -454,6 +495,10 @@ internal sealed class PreviewFiles(MovedAwayFiles movedAway) : DestinationFiles
         RefuseFolder(destination);
         _arrived[destination] = destination;
         return Written(content.Length);
+    }
+
+    public override void KeepAside(string file, string aside)
+    {
     }
 
     /// <summary>Nothing is kept of a preview, so what the file would hold is not worked out.</summary>

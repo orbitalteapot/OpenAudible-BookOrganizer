@@ -81,6 +81,12 @@ internal sealed class FileOwnership(LibraryManifest manifest, SourceFiles source
     }
 
     /// <summary>
+    /// Whether an untouched file (see <see cref="IsUntouchedAsync"/>) is only taken for one, as nothing on record says what all of it held: the
+    /// person may have changed it where the samples do not look, before it went on record. It is replaced, but not for good.
+    /// </summary>
+    public static bool IsOnlyPresumed(string path, ContentStamp own) => own.Hash is null && !FileComparison.IsSampledWhole(path, own.Size);
+
+    /// <summary>
     /// Whether the file at <paramref name="path"/>, which looks like <paramref name="seen"/>, is the book's
     /// <paramref name="download"/> to the quick check and yet holds something else. Only when both could be read whole: a full
     /// comparison also comes out as different when one of them could not be.

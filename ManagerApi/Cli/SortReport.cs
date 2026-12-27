@@ -57,6 +57,7 @@ internal sealed record SortReport
         {
             run["isNewLibrary"] = Request?.IsNewLibrary;
             run["bytesToCopy"] = Preview?.BytesToCopy;
+            run["freeBytes"] = Preview?.FreeBytes;
             run["items"] = Preview?.Items ?? [];
         }
 

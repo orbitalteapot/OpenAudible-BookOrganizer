@@ -217,7 +217,7 @@ the result of a `sort`, spread out here to make it readable:
 
 | Field | What it holds |
 | --- | --- |
-| `problems` | At most 500, failed books first. `problemCount` is the full number. `kind` is `notFound`, `failed` or `warning`. |
+| `problems` | At most 500. One about the whole library, such as a full disk, comes first and has `isAboutLibrary`; then failed books. `problemCount` is the full number. `kind` is `notFound`, `failed` or `warning`. |
 | `error` | Why the whole sort failed, in words, or `null`. |
 | `errorCode`, `errorField` | The same for a script, such as `notFound` and `csvPath`. |
 
@@ -227,6 +227,7 @@ the result of a `sort`, spread out here to make it readable:
 | --- | --- |
 | `isNewLibrary` | `true` when no sort has used the destination yet |
 | `bytesToCopy` | How much a sort would copy |
+| `freeBytes` | How much room there is on the disk with the library, or `null` when the system does not say |
 | `items` | Every book, with `title`, `action`, `from`, `to`, `bytes` and `message`. `action` is `new`, `updated`, `moved`, `upToDate`, `notFound` or `failed`. |
 
 You also get the document when a sort fails or is canceled. Only a wrong command (exit code 2) prints none.

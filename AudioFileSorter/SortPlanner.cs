@@ -206,6 +206,9 @@ public sealed class SortPlanner(SortOptions? options = null)
         /// <summary>Every name a layout may give the book: its folder and files may still have another one's (see <see cref="NameByFullTitles"/>).</summary>
         public List<string> Stems { get; } = [naming.FileStem];
 
+        /// <summary>What earlier versions named the book by, where the export has "&amp;amp;" for "&amp;" (see <see cref="OpenAudible.AsWritten"/>).</summary>
+        public BookSortPlan? NamingAsWritten { get; set; }
+
         public string? Id { get; set; }
 
         /// <summary>
@@ -291,24 +294,31 @@ public sealed class SortPlanner(SortOptions? options = null)
     private List<Book> ResolveBooks(IReadOnlyList<OpenAudible> rows, string sourceRoot, LibraryManifest manifest, CancellationToken cancellationToken)
     {
         var books = new List<Book>(rows.Count);
-        foreach (var row in rows)
+        var audioSources = SourceFileLocator.FindAudioFiles(rows, sourceRoot, new RecordedAudio(rows.Select(row => BookIdsFor(row, null, sourceRoot)).ToList(), manifest), cancellationToken: cancellationToken);
+        foreach (var (row, audioSource) in rows.Zip(audioSources))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var naming = BookNaming.BuildPlan(row);
-            var audioSource = SourceFileLocator.FindAudioFile(row, sourceRoot);
-            var ids = BookIdsFor(row, audioSource);
-            books.Add(new Book(row, naming, BuildTitle(row, naming)) { Id = ids.FirstOrDefault(), Ids = ids, AudioSource = audioSource });
+            var ids = BookIdsFor(row, audioSource, sourceRoot);
+            var book = new Book(row, naming, BuildTitle(row, naming)) { Id = ids.FirstOrDefault(), Ids = ids, AudioSource = audioSource };
+            if (row.AsWritten is { } written)
+            {
+                book.NamingAsWritten = BookNaming.BuildPlan(written);
+                book.Stems.Add(book.NamingAsWritten.FileStem);
+            }
+
+            books.Add(book);
         }
 
-        MarkRepeats(books);
+        MarkRepeats(books, manifest);
         NameByFullTitles(books.Where(book => !book.IsRepeat).ToList());
         Sources = new SourceFiles(sourceRoot, books.Select(book => book.AudioSource).OfType<string>());
         var covers = new CoverLocator(sourceRoot);
         foreach (var book in books.Where(book => !book.IsRepeat && book.AudioSource is not null))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            book.PdfSource = SourceFileLocator.FindPdfFile(book.Row, sourceRoot);
+            book.PdfSource = SourceFileLocator.FindPdfFile(book.Row, sourceRoot, book.AudioSource);
             book.CoverSource = _options.CopyCovers ? covers.Find(book.Row, book.AudioSource) : null;
             PutUpdatedFilesBackOnRecord(book, manifest);
             book.Lost.AddRange(book.Ids.Distinct().SelectMany(id => manifest.LostFiles(id)));
@@ -326,9 +336,9 @@ public sealed class SortPlanner(SortOptions? options = null)
             var recordedId = book.Ids.FirstOrDefault(id => manifest.Get(id) is { } entry && !recordsTaken.Contains(id) && MayBeRecordedAs(book, id, entry));
             if (recordedId is not null)
             {
-                // Under its own id from now on, no longer the file name it was known by before it had one: that finds it only until its
+                // Under its own id from now on, no longer the file name it was known by before it had one, or without its folder: that finds it only until its
                 // next download. Not while more is on record under the name, as of a folder it left something in.
-                if (recordedId.StartsWith(FileIdPrefix, StringComparison.Ordinal) && !book.Ids[0].StartsWith(FileIdPrefix, StringComparison.Ordinal) &&
+                if (recordedId.StartsWith(FileIdPrefix, StringComparison.Ordinal) && recordedId != book.Ids[0] &&
                     manifest.Get(book.Ids[0]) is null && !manifest.LeftBehindBy(recordedId).Any())
                 {
                     manifest.Rename(recordedId, book.Ids[0]);
@@ -559,6 +569,11 @@ public sealed class SortPlanner(SortOptions? options = null)
                     book.Stems.Add(fullTitle!);
                 }
 
+                if (PathSanitizer.SanitizeSegment(book.Row.AsWritten?.Title) is { } asWritten && !book.Stems.Contains(asWritten))
+                {
+                    book.Stems.Add(asWritten);
+                }
+
                 if (layout == _options.Layout)
                 {
                     book.Naming = book.Naming with { FileStem = fullTitle! };
@@ -575,11 +590,16 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// does for a book whose ASIN was filled in or whose title was corrected since. Otherwise the book is a new
     /// one, and the folder, maybe the other book's only copy, stays that book's.
     /// </summary>
-    private static bool MayBeRecordedAs(Book book, string id, ManifestEntry entry)
+    private bool MayBeRecordedAs(Book book, string id, ManifestEntry entry)
     {
         return !id.StartsWith(FileIdPrefix, StringComparison.Ordinal) ||
-               (id == book.Ids[0] && NameKey(entry.Title) == NameKey(book.Title)) ||
+               (NameKey(entry.Title) == NameKey(book.Title) && (id == book.Ids[0] || IsAsVersion400KnewIt())) ||
                HoldsAudioOf(book, entry);
+
+        // By the file name without its folder, which another book may have too: so then the author has to be the same as well.
+        bool IsAsVersion400KnewIt() =>
+            book.Ids[0].StartsWith(FileIdPrefix, StringComparison.Ordinal) &&
+            NameKey(Path.GetRelativePath(_root, entry.Folder).Split(Path.DirectorySeparatorChar)[0]) == NameKey(book.Naming.Author);
     }
 
     /// <summary>
@@ -587,8 +607,7 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// cannot be read right now is still the book's, and it must not be copied a second time beside it.
     /// </summary>
     private static bool HoldsAudioOf(Book book, ManifestEntry entry) =>
-        book.AudioSource is not null && FileComparison.Stamp(book.AudioSource) is { } download &&
-        entry.Files.Where(SourceFileLocator.IsAudioFile).Any(name => entry.Stamps.TryGetValue(name, out var held) && held.LooksLike(download));
+        book.AudioSource is not null && FileComparison.Stamp(book.AudioSource) is { } download && RecordedAudio.Holds(entry, download);
 
     /// <summary>
     /// Keeps the record of a book whose file name <paramref name="book"/> has now apart from it (see <see cref="MayBeRecordedAs"/>).
@@ -678,14 +697,26 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// Of the rows listing one book, the first with its audio in the source is the book, and one
     /// without only when no row has it, so a book is never reported both sorted and missing. Only a
     /// row with neither an id nor a file is a book of its own whatever else is listed.
+    ///
+    /// Listed with a file each, the one of which the library has a copy is the book, or each new order of the export would replace the one
+    /// by the other. An export that gives two books one ASIN looks the same but for the titles, so then the person is told.
     /// </summary>
-    private static void MarkRepeats(List<Book> books)
+    private static void MarkRepeats(List<Book> books, LibraryManifest manifest)
     {
         var byId = new Dictionary<string, Book>(StringComparer.Ordinal);
         var bySource = new Dictionary<string, Book>(PathComparer);
 
         // The rows with the file first, so a row without it repeats one with it wherever it is listed.
-        var withFile = books.Where(book => book.AudioSource is not null);
+        var withFile = books.Where(book => book.AudioSource is not null).ToList();
+        var listedTwice = withFile
+            .GroupBy(book => book.Id!, StringComparer.Ordinal)
+            .Where(rows => rows.Select(book => book.AudioSource!).Distinct(PathComparer).Count() > 1)
+            .SelectMany(rows => rows)
+            .ToHashSet();
+        withFile = withFile
+            .OrderByDescending(book => listedTwice.Contains(book) && manifest.Get(book.Id!) is { } entry && HoldsAudioOf(book, entry))
+            .ThenByDescending(book => listedTwice.Contains(book) && manifest.Get(book.Id!) is { } entry && NameKey(entry.Title) == NameKey(book.Title))
+            .ToList();
         foreach (var book in withFile.Concat(books.Where(book => book.AudioSource is null && book.Id is not null)))
         {
             var first = (book.AudioSource is null ? null : bySource.GetValueOrDefault(book.AudioSource)) ?? byId.GetValueOrDefault(book.Id!) ?? book;
@@ -698,6 +729,13 @@ public sealed class SortPlanner(SortOptions? options = null)
             if (first != book)
             {
                 book.RepeatOf = first;
+                if (book.AudioSource is { } file && first.AudioSource is { } sorted && !PathComparer.Equals(file, sorted) && NameKey(book.Title) != NameKey(first.Title))
+                {
+                    first.Warnings.Add(
+                        $"The export lists \"{book.Title}\" under the same ASIN or key, so the two are taken for one book, and {Path.GetFileName(file)} is not " +
+                        "copied. If they are two books, correct that in OpenAudible and export again.");
+                }
+
                 first.Ids.AddRange(book.Ids);
             }
         }
@@ -706,9 +744,10 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// <summary>
     /// Every id of a row, the one it is known by (see <see cref="PlannedCopy.BookId"/>) first. The file
     /// name keeps its case: on a case-sensitive disk "It.m4b" and "IT.m4b" are two books, and an export
-    /// spells a file the same on every platform.
+    /// spells a file the same on every platform. In a subfolder of the source, the folder is part of it, as each may have an "audio.m4b".
+    /// Version 4.0.0 only had the name.
     /// </summary>
-    private static List<string> BookIdsFor(OpenAudible row, string? audioSource)
+    private static List<string> BookIdsFor(OpenAudible row, string? audioSource, string sourceRoot)
     {
         var ids = new[] { row.ASIN, row.Key, row.ProductID }
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -716,6 +755,12 @@ public sealed class SortPlanner(SortOptions? options = null)
             .ToList();
         if (audioSource is not null)
         {
+            var place = Path.GetRelativePath(sourceRoot, audioSource).Replace('\\', '/');
+            if (place.Contains('/') && !place.StartsWith("../", StringComparison.Ordinal) && !Path.IsPathRooted(place))
+            {
+                ids.Add(FileIdPrefix + place);
+            }
+
             ids.Add(FileIdPrefix + Path.GetFileName(audioSource));
         }
 
@@ -1467,6 +1512,11 @@ public sealed class SortPlanner(SortOptions? options = null)
     {
         var naming = book.Naming;
         var earlierAuthorFolders = EarlierAuthorFolders(naming.Author).ToList();
+        if (book.NamingAsWritten is { } written && written.Author != naming.Author)
+        {
+            earlierAuthorFolders.AddRange(FoldersNamed(_root, name => WasNamedAfter(name, written.Author)));
+        }
+
         var authorFolders = earlierAuthorFolders.Prepend(book.AuthorFolder).Distinct(PathComparer).ToList();
         var folders = authorFolders.SelectMany(author => FoldersNamed(author, name => WasNamedLike(book, name)));
         if (naming.SeriesName is not { } series)
@@ -1479,6 +1529,7 @@ public sealed class SortPlanner(SortOptions? options = null)
         var seriesFolders = authorFolders
             .SelectMany(author => FoldersNamed(author, name =>
                 WasNamedAfter(name, series) ||
+                (book.NamingAsWritten?.SeriesName is { } seriesAsWritten && WasNamedAfter(name, seriesAsWritten)) ||
                 (seriesKey.Length > 0 && PathSanitizer.EarlierKey(PathSanitizer.NormalizeSeriesKey(WithoutSuffix(name) ?? name)) == seriesKey)))
             .ToList();
         var numbers = new[] { naming.SeriesSequence, BookNaming.EarlierSeriesSequence(book.Row.SeriesSequence) }.OfType<string>().Distinct().ToList();

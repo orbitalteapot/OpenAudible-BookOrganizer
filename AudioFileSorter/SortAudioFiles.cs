@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -116,7 +117,8 @@ public class FileSorter
     /// Finds out what <see cref="SortAudioFiles"/> would do with the same arguments, without writing anything
     /// to the destination: no file, no folder, no record, no lock. The books are planned and compared
     /// by the same code, in full when <see cref="SortOptions.ComparisonMode"/> says so, which takes as long as
-    /// a sort's checks do. What only shows on writing is not foreseen: a full disk, a folder that cannot be written.
+    /// a sort's checks do. What only shows on writing is not foreseen, such as a folder that cannot be written. Whether
+    /// there is room for it all is for the caller to say (see <see cref="SortPreview.FreeBytes"/>).
     ///
     /// A destination that does not exist is previewed as an empty one: whether to create it is asked when sorting.
     /// </summary>
@@ -158,7 +160,10 @@ public class FileSorter
         var items = run.Results.Select(result => ToPreviewItem(result, destinationRoot)).ToList();
         var summary = run.Tally.ToSummary();
         return new SortPreview(
-            summary.TotalBooks, summary.Counts, items.Sum(item => item.Bytes), items, summary.Problems, summary.ProblemCount);
+            summary.TotalBooks, summary.Counts, items.Sum(item => item.Bytes), items, summary.Problems, summary.ProblemCount)
+        {
+            FreeBytes = run.Space.FreeBytes()
+        };
     }
 
     private static PreviewItem ToPreviewItem(BookResult result, string destinationRoot)
@@ -209,6 +214,9 @@ public class FileSorter
 
         private HashSet<string>? _provenKeys;
 
+        /// <summary>Whether there is room for what is copied.</summary>
+        public DiskSpace Space { get; } = new(DestinationRoot);
+
         /// <summary>What came of each book, in the export's order. Complete once the run is.</summary>
         public BookResult[] Results { get; } = new BookResult[Books.Count];
     }
@@ -227,7 +235,7 @@ public class FileSorter
         var (tally, options) = (run.Tally, run.Options);
         if (run.Manifest.Problem is not null)
         {
-            tally.AddProblem(new SortProblem(SortProblemKind.Warning, DestinationProblemSubject, run.Manifest.Problem));
+            tally.AddProblem(new SortProblem(SortProblemKind.Warning, DestinationProblemSubject, run.Manifest.Problem) { IsAboutLibrary = true });
         }
 
         var planner = new SortPlanner(options);
@@ -260,6 +268,7 @@ public class FileSorter
                 // cancelled once its files are in its new folder is in that folder, and the record
                 // has to say so, or a later book of its title may be given it.
                 var attempt = new Attempt(book.Item, newFiles());
+                attempt.Files.Space = run.Space;
                 if (book.Item.HasWork)
                 {
                     run.Attempts.Add(attempt);
@@ -270,6 +279,15 @@ public class FileSorter
                 tally.Finish(book.Item.Title, outcome, problem);
                 onSorted?.Invoke(attempt);
             });
+        }
+
+        if (run.Space.BooksRefused is > 0 and var refused)
+        {
+            tally.AddProblem(new SortProblem(
+                SortProblemKind.Warning,
+                DestinationProblemSubject,
+                $"The disk with your library is full, so {(refused == 1 ? "1 book was" : $"{refused.ToString("N0", CultureInfo.InvariantCulture)} books were")} " +
+                "not copied. Make room on it, or choose another destination, and sort again.") { IsAboutLibrary = true });
         }
 
         // After every book's outcome: the problems list keeps only a few hundred, and what is wrong with a
@@ -366,7 +384,7 @@ public class FileSorter
                 SortProblemKind.Warning,
                 DestinationProblemSubject,
                 $"Could not save its record of which book is in which folder (the {LibraryManifest.FileName} file): {ex.Message} " +
-                "The next sort finds the books in their folders again."));
+                "The next sort finds the books in their folders again.") { IsAboutLibrary = true });
         }
     }
 
@@ -530,6 +548,9 @@ public class FileSorter
 
         /// <summary>What to say of the book's audio in a format it was downloaded in before, once the new one is beside it. Null when there is none.</summary>
         public string? OlderFormat { get; set; }
+
+        /// <summary>What the book's files were renamed to that a new download replaced, but that a person may have changed (see <see cref="FileOwnership.IsOnlyPresumed"/>).</summary>
+        public List<string> KeptAside { get; } = [];
     }
 
     /// <summary>
@@ -720,7 +741,8 @@ public class FileSorter
         }
         catch (Exception ex)
         {
-            var messages = new[] { $"Could not copy the file: {ex.Message}", attempt.OlderFormat }.OfType<string>();
+            var isFull = run.Space.Refuses(ex);
+            var messages = new[] { isFull ? "There is not enough room for it on the disk with your library." : $"Could not copy the file: {ex.Message}", KeptAsideMessage(attempt.KeptAside), attempt.OlderFormat }.OfType<string>();
             return (PreviewAction.Failed, new SortProblem(SortProblemKind.Failed, item.Title, string.Join(" ", messages)));
         }
     }
@@ -915,6 +937,11 @@ public class FileSorter
             messages.Add(LeftAloneMessage(leftAlone));
         }
 
+        if (KeptAsideMessage(attempt.KeptAside) is { } keptAside)
+        {
+            messages.Add(keptAside);
+        }
+
         if (attempt.OlderFormat is not null)
         {
             messages.Add(attempt.OlderFormat);
@@ -985,11 +1012,57 @@ public class FileSorter
             }
             else if (FileComparison.Stamp(current) is { } seen &&
                      await FileOwnership.IsUntouchedAsync(current, seen, own, StampOf(wanted.Source), cancellationToken) == true &&
-                     await wanted.WriteAsync(file, () => FileComparison.Stamp(file) == seen) is { } written)
+                     await ReplaceAsync(file, seen, own, mayReplace => wanted.WriteAsync(file, mayReplace)) is { } written)
             {
                 settled[file] = (written, FileOutcome.Replaced);
                 attempt.Renewed[file] = written;
             }
+        }
+
+        // Asked again when the copy is made: by then the file may have been changed or replaced.
+        async Task<ContentStamp?> ReplaceAsync(string file, ContentStamp seen, ContentStamp own, Func<Func<bool>, Task<ContentStamp?>> write)
+        {
+            var aside = FileOwnership.IsOnlyPresumed(file, own) ? files.NameToKeepAside(file) : null;
+            // Null when it was not asked: a preview only says what would be done.
+            bool? isAside = null;
+            ContentStamp? written = null;
+            try
+            {
+                written = await write(() =>
+                {
+                    isAside = false;
+                    if (FileComparison.Stamp(file) != seen)
+                    {
+                        return false;
+                    }
+
+                    if (aside is not null)
+                    {
+                        files.KeepAside(file, aside);
+                        isAside = true;
+                    }
+
+                    return true;
+                });
+            }
+            finally
+            {
+                if (isAside == true && written is null)
+                {
+                    // The new one could not take its place after all. Without its own name back, the book would seem to be gone.
+                    files.PutBack(aside!, file);
+                }
+            }
+
+            if (written is not null && aside is not null && isAside != false)
+            {
+                attempt.KeptAside.Add(Path.GetRelativePath(run.DestinationRoot, aside));
+
+                // No later sort tells of it. So a canceled one still does the rest of the book, and says so.
+                cancellationToken = CancellationToken.None;
+            }
+
+            return written;
         }
 
         async Task<FileOutcome> PutAsync(string? destination)
@@ -1044,8 +1117,7 @@ public class FileSorter
                 : null;
             if (isUntouched == true)
             {
-                // Asked again when the copy is made: by then the file may have been changed or replaced.
-                return Written(await write(() => FileComparison.Stamp(destination) == seen), FileOutcome.Replaced, ChangedMessage(destination));
+                return Written(await ReplaceAsync(destination, seen, own!.Value, write), FileOutcome.Replaced, ChangedMessage(destination));
             }
 
             // Without a hash, and written when the record says: nothing speaks for a change, but nothing rules one out either.
@@ -1118,6 +1190,11 @@ public class FileSorter
         $"The book's older copy in another format, {string.Join(", ", older.Select(file => $"\"{file}\""))}, stays beside the new " +
         $"\"{current}\", as a sort never deletes a book. Delete it if you do not want both.";
 
+    private static string? KeptAsideMessage(List<string> files) => files.Count == 0
+        ? null
+        : $"Replaced by the new download, and kept as {string.Join(", ", files.Select(file => $"\"{file}\""))}: what an earlier version put on " +
+        "record of it is too little to tell whether you had changed it. If you had not, delete it.";
+
     private static string LeftAloneMessage(IEnumerable<string> files) =>
         $"Left {string.Join(", ", files)} where it was: it is not on record as this book's and differs from the download. " +
         "If it is an old copy, delete it.";
@@ -1146,7 +1223,9 @@ public class FileSorter
             return await FileComparison.HashIfIdenticalAsync(sourceFile, destinationFile, cancellationToken) is { } hash ? stamp with { Hash = hash } : null;
         }
 
-        return FileComparison.AreSameQuick(sourceFile, destinationFile) ? stamp : null;
+        // As FileComparison.AreSameQuick, without reading the copy a second time: on a network share every read is waited for.
+        return new FileInfo(sourceFile) is { Exists: true } source && source.Length == stamp.Size &&
+               FileComparison.Stamp(sourceFile, storedAs: destinationFile) is { } wanted && wanted.LooksLike(stamp) ? stamp : null;
     }
 
     /// <summary>As <see cref="IfUpToDateAsync"/>, for a file that is to hold <paramref name="content"/>.</summary>
@@ -1218,16 +1297,19 @@ public class FileSorter
             {
                 _problems = _problems.Add(problem);
             }
-            else if (_problems.Count > 0 && _problems.Max(kept => kept.Kind) is var least && least > problem.Kind)
+            else if (_problems.Count > 0 && _problems.Max(Rank) is var least && least > Rank(problem))
             {
                 // Hundreds of books never downloaded are usual, and done first. They must not crowd out why a book failed.
-                _problems = _problems.RemoveAt(_problems.FindLastIndex(kept => kept.Kind == least)).Add(problem);
+                _problems = _problems.RemoveAt(_problems.FindLastIndex(kept => Rank(kept) == least)).Add(problem);
             }
 
             _recentProblems = _recentProblems.Count < SortProgressInfo.RecentProblemLimit
                 ? _recentProblems.Add(problem)
                 : _recentProblems.RemoveAt(0).Add(problem);
         }
+
+        /// <summary>What is wrong with the whole library comes before what is wrong with one of hundreds of books.</summary>
+        private static int Rank(SortProblem problem) => problem.IsAboutLibrary ? -1 : (int)problem.Kind;
 
         private SortProgressInfo Snapshot(string? currentTitle)
         {

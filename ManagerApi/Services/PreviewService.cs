@@ -29,6 +29,9 @@ public sealed record PreviewStatus
     public SortCounts Counts { get; init; } = SortCounts.Empty;
     public long BytesToCopy { get; init; }
 
+    /// <summary>The room on the destination's disk, or null when that is not known (see <see cref="SortPreview.FreeBytes"/>).</summary>
+    public long? FreeBytes { get; init; }
+
     /// <summary>One item per book, once the preview is finished.</summary>
     public IReadOnlyList<PreviewItem> Items { get; init; } = [];
 
@@ -192,6 +195,7 @@ public sealed class PreviewService(
                 Percentage = 100,
                 Counts = result.Counts,
                 BytesToCopy = result.BytesToCopy,
+                FreeBytes = result.FreeBytes,
                 Items = result.Items,
                 Problems = result.Problems,
                 ProblemCount = result.ProblemCount

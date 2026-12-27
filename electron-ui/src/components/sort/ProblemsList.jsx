@@ -2,27 +2,55 @@ import Disclosure from '../ui/Disclosure';
 
 // The worst first: a failure needs acting on, a missing file usually just means not downloaded yet.
 const GROUPS = [
+  { kind: 'library', label: 'Your library' },
   { kind: 'failed', label: 'Could not be copied' },
   { kind: 'notFound', label: 'No file in the source folder' },
   { kind: 'warning', label: 'Warnings' },
 ];
 
+/** From this many books on, what is wrong with all of them is said once. */
+const SHARED_FROM = 4;
+
+const kindOf = (problem) => (problem.isAboutLibrary ? 'library' : problem.kind);
+
+/** `[message, problems]` for each thing that went wrong, in the order each was first seen. */
+function byMessage(problems) {
+  const groups = new Map();
+  for (const problem of problems) groups.set(problem.message, [...(groups.get(problem.message) ?? []), problem]);
+  return [...groups];
+}
+
 /** The books something went wrong with, by what went wrong. */
 export function ProblemGroups({ problems }) {
   return GROUPS.map(({ kind, label }) => {
-    const items = problems.filter((problem) => problem.kind === kind);
+    const items = problems.filter((problem) => kindOf(problem) === kind);
     if (items.length === 0) return null;
 
     return (
       <section key={kind}>
         <h3 className="mb-2 text-xs font-medium text-fg-muted">{label}</h3>
         <ul className="space-y-2 border-l border-line pl-3">
-          {items.map((problem, index) => (
-            <li key={index} className="text-sm">
-              <span className="block break-words text-fg">{problem.book}</span>
-              <span className="block break-words text-xs text-fg-subtle">{problem.message}</span>
-            </li>
-          ))}
+          {byMessage(items).map(([message, books]) =>
+            books.length < SHARED_FROM ? (
+              books.map((problem, index) => (
+                <li key={`${index} ${message}`} className="text-sm">
+                  {kind !== 'library' && <span className="block break-words text-fg">{problem.book}</span>}
+                  <span className={`block break-words ${kind === 'library' ? 'text-fg' : 'text-xs text-fg-subtle'}`}>{message}</span>
+                </li>
+              ))
+            ) : (
+              <li key={message} className="text-sm">
+                <span className="block break-words text-xs text-fg-subtle">{message}</span>
+                <ul className="mt-1 space-y-1">
+                  {books.map((problem, index) => (
+                    <li key={index} className="break-words text-fg">
+                      {problem.book}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            )
+          )}
         </ul>
       </section>
     );

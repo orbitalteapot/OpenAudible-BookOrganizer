@@ -440,8 +440,9 @@ curl http://127.0.0.1:5123/api/sort/progress
 | `trigger` | `manual` or `scheduled` |
 | `preparing` | `true` while the export is read and the folders are looked through, before the first book |
 | `counts` | What happened to each book (see [What a sort does](how-it-works.md#what-a-sort-does-with-each-book)) |
-| `problems` | `kind` is `notFound`, `failed` or `warning`. While a sort runs, these are the latest 20; afterwards, at most 500: failed books first, then warnings, then books not found. |
+| `problems` | `kind` is `notFound`, `failed` or `warning`. While a sort runs, these are the latest 20; afterwards, at most 500: what is about the whole library first, then failed books, then warnings, then books not found. |
 | `problemCount` | How many there are in all |
+| `isAboutLibrary` | Only on a problem in `problems`, and only when it is `true`: it is about the whole library, such as a full disk |
 | `error` | Why the whole sort failed, or `null`. `errorCode` and `errorField` are as in [Errors](#errors). |
 
 Once a second is often enough to ask.
@@ -503,6 +504,7 @@ curl http://127.0.0.1:5123/api/sort/preview
     "total": 46
   },
   "bytesToCopy": 9823347,
+  "freeBytes": 52428800000,
   "items": [
     {
       "title": "A Study in Scarlet — Arthur Conan Doyle",
@@ -524,6 +526,10 @@ curl http://127.0.0.1:5123/api/sort/preview
   "isStale": false
 }
 ```
+
+`freeBytes` is how much room there is on the disk with the library, or `null` when the system does not say.
+
+A problem about the whole library, such as a full disk, also has `"isAboutLibrary": true`.
 
 `action` is `new`, `updated`, `moved`, `upToDate`, `notFound` or `failed`. `from` and `to` are folders inside the
 destination. `isStale` is `true` when the settings have changed or a sort has run since, so the preview may no longer be

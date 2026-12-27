@@ -30,10 +30,16 @@ who made the files, and says so.
 | --- | --- | --- |
 | Windows | "Windows protected your PC" | Choose **More info**, then **Run anyway**. |
 | Windows | A question whether to allow changes, from an unknown publisher | Choose **Yes**. |
+| Windows 11 | "Smart App Control blocked an app that may be unsafe" | There is no button to run it anyway. See below. |
 | macOS | Apple could not check the file for malicious software | Close the message. Open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. |
 | macOS | The app "is damaged and can't be opened" | macOS can say this about an unsigned app that was downloaded with a browser. Run the command below. |
 
-For the last one, move the app to Applications, then run this in Terminal. It removes the mark macOS puts on downloaded
+**Smart App Control** is on in some installations of Windows 11, and off in most. It can only be turned off for the whole
+computer, under **Windows Security > App & browser control > Smart App Control settings**, and Windows may not let you
+turn it on again. If you would rather keep it, run the organizer on another computer or a NAS, or with
+[Docker](docker.md), and use its web page.
+
+For the last one in the table, move the app to Applications, then run this in Terminal. It removes the mark macOS puts on downloaded
 files:
 
 ```sh

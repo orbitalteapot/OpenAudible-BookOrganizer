@@ -242,19 +242,10 @@ public sealed class LibraryService(SettingsService settings)
     /// </summary>
     public bool[] FindInSource(LoadedLibrary library, CancellationToken cancellationToken)
     {
-        var found = new bool[library.Books.Count];
         var source = settings.Effective.SourcePath;
-        if (SortPathValidator.ValidateSource(source) is not null)
-        {
-            return found;
-        }
-
-        Parallel.For(
-            0,
-            found.Length,
-            new ParallelOptions { MaxDegreeOfParallelism = LookupParallelism, CancellationToken = cancellationToken },
-            index => found[index] = SourceFileLocator.FindAudioFile(library.Books[index], source!) is not null);
-        return found;
+        return SortPathValidator.ValidateSource(source) is not null
+            ? new bool[library.Books.Count]
+            : SourceFileLocator.FindAudioFiles(library.Books, source!, LookupParallelism, cancellationToken: cancellationToken).Select(file => file is not null).ToArray();
     }
 
     /// <summary>

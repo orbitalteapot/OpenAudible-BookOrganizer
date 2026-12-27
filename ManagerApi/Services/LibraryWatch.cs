@@ -211,7 +211,7 @@ public sealed class LibraryWatch(SettingsService settings, LibraryScanner scanne
 
         // Books that are gone are no longer there to be compared with, so one that comes back is new.
         var hasNews = !next.HoldsUntilNextLook && !found.HasNothingNewSince(next);
-        if (!hasNews && (next.HoldsUntilNextLook || next.Marks is null || !found.HoldsSameAs(next)))
+        if (!hasNews && (next.HoldsUntilNextLook || next.Marks is null || (next.Books is null && found.Books is not null) || !found.HoldsSameAs(next)))
         {
             next = found.Remembering(next);
         }

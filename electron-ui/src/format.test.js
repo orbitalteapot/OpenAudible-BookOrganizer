@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { counts as noCounts, scheduleResponse, scheduleSetting } from './test/fixtures';
 import {
+  describeRoom,
   describeSchedule,
   formatBytes,
   formatClock,
@@ -60,7 +61,17 @@ describe('summariseRun', () => {
     const summary = summariseRun({ counts: counts({ failed: 1, new: 4 }), problemCount: 1 });
 
     expect(summary.tone).toBe('critical');
+    expect(summary.headline).toBe('Sort finished with problems: 4 new, 1 failed.');
     expect(summary.details).toContain('1 book could not be copied. The problems list says why.');
+  });
+
+  it('says first what is wrong with the whole library', () => {
+    const problems = [{ kind: 'warning', message: 'The disk is full, so 1 book was not copied.', isAboutLibrary: true }, { kind: 'failed', message: 'No room.' }];
+
+    expect(summariseRun({ counts: counts({ failed: 1, new: 4 }), problemCount: 2, problems }).details).toEqual([
+      'The disk is full, so 1 book was not copied.',
+      'The problems list names every book that could not be copied.',
+    ]);
   });
 
   it('says how far a canceled run got', () => {
@@ -101,6 +112,18 @@ describe('summariseRun', () => {
 
   it('describes an export with no books', () => {
     expect(summariseRun({ counts: counts() }).headline).toBe('Sort complete: the export lists no books.');
+  });
+});
+
+describe('describeRoom', () => {
+  it('says so only when what is to be copied is more than what is known to be free', () => {
+    expect(describeRoom({ bytesToCopy: 4_200_000_000, freeBytes: 1_100_000_000 })).toBe(
+      `There may not be enough room: ${formatBytes(4_200_000_000)} to copy, ${formatBytes(1_100_000_000)} free on the disk with your library.`
+    );
+    expect(describeRoom({ bytesToCopy: 10, freeBytes: 0 })).toContain('0 bytes free');
+    expect(describeRoom({ bytesToCopy: 0, freeBytes: 0 })).toBeNull();
+    expect(describeRoom({ bytesToCopy: 10, freeBytes: null })).toBeNull();
+    expect(describeRoom({ bytesToCopy: 10 })).toBeNull();
   });
 });
 

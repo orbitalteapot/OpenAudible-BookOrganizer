@@ -40,6 +40,54 @@ public class LibraryReaderTests
         Assert.Empty(result.Warnings);
     }
 
+    /// <summary>The header and the form of the values are those of an export of 2026.</summary>
+    [Fact]
+    public async Task A_CSV_export_is_read_as_OpenAudible_writes_it()
+    {
+        using var workspace = new TempWorkspace();
+        var path = Path.Combine(workspace.Root, "books.csv");
+        File.WriteAllText(path,
+            """
+            "Key","Title","Author","Narrated By","Purchase Date","Duration","Release Date","Ave. Rating","Genre","Series Name","Series Sequence","Product ID","ASIN","Book URL","Summary","Description","Rating Count","Publisher","Short Title","Copyright","Author URL","File name","Series URL","Abridged","Language","PDF URL","Image URL","Region","File Paths","Finished","AYCE","Read Status","User ID","Position (ms)","Image","M4B","PDF"
+            "BK_1","A Study: Holmes &amp; Watson, Book 1","A. Doyle","R. Porter","2024-05-06","09:38:00","2023-01-02","4.340740740740741","Mystery:Crime","Holmes & Watson","0.5-3","BK_1","B001","","","","27","","A Study","","","A Study - Holmes & Watson, Book 1","","","english","","","US","","","","","","0","/data/art/A Study.jpg","/data/books/A. Doyle/A Study/A Study.m4b","/data/books/A. Doyle/A Study/A Study.pdf"
+            """);
+        workspace.WriteSourceFile("A. Doyle/A Study/A Study.m4b", "the audio");
+        workspace.WriteSourceFile("A. Doyle/A Study/A Study.pdf", "the pdf");
+
+        var result = await LibraryReader.ParseAsync(path, CancellationToken.None);
+        var summary = await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, result.Books);
+
+        Assert.Empty(result.Warnings);
+        var book = Assert.Single(result.Books);
+        Assert.Equal(("A Study: Holmes & Watson, Book 1", "Holmes & Watson", "A Study - Holmes & Watson, Book 1"), (book.Title, book.SeriesName, book.Filename));
+        Assert.Equal(1, summary.Counts.New);
+        Assert.Equal(["A Study.m4b", "A Study.pdf"], workspace.DestinationFiles().Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("Tom &amp; Jerry", "Tom & Jerry")]
+    [InlineData("Ain&#39;t I &quot;Me&quot;", "Ain't I \"Me\"")]
+    [InlineData("AT&T & R&D; more", "AT&T & R&D; more")]
+    public async Task Names_that_were_taken_from_a_web_page_are_read_as_meant(string written, string meant)
+    {
+        var name = System.Text.Json.JsonSerializer.Serialize(written);
+        var book = Assert.Single((await Read($$"""[{ "title": {{name}}, "title_short": {{name}}, "author": {{name}}, "series_name": {{name}}, "filename": {{name}} }]""")).Books);
+
+        Assert.Equal((meant, meant, meant, meant, written), (book.Title, book.ShortTitle, book.Author, book.SeriesName, book.Filename));
+    }
+
+    [Fact]
+    public async Task An_Excel_file_is_named_as_that()
+    {
+        using var workspace = new TempWorkspace();
+        var path = Path.Combine(workspace.Root, "books.xlsx");
+        File.WriteAllBytes(path, [.. "PK\u0003\u0004"u8, .. new byte[100]]);
+
+        var refused = await Assert.ThrowsAsync<InvalidDataException>(() => LibraryReader.ParseAsync(path, CancellationToken.None));
+
+        Assert.StartsWith("This is an Excel file", refused.Message);
+    }
+
     [Theory]
     [InlineData("""{ "books": [{ "Series Name": "Saga", "SeriesSequence": 2, "Title": "Foo", "RATING-COUNT": "1,234" }] }""")]
     [InlineData("""{ "version": 3, "tags": ["a"], "library": [{ "series_name": "Saga", "series_sequence": "2", "title": "Foo", "ratingCount": 1234 }], }""")]
@@ -253,5 +301,24 @@ public class LibraryReaderTests
         var path = Path.Combine(workspace.Root, "library.json");
         await File.WriteAllTextAsync(path, content);
         return await LibraryReader.ParseAsync(path, CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Tales &amp; Songs")]
+    public async Task Books_that_an_earlier_version_filed_under_the_entities_are_known_again(string? series)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("wp.m4b", "the audio");
+        var export = Path.Combine(workspace.Root, "books.csv");
+        File.WriteAllText(export, $"Title,Author,ASIN,File name,Series Name,Series Sequence\nWar &amp; Peace,Tom &amp; Jerry,A1,wp,{series},{(series is null ? "" : "1")}\n");
+        var folder = series is null ? "Tom &amp; Jerry/War &amp; Peace" : $"Tom &amp; Jerry/{series}/Book 1";
+        workspace.WriteDestinationFile($"{folder}/War &amp; Peace.m4b", "the audio");
+
+        var books = (await LibraryReader.ParseAsync(export, CancellationToken.None)).Books;
+        var summary = await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books);
+
+        Assert.Equal(SortCounts.Empty with { Moved = 1 }, summary.Counts);
+        Assert.Equal([series is null ? "Tom & Jerry/War & Peace/War & Peace.m4b" : "Tom & Jerry/Tales & Songs/Book 1/War & Peace.m4b"], workspace.DestinationFiles());
     }
 }

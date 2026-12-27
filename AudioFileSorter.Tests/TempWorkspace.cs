@@ -22,7 +22,7 @@ public sealed class TempWorkspace : IDisposable
     /// <summary>Writes a file into the source folder and returns its full path.</summary>
     public string WriteSourceFile(string relativeName, string content = "audio")
     {
-        var path = Path.Combine(Source, relativeName);
+        var path = Path.GetFullPath(Path.Combine(Source, relativeName));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content);
         return path;

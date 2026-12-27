@@ -24,8 +24,7 @@ public sealed class NoDataLossPropertyCollection;
 /// every content the destination held before a run is still somewhere in it afterwards, unless it was
 /// a book's own copy, recorded for it in the manifest, that the book's changed download replaced. That
 /// goes for what a person changed most of all, before the run or in the middle of it, and also when the size
-/// and all the quick check reads stayed the same (see <see cref="IsPastTelling"/> for the one exception, which ends
-/// once a full check has found the change);
+/// and all the quick check reads stayed the same;
 /// </item>
 /// <item>
 /// a file that moved went to a folder the manifest records for the book whose content it is, never
@@ -841,9 +840,16 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         NarratedBy = $"narrator-{book.Id}",
         SeriesName = book.Series,
         SeriesSequence = book.Sequence,
-        M4B = book.Extension == ".m4b" ? "Yes" : null,
-        MP3 = book.Extension == ".mp3" ? "Yes" : null
+        M4B = book.Extension == ".m4b" ? Recorded(book) : null,
+        MP3 = book.Extension == ".mp3" ? Recorded(book) : null
     };
+
+    /// <summary>What the export has for the format a book was downloaded in: where the file is, or for some only that there is one.</summary>
+    private static string Recorded(BookState book) =>
+        SourceFolder(book.Id).Length == 0 && book.Id % 2 == 0 ? "Yes" : $"/data/OpenAudible/books/{SourceFolder(book.Id)}/src-{book.Id}{book.Extension}";
+
+    /// <summary>Where a book's downloads are in the source folder: every third has a folder of its own, some in the same one.</summary>
+    private static string SourceFolder(int id) => id % 3 == 0 ? $"Shelf {id % 2}/Row {id % 4}" : "";
 
     // ----- Contents: every file says whose it is -------------------------------------------------
 
@@ -923,12 +929,12 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         };
     }
 
-    /// <summary>The book a manifest key is for: "b000000003", "file:src-3.m4b", or either followed by " left in ...".</summary>
+    /// <summary>The book a manifest key is for: "b000000003", "file:src-3.m4b" or "file:Shelf 1/Row 3/src-3.m4b", or any followed by " left in ...".</summary>
     private static int? KeyOwner(string key)
     {
         var id = key.Split(" left in ", 2)[0];
-        var number = id.StartsWith("file:src-", StringComparison.Ordinal)
-            ? id["file:src-".Length..].Split('.')[0]
+        var number = id.StartsWith("file:", StringComparison.Ordinal)
+            ? id.Split("src-")[^1].Split('.')[0]
             : id.StartsWith('b') ? id[1..] : null;
         return int.TryParse(number, out var value) ? value % AsinStep : null;
     }
@@ -1275,7 +1281,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
     /// <summary>Fills the source folder with the files <paramref name="rows"/> say are there; returns each book's downloads.</summary>
     private static Dictionary<int, Downloads> PrepareSource(string source, IReadOnlyList<BookState> rows)
     {
-        foreach (var file in Directory.GetFiles(source))
+        foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
         {
             File.Delete(file);
         }
@@ -1283,7 +1289,8 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         var downloads = new Dictionary<int, Downloads>();
         foreach (var book in rows.DistinctBy(book => book.Id))
         {
-            var audioPath = Path.Combine(source, $"src-{book.Id}{book.Extension}");
+            var folder = Directory.CreateDirectory(Path.Combine(source, SourceFolder(book.Id))).FullName;
+            var audioPath = Path.Combine(folder, $"src-{book.Id}{book.Extension}");
             string? audio = null;
             switch (book.Audio)
             {
@@ -1299,7 +1306,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             string? pdf = null;
             if (book.Pdf is { } version)
             {
-                File.WriteAllText(Path.Combine(source, $"src-{book.Id}.pdf"), PdfContent(book.Id, version));
+                File.WriteAllText(Path.Combine(folder, $"src-{book.Id}.pdf"), PdfContent(book.Id, version));
 
                 // A book whose audio is not there is not sorted, so neither is its PDF.
                 pdf = audio is null ? null : PdfContent(book.Id, version);
@@ -1307,7 +1314,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
             if (book.Cover is { } coverVersion)
             {
-                File.WriteAllText(Path.Combine(source, $"src-{book.Id}.jpg"), CoverContent(book.Id, coverVersion));
+                File.WriteAllText(Path.Combine(folder, $"src-{book.Id}.jpg"), CoverContent(book.Id, coverVersion));
             }
 
             downloads[book.Id] = new Downloads(
@@ -1671,7 +1678,7 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
             return false;
         }
 
-        if (IsEdited(content) && (facts.Found.Contains(content) || !IsPastTelling(facts, path)))
+        if (IsEdited(content))
         {
             return false;
         }
@@ -1689,21 +1696,6 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
                 pair.Value.Stamps.Values.Any(stamp => stamp.Hash is { } hash
                     ? hash == Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content)))
                     : stamp.Size == Encoding.UTF8.GetByteCount(content) && !IsEdited(content)))));
-    }
-
-    /// <summary>
-    /// Whether nothing the run was given could tell that a file, the same to the quick check as what went on record, was
-    /// changed since: there is no hash of it, nor a time it was written before the change. So it is in a library last
-    /// sorted by version 3.1.4, or when the changed file is what went on record, for a book found again by the
-    /// quick check once the record was lost. Refusing those would leave such libraries without any new download.
-    /// </summary>
-    private static bool IsPastTelling(RunFacts facts, string path)
-    {
-        var file = Path.Combine(facts.Destination, path);
-        return facts.RecordBefore.Books.Values
-            .Where(entry => PathComparer.Equals(entry.Folder, Path.GetDirectoryName(file)))
-            .Any(entry => entry.Stamps.TryGetValue(Path.GetFileName(file), out var stamp) && stamp.Hash is null &&
-                          (stamp.WrittenUtc is not { } recorded || FileComparison.SameTime(recorded, facts.Written[path])));
     }
 
     private static string? NotKept(RunFacts facts)
@@ -1751,6 +1743,12 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
 
     private static bool MayArrive(RunFacts facts, string content, string destination)
     {
+        // Kept beside the download that replaced it, where it was, though the book may then have moved.
+        if (destination.EndsWith(".previous", StringComparison.Ordinal) && facts.Before.Any(file => file.Value == content && PathComparer.Equals(Parent(file.Key), Parent(destination))))
+        {
+            return true;
+        }
+
         var owners = facts.FolderOwnersAfter.GetValueOrDefault(Parent(destination)) ?? [];
         return owners.Overlaps(facts.OwnersOf(content));
     }

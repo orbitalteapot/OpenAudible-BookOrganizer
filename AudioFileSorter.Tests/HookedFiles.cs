@@ -8,6 +8,9 @@ internal sealed class HookedFiles(LibraryManifest manifest) : LiveFiles(manifest
     /// <summary>Called with the destination before anything is copied to it.</summary>
     public Action<string>? OnCopy { get; init; }
 
+    /// <summary>Called with the destination once it has been decided that the copy may replace the file there.</summary>
+    public Action<string>? OnReplacing { get; init; }
+
     /// <summary>Called with the destination once the copy is made, before it replaces the file there.</summary>
     public Action<string>? OnReplace { get; init; }
 
@@ -19,7 +22,9 @@ internal sealed class HookedFiles(LibraryManifest manifest) : LiveFiles(manifest
         bool MayReplace()
         {
             OnReplace?.Invoke(destination);
-            return mayReplace();
+            var may = mayReplace();
+            OnReplacing?.Invoke(destination);
+            return may;
         }
     }
 }

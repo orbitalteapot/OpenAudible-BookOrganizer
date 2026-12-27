@@ -1,14 +1,29 @@
 Sorts the audiobooks you downloaded with OpenAudible into folders by author, series and book. Version 4 shows you what a
 sort will do before it does it, sorts new books as they arrive, and installs on a server with or without Docker.
 
-If you use version 3, read [what changes for you](#coming-from-version-3) below. Your settings and your sorted library carry
-over.
+**4.0.1 fixes problems in 4.0.0.** Update if you use that version. If you use version 3, read
+[what changes for you](#coming-from-version-3) below. Your settings and your sorted library carry over.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.0/docs/images/library-dark.png">
-<img src="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.0/docs/images/library-light.png" alt="The Library page with 46 audiobooks shown as covers, a search field, and filters for downloaded books, authors, genres and languages.">
+## Fixed in 4.0.1
+
+- **Books in subfolders are found.** If OpenAudible sorts your books into folders, the organizer said "Not found". It now
+  looks where the export says each book is.
+- **No sort without new books.** With **When new books arrive**, exporting the same list again started a sort. Now only a
+  different list does. After you update, books in subfolders that were not found before count as new, so they are sorted once.
+- **A full disk** is told of once, instead of once for each book. **Preview** warns when there may not be enough room, and a
+  sort that left books out no longer says "Sort complete".
+- **Two books with the same ASIN** in the export took each other's place in the library. Now the one that is there stays, and
+  **Problems** names the other.
+- **Files you changed yourself.** In a library from version 3, or one whose record was deleted, a new download could replace a
+  file you had changed. Now the older file is kept beside it, as in `Title.m4b.previous`.
+- **`&amp;` in titles** is read as `&`. A folder with that in its name is renamed at the next sort.
+- Symbolic links in the source folder and Excel exports are now named as what they are.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.1/docs/images/library-dark.png">
+<img src="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.1/docs/images/library-light.png" alt="The Library page with 46 audiobooks shown as covers, a search field, and filters for downloaded books, authors, genres and languages.">
 </picture>
 
-## What's new
+## What is new in version 4
 
 **See it before you sort**
 
@@ -47,8 +62,8 @@ over.
   download never overwrites it, wherever in the file your change is.
 - If a drive goes away in the middle of a sort, the sort stops instead of filling the disk under it.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.0/docs/images/preview-dark.png">
-<img src="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.0/docs/images/preview-light.png" alt="A preview: 9 new books, 1 updated, 2.7 GB to copy, with a list that shows the folder each book would go to and its size.">
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.1/docs/images/preview-dark.png">
+<img src="https://raw.githubusercontent.com/orbitalteapot/OpenAudible-BookOrganizer/4.0.1/docs/images/preview-light.png" alt="A preview: 9 new books, 1 updated, 2.7 GB to copy, with a list that shows the folder each book would go to and its size.">
 </picture>
 
 ## Coming from version 3
@@ -76,7 +91,7 @@ over.
 To update the desktop app from version 3, download the new one below and install it over the old one. On Windows, do
 not uninstall version 3 first: its uninstaller deletes your settings. On Linux, quit version 3 first, with
 **Quit** in its title bar or its tray icon: while it runs, opening the new one only brings the old one back. The
-[Docker guide](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/docker.md#upgrade-from-3x) has the steps for a container.
+[Docker guide](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docs/docker.md#upgrade-from-3x) has the steps for a container.
 
 ## Download
 
@@ -84,31 +99,31 @@ not uninstall version 3 first: its uninstaller deletes your settings. On Linux, 
 
 | Your computer | File |
 | --- | --- |
-| Windows | `OpenAudible-Book-Organizer-4.0.0-windows-x64.exe` |
-| Mac with Apple silicon | `OpenAudible-Book-Organizer-4.0.0-macos-arm64.dmg` |
-| Mac with an Intel processor | `OpenAudible-Book-Organizer-4.0.0-macos-x64.dmg` |
-| Debian, Ubuntu | `OpenAudible-Book-Organizer-4.0.0-linux-amd64.deb` |
-| Fedora and others with `dnf` | `OpenAudible-Book-Organizer-4.0.0-linux-x86_64.rpm` |
-| Any other Linux | `OpenAudible-Book-Organizer-4.0.0-linux-x86_64.AppImage` |
+| Windows | `OpenAudible-Book-Organizer-4.0.1-windows-x64.exe` |
+| Mac with Apple silicon | `OpenAudible-Book-Organizer-4.0.1-macos-arm64.dmg` |
+| Mac with an Intel processor | `OpenAudible-Book-Organizer-4.0.1-macos-x64.dmg` |
+| Debian, Ubuntu | `OpenAudible-Book-Organizer-4.0.1-linux-amd64.deb` |
+| Fedora and others with `dnf` | `OpenAudible-Book-Organizer-4.0.1-linux-x86_64.rpm` |
+| Any other Linux | `OpenAudible-Book-Organizer-4.0.1-linux-x86_64.AppImage` |
 
 **Server,** a web page and a command line, without Docker:
 
 | Your computer | File |
 | --- | --- |
-| Windows | `book-organizer-4.0.0-windows-x64-setup.exe` |
-| Mac with Apple silicon | `book-organizer-4.0.0-macos-arm64.pkg` |
-| Mac with an Intel processor | `book-organizer-4.0.0-macos-x64.pkg` |
-| Debian, Ubuntu | `book-organizer-4.0.0-linux-x64.deb`, or `book-organizer-4.0.0-linux-arm64.deb` for ARM |
-| Fedora and others with `dnf` | `book-organizer-4.0.0-linux-x64.rpm`, or `book-organizer-4.0.0-linux-arm64.rpm` for ARM |
+| Windows | `book-organizer-4.0.1-windows-x64-setup.exe` |
+| Mac with Apple silicon | `book-organizer-4.0.1-macos-arm64.pkg` |
+| Mac with an Intel processor | `book-organizer-4.0.1-macos-x64.pkg` |
+| Debian, Ubuntu | `book-organizer-4.0.1-linux-x64.deb`, or `book-organizer-4.0.1-linux-arm64.deb` for ARM |
+| Fedora and others with `dnf` | `book-organizer-4.0.1-linux-x64.rpm`, or `book-organizer-4.0.1-linux-arm64.rpm` for ARM |
 
 **Server, without installing.** Unpack it and run it:
 
 | Your computer | File |
 | --- | --- |
-| Windows | `book-organizer-4.0.0-win-x64.zip` |
-| Mac with Apple silicon | `book-organizer-4.0.0-osx-arm64.tar.gz` |
-| Mac with an Intel processor | `book-organizer-4.0.0-osx-x64.tar.gz` |
-| Linux | `book-organizer-4.0.0-linux-x64.tar.gz`, or `book-organizer-4.0.0-linux-arm64.tar.gz` for ARM |
+| Windows | `book-organizer-4.0.1-win-x64.zip` |
+| Mac with Apple silicon | `book-organizer-4.0.1-osx-arm64.tar.gz` |
+| Mac with an Intel processor | `book-organizer-4.0.1-osx-x64.tar.gz` |
+| Linux | `book-organizer-4.0.1-linux-x64.tar.gz`, or `book-organizer-4.0.1-linux-arm64.tar.gz` for ARM |
 
 **Or let a script do it.** It downloads the server, checks it, and asks what it needs to know. On macOS and Linux:
 
@@ -122,11 +137,11 @@ On Windows, in PowerShell:
 irm https://github.com/orbitalteapot/OpenAudible-BookOrganizer/releases/latest/download/install.ps1 | iex
 ```
 
-**Docker.** Start from [docker-compose.yml](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docker-compose.yml), or answer "Docker" in the script for macOS and
+**Docker.** Start from [docker-compose.yml](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docker-compose.yml), or answer "Docker" in the script for macOS and
 Linux. There is no hyphen between "book" and "organizer" in the name of the image:
 
 ```sh
-docker pull ghcr.io/orbitalteapot/openaudible-bookorganizer:4.0.0
+docker pull ghcr.io/orbitalteapot/openaudible-bookorganizer:4.0.1
 ```
 
 ### These files are not code-signed
@@ -138,15 +153,15 @@ Your system will say that it does not know who made them.
   **Open Anyway**.
 
 `SHA256SUMS.txt` holds the checksum of every file, so you can see that yours is complete and unchanged. The install scripts
-check it for you. The [install guide](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/install.md#warnings-you-will-see) has the details.
+check it for you. The [install guide](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docs/install.md#warnings-you-will-see) has the details.
 
 ## Guides
 
 [Read me](https://github.com/orbitalteapot/OpenAudible-BookOrganizer#readme) ·
-[Install](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/install.md) ·
-[Docker](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/docker.md) ·
-[Automation](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/automation.md) ·
-[Command line](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/command-line.md) ·
-[Web API](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/api.md) ·
-[How it works](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/how-it-works.md) ·
-[Troubleshooting](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.0/docs/troubleshooting.md)
+[Install](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docs/install.md) ·
+[Docker](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docs/docker.md) ·
+[Automation](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docs/automation.md) ·
+[Command line](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docs/command-line.md) ·
+[Web API](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docs/api.md) ·
+[How it works](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docs/how-it-works.md) ·
+[Troubleshooting](https://github.com/orbitalteapot/OpenAudible-BookOrganizer/blob/4.0.1/docs/troubleshooting.md)

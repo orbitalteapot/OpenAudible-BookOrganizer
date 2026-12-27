@@ -24,7 +24,7 @@ public static class RunSummary
 
         return status.Error is not null
             ? $"{run} failed: {status.Error}"
-            : $"{run} finished: {DescribeCounts(status)}";
+            : string.Join(" ", status.Problems.Where(problem => problem.IsAboutLibrary).Select(problem => problem.Message).Prepend($"{run} finished: {DescribeCounts(status)}"));
     }
 
     /// <summary>Only the numbers that are not zero, then the problem count.</summary>

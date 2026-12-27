@@ -7,7 +7,7 @@ namespace ManagerApi.Services;
 /// a digest of the names, sizes and dates of the files, never of what is in them.
 /// </summary>
 /// <param name="ExportPath">The export <paramref name="Export"/> is about.</param>
-/// <param name="Export">Its size and date.</param>
+/// <param name="Export">Its size and date. See also <see cref="Books"/>.</param>
 /// <param name="SourcePath">The source folder the rest is about.</param>
 /// <param name="Files">A digest of the audio and PDF files with something in them. Empty when there are none.</param>
 /// <param name="Images">The same for the images a cover can be. Null while covers are not copied, so they do not matter.</param>
@@ -32,6 +32,15 @@ public sealed record LibraryFingerprint(
     public FileMarks? Marks { get; init; }
 
     /// <summary>
+    /// A digest of what the export says of its books that a sort uses. The export's size and date tell quickly that it is the same; when they
+    /// are not, this tells whether anything in it is. Null when it could not be read, or was seen by version 4.0.0.
+    /// </summary>
+    public string? Books { get; init; }
+
+    /// <summary>The same for what only goes in the details files. Null while those are not written, so it does not matter.</summary>
+    public string? Details { get; init; }
+
+    /// <summary>
     /// A person has canceled an automatic sort, and with it the books that came while it ran: whatever the next
     /// look finds takes the place of this, and only what comes after that is new.
     /// </summary>
@@ -47,12 +56,14 @@ public sealed record LibraryFingerprint(
 
     /// <summary>Whether both hold the same export and files.</summary>
     public bool HoldsSameAs(LibraryFingerprint other) =>
-        Export == other.Export && Files == other.Files && Images == other.Images;
+        HasSameExportAs(other) && Files == other.Files && Images == other.Images;
+
+    private bool HasSameExportAs(LibraryFingerprint other) => Export == other.Export || (Books is not null && Books == other.Books && Details == other.Details);
 
     /// <summary>Whether nothing was added or changed since <paramref name="earlier"/>. Files that are gone are nothing to sort.</summary>
     public bool HasNothingNewSince(LibraryFingerprint earlier) =>
         HoldsSameAs(earlier) ||
-        (Export == earlier.Export && Marks is not null && earlier.Marks is not null && Marks.AreAllIn(earlier.Marks));
+        (HasSameExportAs(earlier) && Marks is not null && earlier.Marks is not null && Marks.AreAllIn(earlier.Marks));
 
     /// <summary>
     /// This one, still knowing what <paramref name="earlier"/> had in the folders besides the source in which
@@ -66,7 +77,7 @@ public sealed record LibraryFingerprint(
 
     /// <summary>
     /// This one, with the parts that <paramref name="current"/> is not about the same thing for taken from it.
-    /// Choosing another export or source folder, or turning covers on, is a choice and not new books: what
+    /// Choosing another export or source folder, or turning covers or details on, is a choice and not new books: what
     /// is there at that moment is where watching starts from. The other parts are kept, so new books that
     /// had already arrived in them still count.
     /// </summary>
@@ -80,8 +91,15 @@ public sealed record LibraryFingerprint(
             {
                 ExportPath = current.ExportPath,
                 Export = current.Export,
+                Books = current.Books,
+                Details = current.Details,
                 Marks = Marks is null || current.Marks is null ? Marks : Marks.FilledFrom(current.Marks, SourcePath)
             };
+        }
+
+        if (Details is null != current.Details is null)
+        {
+            next = next with { Details = current.Details };
         }
 
         if (SourcePath != current.SourcePath)

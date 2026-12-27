@@ -116,7 +116,8 @@ internal sealed class SortReportPrinter(CliConsole console, bool isQuiet, bool i
     {
         var shown = run.Problems
             .Where(problem => isVerbose || problem.Kind != SortProblemKind.NotFound)
-            .OrderBy(problem => problem.Kind)
+            .OrderByDescending(problem => problem.IsAboutLibrary)
+            .ThenBy(problem => problem.Kind)
             .ToList();
         if (shown.Count > 0)
         {
@@ -150,6 +151,11 @@ internal sealed class SortReportPrinter(CliConsole console, bool isQuiet, bool i
         if (run.IsCanceled && report.Command == CliCommands.Sort.Name)
         {
             advice.Add("What was sorted stays sorted. Sort again to go on from there.");
+        }
+
+        if (report.Preview is { FreeBytes: { } free } preview && preview.BytesToCopy > free)
+        {
+            advice.Add($"There may not be enough room: {CliText.Bytes(preview.BytesToCopy)} to copy, {CliText.Bytes(free)} free on the disk with your library.");
         }
 
         if (counts.NotFound > 0 && !isVerbose)

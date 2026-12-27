@@ -119,6 +119,7 @@ export const idlePreview = () => ({
   errorField: null,
   counts: counts(),
   bytesToCopy: 0,
+  freeBytes: null,
   items: [],
   problems: [],
   problemCount: 0,
