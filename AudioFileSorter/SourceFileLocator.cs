@@ -27,7 +27,12 @@ public static class SourceFileLocator
     /// file of another. "Y/Dune.m4b" is also looked for as "Dune.m4b", as the files may have been put together since the export, but when
     /// another book was at just that place, that is the other book's, and the first is not there.
     /// </summary>
-    public static string?[] FindAudioFiles(IReadOnlyList<OpenAudible> books, string sourceRoot, int parallelism = 1, CancellationToken cancellationToken = default)
+    /// <param name="isOnRecord">
+    /// Whether the library has a file on record as the audio of the book at an index, or null when it has no audio of that book on record. Two
+    /// books that each have their own are never taken for one, however little the export says.
+    /// </param>
+    public static string?[] FindAudioFiles(
+        IReadOnlyList<OpenAudible> books, string sourceRoot, int parallelism = 1, Func<int, string, bool?>? isOnRecord = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(books);
 
@@ -57,21 +62,53 @@ public static class SourceFileLocator
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var taken = ofOthers.TryGetValue(index, out var known) ? known : ofOthers[index] = new HashSet<string>(PathComparer);
-                taken.Add(file);
+
+                // Nor is the same in another format its.
+                taken.UnionWith(AudioExtensions.Select(extension => Path.ChangeExtension(file, extension)).Append(file));
                 found[index] = GetAudioCandidates(books[index], sourceRoot).FirstOrDefault(candidate => !taken.Contains(FullPath(candidate)) && FileExists(candidate));
             }
         }
 
-        // Those that the export places somewhere else than the book that was where the file is. One it places nowhere may be the same book, listed again.
         IEnumerable<int> NotIts(List<int> rows, string file)
         {
             var places = rows.ToDictionary(index => index, index => RecordedPlaces(books[index]));
-            var agreement = rows.ToDictionary(index => index, index => places[index].Select(place => Agreement(place, file)).DefaultIfEmpty().Max());
-            var most = agreement.Values.Max();
-            var its = rows.Where(index => agreement[index] == most).SelectMany(index => places[index]).Select(place => string.Join('/', place)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return rows.Where(index => agreement[index] != most && places[index].Count > 0 && !places[index].Any(place => its.Contains(string.Join('/', place))));
+            var claims = rows.ToDictionary(index => index, index => Claim(books[index], places[index], file));
+            var best = claims.Values.Max();
+            var its = rows.Where(index => claims[index] == best).ToList();
+            var itsPlaces = its.SelectMany(index => places[index]).Select(place => string.Join('/', place)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var others = rows.Where(index => !places[index].Any(place => itsPlaces.Contains(string.Join('/', place)))).ToList();
+
+            // A row that places the book somewhere else is of another book. One that places it nowhere may be of the same, listed again, but
+            // not when it is by someone else.
+            var elsewhere = others
+                .Where(index => claims[index] != best && (places[index].Count > 0 || !its.Any(row => IsSameText(books[row].Author, books[index].Author))))
+                .ToHashSet();
+            if (isOnRecord is null)
+            {
+                return elsewhere;
+            }
+
+            // The library may know better: a book with other audio there is another one. But not where the export has both at the same place, or
+            // only one of the same title and author is in the library: that is a new download of a book that is listed twice.
+            var known = rows.ToDictionary(index => index, index => isOnRecord(index, file));
+            var isTie = itsPlaces.Count > 1 || (itsPlaces.Count == 0 && its.Count > 1);
+            var isKnown = its.Any(index => known[index] == true);
+            return elsewhere
+                .Concat(others.Where(index => known[index] == false && rows.Any(row => row != index && (known[row] is not null || !HaveSameName(books[row], books[index])))))
+                .Concat(isTie && (isKnown || itsPlaces.Count > 1) ? its.Where(index => known[index] == false) : [])
+                .Distinct();
         }
     }
+
+    private static bool HaveSameName(OpenAudible book, OpenAudible other) => IsSameText(book.Title, other.Title) && IsSameText(book.Author, other.Author);
+
+    private static bool IsSameText(string? text, string? other) => string.Equals(text?.Trim(), other?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>How much speaks for <paramref name="file"/> being the book's: where the export places that, or else whether it says that there is one.</summary>
+    private static (int Same, int LeftOver) Claim(OpenAudible book, List<string[]> places, string file) =>
+        places.Count > 0 ? places.Select(place => Agreement(place, file)).Max()
+        : new[] { book.M4B, book.MP3, book.FilePaths }.All(string.IsNullOrWhiteSpace) ? (-1, 0)
+        : (0, 0);
 
     /// <summary>Where the export says the book's audio was, each as its folders and its name. Without the names alone, which say of no folder.</summary>
     private static List<string[]> RecordedPlaces(OpenAudible book) =>
@@ -124,11 +161,12 @@ public static class SourceFileLocator
     {
         ArgumentNullException.ThrowIfNull(book);
 
+        var placed = EnumerateFilePaths(book.FilePaths).Append(book.PDF?.Trim().Trim('"') ?? string.Empty).Select(Parts).ToList();
         return GetPdfCandidates(book, sourceRoot, audioFile).FirstOrDefault(candidate => FileExists(candidate) && !IsBesideAnother(candidate));
 
-        // "Dune.pdf" beside "Dune.m4b" is that one's, not that of the "Dune" in a folder of its own.
+        // "Dune.pdf" beside "Dune.m4b" is that one's, not that of the "Dune" in a folder of its own. Unless the export has it in that very folder.
         bool IsBesideAnother(string pdf) =>
-            audioFile is not null &&
+            audioFile is not null && !placed.Any(place => Agreement(place, pdf).Same > 1) &&
             !string.Equals(Path.GetDirectoryName(FullPath(pdf)), Path.GetDirectoryName(FullPath(audioFile)), PathSanitizer.PathComparison) &&
             AudioExtensions.Any(extension => File.Exists(Path.ChangeExtension(pdf, extension)));
     }

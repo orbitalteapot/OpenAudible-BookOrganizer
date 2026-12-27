@@ -290,11 +290,21 @@ public sealed class SortPlanner(SortOptions? options = null)
         public List<string> Warnings { get; } = [];
     }
 
+    /// <summary>Whether <paramref name="file"/> is the audio on record under an id of the row's own, or null when there is none on record.</summary>
+    private static bool? IsOnRecord(OpenAudible row, string file, LibraryManifest manifest)
+    {
+        var entries = BookIdsFor(row, null, string.Empty).Select(manifest.Get).OfType<ManifestEntry>().Where(entry => entry.Files.Any(SourceFileLocator.IsAudioFile)).ToList();
+        return entries.Count == 0 || FileComparison.Stamp(file) is not { } stamp ? null : entries.Any(entry => HoldsAudio(entry, stamp));
+    }
+
+    private static bool HoldsAudio(ManifestEntry entry, ContentStamp audio) =>
+        entry.Files.Where(SourceFileLocator.IsAudioFile).Any(name => entry.Stamps.TryGetValue(name, out var held) && held.LooksLike(audio));
+
     /// <summary>Works out every row's identity, files and wanted folder, and which rows repeat a book listed before.</summary>
     private List<Book> ResolveBooks(IReadOnlyList<OpenAudible> rows, string sourceRoot, LibraryManifest manifest, CancellationToken cancellationToken)
     {
         var books = new List<Book>(rows.Count);
-        var audioSources = SourceFileLocator.FindAudioFiles(rows, sourceRoot, cancellationToken: cancellationToken);
+        var audioSources = SourceFileLocator.FindAudioFiles(rows, sourceRoot, isOnRecord: (index, file) => IsOnRecord(rows[index], file, manifest), cancellationToken: cancellationToken);
         foreach (var (row, audioSource) in rows.Zip(audioSources))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -569,6 +579,11 @@ public sealed class SortPlanner(SortOptions? options = null)
                     book.Stems.Add(fullTitle!);
                 }
 
+                if (PathSanitizer.SanitizeSegment(book.Row.AsWritten?.Title) is { } asWritten && !book.Stems.Contains(asWritten))
+                {
+                    book.Stems.Add(asWritten);
+                }
+
                 if (layout == _options.Layout)
                 {
                     book.Naming = book.Naming with { FileStem = fullTitle! };
@@ -585,11 +600,16 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// does for a book whose ASIN was filled in or whose title was corrected since. Otherwise the book is a new
     /// one, and the folder, maybe the other book's only copy, stays that book's.
     /// </summary>
-    private static bool MayBeRecordedAs(Book book, string id, ManifestEntry entry)
+    private bool MayBeRecordedAs(Book book, string id, ManifestEntry entry)
     {
         return !id.StartsWith(FileIdPrefix, StringComparison.Ordinal) ||
-               (id == book.Ids[0] && NameKey(entry.Title) == NameKey(book.Title)) ||
+               (NameKey(entry.Title) == NameKey(book.Title) && (id == book.Ids[0] || IsAsVersion400KnewIt())) ||
                HoldsAudioOf(book, entry);
+
+        // By the file name without its folder, which another book may have too: so then the author has to be the same as well.
+        bool IsAsVersion400KnewIt() =>
+            book.Ids[0].StartsWith(FileIdPrefix, StringComparison.Ordinal) &&
+            NameKey(Path.GetRelativePath(_root, entry.Folder).Split(Path.DirectorySeparatorChar)[0]) == NameKey(book.Naming.Author);
     }
 
     /// <summary>
@@ -597,8 +617,7 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// cannot be read right now is still the book's, and it must not be copied a second time beside it.
     /// </summary>
     private static bool HoldsAudioOf(Book book, ManifestEntry entry) =>
-        book.AudioSource is not null && FileComparison.Stamp(book.AudioSource) is { } download &&
-        entry.Files.Where(SourceFileLocator.IsAudioFile).Any(name => entry.Stamps.TryGetValue(name, out var held) && held.LooksLike(download));
+        book.AudioSource is not null && FileComparison.Stamp(book.AudioSource) is { } download && HoldsAudio(entry, download);
 
     /// <summary>
     /// Keeps the record of a book whose file name <paramref name="book"/> has now apart from it (see <see cref="MayBeRecordedAs"/>).

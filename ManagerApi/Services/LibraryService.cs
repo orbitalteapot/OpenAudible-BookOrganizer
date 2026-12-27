@@ -245,7 +245,7 @@ public sealed class LibraryService(SettingsService settings)
         var source = settings.Effective.SourcePath;
         return SortPathValidator.ValidateSource(source) is not null
             ? new bool[library.Books.Count]
-            : SourceFileLocator.FindAudioFiles(library.Books, source!, LookupParallelism, cancellationToken).Select(file => file is not null).ToArray();
+            : SourceFileLocator.FindAudioFiles(library.Books, source!, LookupParallelism, cancellationToken: cancellationToken).Select(file => file is not null).ToArray();
     }
 
     /// <summary>
