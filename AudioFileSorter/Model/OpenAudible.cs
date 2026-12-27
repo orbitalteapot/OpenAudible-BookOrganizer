@@ -39,4 +39,10 @@ public class OpenAudible
     public string? M4B { get; set; }
     public string? MP3 { get; set; }
     public string? PDF { get; set; }
+
+    /// <summary>
+    /// The names as the export has them, where they are not what it means by them (see <see cref="LibraryReader.Tidy"/>): earlier versions
+    /// named folders and files by these. Null when they are the same.
+    /// </summary>
+    internal OpenAudible? AsWritten { get; set; }
 }

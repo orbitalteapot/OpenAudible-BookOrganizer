@@ -24,7 +24,7 @@ First set the export and the two folders on the **Sort** page, and do one sort b
 | Choice | A sort starts |
 | --- | --- |
 | **Only when I press Start** | Never by itself. This is how it starts out. |
-| **When new books arrive** | When there is a new export, or a new or changed book in the source folder, and nothing has changed for two minutes since. |
+| **When new books arrive** | When the export has other books or names than before, or there is a new or changed book in the source folder, and nothing has changed for two minutes since. |
 | **On a schedule** | Every few hours, every day or every week. |
 
 **Choosing never starts a sort.** Not turning it on, not changing the time, not restarting the organizer with the same
@@ -52,7 +52,8 @@ For books it compares names, sizes and dates, and does not read them.
 
 **What counts as a change**
 
-- The books in the export are different. Saving the same list again starts nothing, nor do new ratings.
+- The books in the export are different. Saving the same list again starts nothing, nor do new ratings or, unless details
+  are saved beside the books, new descriptions.
 - There is a new or changed audio file (`.m4b`, `.mp3` or `.m4a`) or PDF in the source folder, or in a folder the export
   names.
 - There is a new or changed cover picture, when **Copy cover pictures** is on.

@@ -173,7 +173,7 @@ Choose on the **Automation** page when books are sorted:
 | Choice | A sort starts |
 | --- | --- |
 | **Only when I press Start** | Never by itself. |
-| **When new books arrive** | When there is a new export, or a new or changed book in the source folder, and nothing has changed for two minutes since. |
+| **When new books arrive** | When the export has other books or names than before, or there is a new or changed book in the source folder, and nothing has changed for two minutes since. |
 | **On a schedule** | Every few hours, or every day or week at the time you set. |
 
 A sort starts only when its condition is met. Choosing or changing any of these never starts one; for that there

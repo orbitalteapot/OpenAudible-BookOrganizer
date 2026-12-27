@@ -111,6 +111,7 @@ public static class LibraryReader
     /// </summary>
     internal static void Tidy(OpenAudible book)
     {
+        var written = new OpenAudible { Title = book.Title, ShortTitle = book.ShortTitle, Author = book.Author, SeriesName = book.SeriesName, SeriesSequence = book.SeriesSequence };
         book.Title = Decoded(book.Title);
         book.ShortTitle = Decoded(book.ShortTitle);
         book.Author = Decoded(book.Author);
@@ -118,6 +119,10 @@ public static class LibraryReader
         book.SeriesName = Decoded(book.SeriesName);
         book.Publisher = Decoded(book.Publisher);
         book.Genre = Decoded(book.Genre);
+        if ((book.Title, book.ShortTitle, book.Author, book.SeriesName) != (written.Title, written.ShortTitle, written.Author, written.SeriesName))
+        {
+            book.AsWritten = written;
+        }
 
         static string? Decoded(string? text) => text?.Contains('&') == true ? WebUtility.HtmlDecode(text) : text;
     }

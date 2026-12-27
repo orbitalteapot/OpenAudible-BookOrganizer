@@ -255,7 +255,7 @@ internal class LiveFiles(LibraryManifest manifest) : DestinationFiles
     public override async Task<ContentStamp?> CopyAsync(string source, string destination, Func<bool>? mayReplace, CancellationToken cancellationToken)
     {
         RefuseLink(source);
-        Space?.ThrowIfTooSmallFor(source);
+        Space?.ThrowIfTooSmallFor(source, destination);
         const string changed = "The file in the source folder changed while it was being copied, as it does while OpenAudible " +
                                "is still writing it. It is copied again on the next sort.";
 

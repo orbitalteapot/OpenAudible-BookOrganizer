@@ -26,7 +26,7 @@ public class LibraryScanner(ServerConfig config)
     /// The folders the export's books are looked for in, kept until the export changes: reading it once a
     /// minute to find that nothing has would be the most expensive part of looking.
     /// </summary>
-    private (string Subject, IReadOnlyList<string> Folders, string? Books)? _folders;
+    private (string Subject, IReadOnlyList<string> Folders, string? Books, string? Details)? _folders;
 
     public virtual LibraryScan Scan(AppSettings settings)
     {
@@ -37,7 +37,7 @@ public class LibraryScanner(ServerConfig config)
 
         try
         {
-            return Scan(settings.CsvPath!, Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.SourcePath!)), settings.CopyCovers ?? false);
+            return Scan(settings.CsvPath!, Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.SourcePath!)), settings.CopyCovers ?? false, settings.WriteDetails ?? false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -45,7 +45,7 @@ public class LibraryScanner(ServerConfig config)
         }
     }
 
-    private LibraryScan Scan(string exportPath, string source, bool withImages)
+    private LibraryScan Scan(string exportPath, string source, bool withImages, bool withDetails)
     {
         var export = new FileInfo(exportPath);
         var exportStamp = Stamp(export);
@@ -54,15 +54,17 @@ public class LibraryScanner(ServerConfig config)
             return LibraryScan.Unavailable("The library export is empty. It may still be being written.");
         }
 
-        var (folders, books) = Read(exportPath, exportStamp, source);
+        var (folders, books, details) = Read(exportPath, exportStamp, source);
         var files = new List<(string Folder, string Entry)>();
         var images = new List<(string Folder, string Entry)>();
         var emptyFiles = new List<string>();
         var imageFolders = withImages ? new CoverLocator(source).Folders : [];
-        var isThere = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        // The source is, also where a folder it is in may not be looked at, as can be on a network share.
+        var isThere = new Dictionary<string, bool>(StringComparer.Ordinal) { [source] = true };
         foreach (var folder in folders.Concat(imageFolders).Distinct(StringComparer.Ordinal))
         {
-            if (folder != source && !IsThere(folder, isThere))
+            if (!IsThere(folder, isThere))
             {
                 continue;
             }
@@ -90,7 +92,8 @@ public class LibraryScanner(ServerConfig config)
             new LibraryFingerprint(exportPath, exportStamp, source, Digest(files), withImages ? Digest(images) : null, emptyFiles)
             {
                 Marks = new FileMarks(Marks(files), Marks(images)),
-                Books = books
+                Books = books,
+                Details = withDetails ? details : null
             },
             null);
     }
@@ -111,14 +114,14 @@ public class LibraryScanner(ServerConfig config)
         return isThere;
     }
 
-    private (IReadOnlyList<string> Folders, string? Books) Read(string exportPath, string exportStamp, string source)
+    private (IReadOnlyList<string> Folders, string? Books, string? Details) Read(string exportPath, string exportStamp, string source)
     {
         var subject = string.Join('\n', exportPath, exportStamp, source);
         lock (_lock)
         {
             if (_folders?.Subject == subject)
             {
-                return (_folders.Value.Folders, _folders.Value.Books);
+                return (_folders.Value.Folders, _folders.Value.Books, _folders.Value.Details);
             }
         }
 
@@ -142,26 +145,28 @@ public class LibraryScanner(ServerConfig config)
             .Select(folder => Path.TrimEndingDirectorySeparator(folder))
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        var digest = isExport ? DigestOf(books) : null;
+        var digest = isExport ? DigestOf(books, SortedBy) : null;
+        var details = isExport ? DigestOf(books, OnlyInDetails) : null;
         lock (_lock)
         {
-            _folders = (subject, folders, digest);
+            _folders = (subject, folders, digest, details);
         }
 
-        return (folders, digest);
+        return (folders, digest, details);
     }
 
-    /// <summary>
-    /// A digest of what a sort uses of the export's books, whatever their order. OpenAudible can write the same list again and again,
-    /// and what others think of a book, or whether it has been listened to, is no reason to sort.
-    /// </summary>
-    private static string DigestOf(IReadOnlyList<OpenAudible> books)
+    // OpenAudible can write the same list again and again. What others think of a book, or whether it has been listened to, is no reason to sort.
+    private static object?[] SortedBy(OpenAudible book) =>
+        [book.Key, book.ProductID, book.ASIN, book.Title, book.ShortTitle, book.Author, book.SeriesName, book.SeriesSequence, book.Filename, book.FilePaths, book.M4B, book.MP3, book.PDF];
+
+    /// <summary>What a sort uses for the details files alone (see <see cref="DetailsFile"/>), with the book it is about.</summary>
+    private static object?[] OnlyInDetails(OpenAudible book) =>
+        [book.Key, book.ProductID, book.ASIN, book.Title, book.NarratedBy, book.Publisher, book.ReleaseDate?.ToString("O", CultureInfo.InvariantCulture), book.Language, book.Genre, book.Description, book.Summary];
+
+    /// <summary>A digest of <paramref name="fields"/> of the books, whatever their order.</summary>
+    private static string DigestOf(IReadOnlyList<OpenAudible> books, Func<OpenAudible, object?[]> fields)
     {
-        var entries = books.Select(book => string.Join(
-            '\u001f',
-            book.Key, book.ProductID, book.ASIN, book.Title, book.ShortTitle, book.Author, book.NarratedBy, book.SeriesName, book.SeriesSequence,
-            book.Publisher, book.ReleaseDate?.ToString("O", CultureInfo.InvariantCulture), book.Language, book.Genre, book.Description, book.Summary,
-            book.Filename, book.FilePaths, book.M4B, book.MP3, book.PDF, book.Image));
+        var entries = books.Select(book => string.Join('\u001f', fields(book)));
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var entry in entries.Order(StringComparer.Ordinal))
         {

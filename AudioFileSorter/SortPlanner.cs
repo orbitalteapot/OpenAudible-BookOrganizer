@@ -206,6 +206,9 @@ public sealed class SortPlanner(SortOptions? options = null)
         /// <summary>Every name a layout may give the book: its folder and files may still have another one's (see <see cref="NameByFullTitles"/>).</summary>
         public List<string> Stems { get; } = [naming.FileStem];
 
+        /// <summary>What earlier versions named the book by, where the export has "&amp;amp;" for "&amp;" (see <see cref="OpenAudible.AsWritten"/>).</summary>
+        public BookSortPlan? NamingAsWritten { get; set; }
+
         public string? Id { get; set; }
 
         /// <summary>
@@ -291,14 +294,21 @@ public sealed class SortPlanner(SortOptions? options = null)
     private List<Book> ResolveBooks(IReadOnlyList<OpenAudible> rows, string sourceRoot, LibraryManifest manifest, CancellationToken cancellationToken)
     {
         var books = new List<Book>(rows.Count);
-        foreach (var row in rows)
+        var audioSources = SourceFileLocator.FindAudioFiles(rows, sourceRoot, cancellationToken: cancellationToken);
+        foreach (var (row, audioSource) in rows.Zip(audioSources))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var naming = BookNaming.BuildPlan(row);
-            var audioSource = SourceFileLocator.FindAudioFile(row, sourceRoot);
-            var ids = BookIdsFor(row, audioSource);
-            books.Add(new Book(row, naming, BuildTitle(row, naming)) { Id = ids.FirstOrDefault(), Ids = ids, AudioSource = audioSource });
+            var ids = BookIdsFor(row, audioSource, sourceRoot);
+            var book = new Book(row, naming, BuildTitle(row, naming)) { Id = ids.FirstOrDefault(), Ids = ids, AudioSource = audioSource };
+            if (row.AsWritten is { } written)
+            {
+                book.NamingAsWritten = BookNaming.BuildPlan(written);
+                book.Stems.Add(book.NamingAsWritten.FileStem);
+            }
+
+            books.Add(book);
         }
 
         MarkRepeats(books, manifest);
@@ -308,7 +318,7 @@ public sealed class SortPlanner(SortOptions? options = null)
         foreach (var book in books.Where(book => !book.IsRepeat && book.AudioSource is not null))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            book.PdfSource = SourceFileLocator.FindPdfFile(book.Row, sourceRoot);
+            book.PdfSource = SourceFileLocator.FindPdfFile(book.Row, sourceRoot, book.AudioSource);
             book.CoverSource = _options.CopyCovers ? covers.Find(book.Row, book.AudioSource) : null;
             PutUpdatedFilesBackOnRecord(book, manifest);
             book.Lost.AddRange(book.Ids.Distinct().SelectMany(id => manifest.LostFiles(id)));
@@ -326,9 +336,9 @@ public sealed class SortPlanner(SortOptions? options = null)
             var recordedId = book.Ids.FirstOrDefault(id => manifest.Get(id) is { } entry && !recordsTaken.Contains(id) && MayBeRecordedAs(book, id, entry));
             if (recordedId is not null)
             {
-                // Under its own id from now on, no longer the file name it was known by before it had one: that finds it only until its
+                // Under its own id from now on, no longer the file name it was known by before it had one, or without its folder: that finds it only until its
                 // next download. Not while more is on record under the name, as of a folder it left something in.
-                if (recordedId.StartsWith(FileIdPrefix, StringComparison.Ordinal) && !book.Ids[0].StartsWith(FileIdPrefix, StringComparison.Ordinal) &&
+                if (recordedId.StartsWith(FileIdPrefix, StringComparison.Ordinal) && recordedId != book.Ids[0] &&
                     manifest.Get(book.Ids[0]) is null && !manifest.LeftBehindBy(recordedId).Any())
                 {
                     manifest.Rename(recordedId, book.Ids[0]);
@@ -725,9 +735,10 @@ public sealed class SortPlanner(SortOptions? options = null)
     /// <summary>
     /// Every id of a row, the one it is known by (see <see cref="PlannedCopy.BookId"/>) first. The file
     /// name keeps its case: on a case-sensitive disk "It.m4b" and "IT.m4b" are two books, and an export
-    /// spells a file the same on every platform.
+    /// spells a file the same on every platform. In a subfolder of the source, the folder is part of it, as each may have an "audio.m4b".
+    /// Version 4.0.0 only had the name.
     /// </summary>
-    private static List<string> BookIdsFor(OpenAudible row, string? audioSource)
+    private static List<string> BookIdsFor(OpenAudible row, string? audioSource, string sourceRoot)
     {
         var ids = new[] { row.ASIN, row.Key, row.ProductID }
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -735,6 +746,12 @@ public sealed class SortPlanner(SortOptions? options = null)
             .ToList();
         if (audioSource is not null)
         {
+            var place = Path.GetRelativePath(sourceRoot, audioSource).Replace('\\', '/');
+            if (place.Contains('/') && !place.StartsWith("../", StringComparison.Ordinal) && !Path.IsPathRooted(place))
+            {
+                ids.Add(FileIdPrefix + place);
+            }
+
             ids.Add(FileIdPrefix + Path.GetFileName(audioSource));
         }
 
@@ -1486,6 +1503,11 @@ public sealed class SortPlanner(SortOptions? options = null)
     {
         var naming = book.Naming;
         var earlierAuthorFolders = EarlierAuthorFolders(naming.Author).ToList();
+        if (book.NamingAsWritten is { } written && written.Author != naming.Author)
+        {
+            earlierAuthorFolders.AddRange(FoldersNamed(_root, name => WasNamedAfter(name, written.Author)));
+        }
+
         var authorFolders = earlierAuthorFolders.Prepend(book.AuthorFolder).Distinct(PathComparer).ToList();
         var folders = authorFolders.SelectMany(author => FoldersNamed(author, name => WasNamedLike(book, name)));
         if (naming.SeriesName is not { } series)
@@ -1498,6 +1520,7 @@ public sealed class SortPlanner(SortOptions? options = null)
         var seriesFolders = authorFolders
             .SelectMany(author => FoldersNamed(author, name =>
                 WasNamedAfter(name, series) ||
+                (book.NamingAsWritten?.SeriesName is { } seriesAsWritten && WasNamedAfter(name, seriesAsWritten)) ||
                 (seriesKey.Length > 0 && PathSanitizer.EarlierKey(PathSanitizer.NormalizeSeriesKey(WithoutSuffix(name) ?? name)) == seriesKey)))
             .ToList();
         var numbers = new[] { naming.SeriesSequence, BookNaming.EarlierSeriesSequence(book.Row.SeriesSequence) }.OfType<string>().Distinct().ToList();

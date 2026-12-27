@@ -32,17 +32,20 @@ internal sealed class DiskSpace(string folder)
         return true;
     }
 
-    /// <exception cref="DiskFullException">The disk was found full, and still has no room for <paramref name="file"/>.</exception>
-    public void ThrowIfTooSmallFor(string file)
+    /// <exception cref="DiskFullException">A disk was found full, and the one of <paramref name="destination"/> has no room for <paramref name="file"/>.</exception>
+    public void ThrowIfTooSmallFor(string file, string destination)
     {
-        if (_isFull && FreeBytes() < new FileInfo(file).Length)
+        // Not the library's: a folder in it can be on a disk of its own.
+        if (_isFull && FreeBytes(Path.GetDirectoryName(destination)!) < new FileInfo(file).Length)
         {
             throw new DiskFullException();
         }
     }
 
     /// <summary>The room there is, or null when the system does not say. For a folder that is still to be made, where it will be.</summary>
-    public long? FreeBytes()
+    public long? FreeBytes() => FreeBytes(folder);
+
+    private static long? FreeBytes(string folder)
     {
         try
         {

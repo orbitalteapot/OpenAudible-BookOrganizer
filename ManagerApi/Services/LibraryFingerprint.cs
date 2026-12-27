@@ -37,6 +37,9 @@ public sealed record LibraryFingerprint(
     /// </summary>
     public string? Books { get; init; }
 
+    /// <summary>The same for what only goes in the details files. Null while those are not written, so it does not matter.</summary>
+    public string? Details { get; init; }
+
     /// <summary>
     /// A person has canceled an automatic sort, and with it the books that came while it ran: whatever the next
     /// look finds takes the place of this, and only what comes after that is new.
@@ -55,7 +58,7 @@ public sealed record LibraryFingerprint(
     public bool HoldsSameAs(LibraryFingerprint other) =>
         HasSameExportAs(other) && Files == other.Files && Images == other.Images;
 
-    private bool HasSameExportAs(LibraryFingerprint other) => Export == other.Export || (Books is not null && Books == other.Books);
+    private bool HasSameExportAs(LibraryFingerprint other) => Export == other.Export || (Books is not null && Books == other.Books && Details == other.Details);
 
     /// <summary>Whether nothing was added or changed since <paramref name="earlier"/>. Files that are gone are nothing to sort.</summary>
     public bool HasNothingNewSince(LibraryFingerprint earlier) =>
@@ -74,7 +77,7 @@ public sealed record LibraryFingerprint(
 
     /// <summary>
     /// This one, with the parts that <paramref name="current"/> is not about the same thing for taken from it.
-    /// Choosing another export or source folder, or turning covers on, is a choice and not new books: what
+    /// Choosing another export or source folder, or turning covers or details on, is a choice and not new books: what
     /// is there at that moment is where watching starts from. The other parts are kept, so new books that
     /// had already arrived in them still count.
     /// </summary>
@@ -89,8 +92,14 @@ public sealed record LibraryFingerprint(
                 ExportPath = current.ExportPath,
                 Export = current.Export,
                 Books = current.Books,
+                Details = current.Details,
                 Marks = Marks is null || current.Marks is null ? Marks : Marks.FilledFrom(current.Marks, SourcePath)
             };
+        }
+
+        if (Details is null != current.Details is null)
+        {
+            next = next with { Details = current.Details };
         }
 
         if (SourcePath != current.SourcePath)

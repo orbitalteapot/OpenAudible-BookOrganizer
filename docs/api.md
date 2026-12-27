@@ -440,8 +440,9 @@ curl http://127.0.0.1:5123/api/sort/progress
 | `trigger` | `manual` or `scheduled` |
 | `preparing` | `true` while the export is read and the folders are looked through, before the first book |
 | `counts` | What happened to each book (see [What a sort does](how-it-works.md#what-a-sort-does-with-each-book)) |
-| `problems` | `kind` is `notFound`, `failed` or `warning`. While a sort runs, these are the latest 20; afterwards, at most 500: failed books first, then warnings, then books not found. |
+| `problems` | `kind` is `notFound`, `failed` or `warning`. While a sort runs, these are the latest 20; afterwards, at most 500: what is about the whole library first, then failed books, then warnings, then books not found. |
 | `problemCount` | How many there are in all |
+| `isAboutLibrary` | Only on a problem in `problems`, and only when it is `true`: it is about the whole library, such as a full disk |
 | `error` | Why the whole sort failed, or `null`. `errorCode` and `errorField` are as in [Errors](#errors). |
 
 Once a second is often enough to ask.

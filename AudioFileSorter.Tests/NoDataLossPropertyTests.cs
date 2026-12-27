@@ -929,12 +929,12 @@ public sealed class NoDataLossPropertyTests(ITestOutputHelper output)
         };
     }
 
-    /// <summary>The book a manifest key is for: "b000000003", "file:src-3.m4b", or either followed by " left in ...".</summary>
+    /// <summary>The book a manifest key is for: "b000000003", "file:src-3.m4b" or "file:Shelf 1/Row 3/src-3.m4b", or any followed by " left in ...".</summary>
     private static int? KeyOwner(string key)
     {
         var id = key.Split(" left in ", 2)[0];
-        var number = id.StartsWith("file:src-", StringComparison.Ordinal)
-            ? id["file:src-".Length..].Split('.')[0]
+        var number = id.StartsWith("file:", StringComparison.Ordinal)
+            ? id.Split("src-")[^1].Split('.')[0]
             : id.StartsWith('b') ? id[1..] : null;
         return int.TryParse(number, out var value) ? value % AsinStep : null;
     }

@@ -107,6 +107,29 @@ public class LibraryWatchTests
         Assert.Equal(isNews, library.Due is not null);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_description_is_only_news_where_it_is_used(bool writesDetails)
+    {
+        const string header = "Title,Author,File name,Description\n";
+        using var library = new WatchedLibrary(keepsSettings: true);
+        File.WriteAllText(library.Export, header + "The Hobbit,Tolkien,the-hobbit,Short\n");
+        library.StartWatchingAnew();
+        await library.Look();
+
+        // To choose the details files is no news.
+        Assert.True(library.Backend.Settings.TryUpdate(new AppSettingsPatch { WriteDetails = writesDetails }, out _));
+        await library.Look(minutes: 5);
+        library.Restart();
+        await library.Look(minutes: 5);
+        Assert.Null(library.Due);
+
+        File.WriteAllText(library.Export, header + "The Hobbit,Tolkien,the-hobbit,Longer than before\n");
+        await library.Look(minutes: 5);
+        Assert.Equal(writesDetails, library.Due is not null);
+    }
+
     [Fact]
     public async Task What_version_4_0_0_remembered_of_the_export_starts_nothing()
     {

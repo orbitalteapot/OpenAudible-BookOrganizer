@@ -912,6 +912,12 @@ public class FileSorter
             return (PreviewAction.Failed, new SortProblem(SortProblemKind.Failed, item.Title, message));
         }
 
+        if (attempt.KeptAside.Count > 0)
+        {
+            // Nor does a later sort tell of this.
+            cancellationToken = CancellationToken.None;
+        }
+
         if (OlderFormats() is { Count: > 0 } older)
         {
             attempt.OlderFormat = OlderFormatMessage(older.Select(file => Path.GetRelativePath(run.DestinationRoot, file)), Path.GetFileName(item.AudioDestination!));

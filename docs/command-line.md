@@ -217,7 +217,7 @@ the result of a `sort`, spread out here to make it readable:
 
 | Field | What it holds |
 | --- | --- |
-| `problems` | At most 500, failed books first. `problemCount` is the full number. `kind` is `notFound`, `failed` or `warning`. |
+| `problems` | At most 500. One about the whole library, such as a full disk, comes first and has `isAboutLibrary`; then failed books. `problemCount` is the full number. `kind` is `notFound`, `failed` or `warning`. |
 | `error` | Why the whole sort failed, in words, or `null`. |
 | `errorCode`, `errorField` | The same for a script, such as `notFound` and `csvPath`. |
 

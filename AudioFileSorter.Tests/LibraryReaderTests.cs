@@ -302,4 +302,23 @@ public class LibraryReaderTests
         await File.WriteAllTextAsync(path, content);
         return await LibraryReader.ParseAsync(path, CancellationToken.None);
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Tales &amp; Songs")]
+    public async Task Books_that_an_earlier_version_filed_under_the_entities_are_known_again(string? series)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.WriteSourceFile("wp.m4b", "the audio");
+        var export = Path.Combine(workspace.Root, "books.csv");
+        File.WriteAllText(export, $"Title,Author,ASIN,File name,Series Name,Series Sequence\nWar &amp; Peace,Tom &amp; Jerry,A1,wp,{series},{(series is null ? "" : "1")}\n");
+        var folder = series is null ? "Tom &amp; Jerry/War &amp; Peace" : $"Tom &amp; Jerry/{series}/Book 1";
+        workspace.WriteDestinationFile($"{folder}/War &amp; Peace.m4b", "the audio");
+
+        var books = (await LibraryReader.ParseAsync(export, CancellationToken.None)).Books;
+        var summary = await new FileSorter().SortAudioFiles(workspace.Source, workspace.Destination, books);
+
+        Assert.Equal(SortCounts.Empty with { Moved = 1 }, summary.Counts);
+        Assert.Equal([series is null ? "Tom & Jerry/War & Peace/War & Peace.m4b" : "Tom & Jerry/Tales & Songs/Book 1/War & Peace.m4b"], workspace.DestinationFiles());
+    }
 }
